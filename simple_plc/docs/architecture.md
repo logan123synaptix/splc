@@ -190,21 +190,27 @@ Hợp đồng `sx_*.h` ở Layer 1; hiện thực STM32H5 ở Layer 0 (HAL). USB
 timeout bằng tick thật. Flash: ghi quad-word 16 byte, erase theo sector 8 KB; layout vùng
 dữ liệu ở `platforms/stm32/stm32h5/flash_define/splc_flash_define.h`:
 
-Vùng dữ liệu luôn là **5 sector cuối** của Flash, tính ngược từ `END = FLASH_BASE +
-SPLC_FLASH_SIZE_KB * 1024` (option duy nhất người dùng khai báo trong `splcopts.h`; sector
-8 KB là hằng số của họ H5, không phải option). Cột ví dụ là chip 256 KB (STM32H523CC):
+Vùng dữ liệu nằm ở **cuối** Flash, tính ngược từ `SPLC_FLASH_DATA_BASE_ADDR`: mặc định là
+`END = FLASH_BASE + SPLC_FLASH_SIZE_KB * 1024`; host giữ cuối Flash thì ghi đè bằng
+`SPLC_FLASH_DATA_ADDR` (nghĩa là địa chỉ CUỐI, không phải địa chỉ thấp nhất). Số sector mỗi
+vùng do `SPLC_FLASH_STORE_RULE_NUM` / `_PAYLOAD_NUM` / `_RETAIN_NUM` quyết định (mặc định
+1/1/1 trong `config/splc_opt.h`); sector 8 KB là hằng số của họ H5. Cột ví dụ là chip 256 KB
+(STM32H523CC) với 1/1/1; chi tiết ở `docs/SPLC_Flash_Layout_Design.md`:
 
 | Sector tính từ cuối | Địa chỉ | Ví dụ 256 KB | Dùng cho |
 |---|---|---|---|
-| cuối cùng | `END - 1 sector` | `0x0803E000` | Rule Table A (bản chạy) |
-| thứ 2 từ cuối | `END - 2` | `0x0803C000` | Rule Table B (bản dự phòng) |
-| thứ 3, 4, 5 từ cuối | `END - 3`, `END - 4`, `END - 5` | `0x0803A000`, `0x08038000`, `0x08036000` | Retain (log xoay vòng 3 sector) |
+| cuối cùng | `BASE - R` | `0x0803E000` | Rule + config, bản A (bản chạy) |
+| thứ 2 từ cuối | `BASE - 2R` | `0x0803C000` | Rule + config, bản B (dự phòng của A) |
+| tiếp theo | `BASE - 2R - P` | `0x0803A000` | Payload MQTT/HTTP (bản chạy) |
+| tiếp theo | `BASE - 2R - 2P` | `0x08038000` | Payload, bản dự phòng |
+| tiếp theo | `BASE - 2R - 2P - N` | `0x08036000` | Retain (log 1 sector, 54 trang chính + 2 trang dự trữ PVD) |
+| tiếp theo | 1 sector cố định | `0x08034000` | Kho chứng chỉ MQTT |
 
-Firmware (`.text+.data`) phải nằm dưới `SPLC_FLASH_DATA_BASE_ADDR` (= `END - 40 KB`; ví dụ
-256 KB: `0x08036000`) — đặt `LENGTH` của FLASH trong linker script bằng
-`SPLC_FLASH_SIZE_KB - 40 KB`. `splc_flash_define.h` kiểm tra lúc biên dịch: size là bội số
-của 16 KB, trong khoảng 128..2048 KB, 5 sector nằm trọn trong bank 2. Giả định cần đối chiếu
-datasheet khi dùng chip mới: hai bank bằng nhau.
+Firmware (`.text+.data`) phải nằm dưới `SPLC_FLASH_DATA_LOW_ADDR` (= `BASE - (2R + 2P + N + 1)`
+sector; ví dụ 256 KB, 1/1/1: `0x08034000`, tức tối đa 208 KB) — đặt `LENGTH` của FLASH trong
+linker script không quá `SPLC_FLASH_DATA_LOW_ADDR - FLASH_BASE`. `splc_flash_define.h` kiểm tra
+lúc biên dịch: size là bội số của 16 KB, trong khoảng 128..2048 KB, toàn bộ vùng dữ liệu nằm
+trong bank 2. Giả định cần đối chiếu datasheet khi dùng chip mới: hai bank bằng nhau.
 
 ### Layer 2 — PLC Core
 - **`plc_tag`**: một mảng `g_tag_value[MAX_TAGS]` duy nhất + `g_tag_table[]` (kind,
