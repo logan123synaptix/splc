@@ -71,7 +71,7 @@ Các mục sau do người dùng đã đồng ý rõ.
 - D11. Giãn cách tối thiểu **30 s** giữa hai lần reset module.
 - D12. Sau **3 lần reset liên tiếp** mà MQTT vẫn không lên: giãn cách thành **5 phút**.
 - D13. Bộ đếm số lần reset **chỉ xoá khi MQTT giữ liên tục 2 phút**, không xoá ngay lúc vừa kết nối. Lý do: nếu xoá ngay, trường hợp dao động nhanh (reset, MQTT lên vài giây, chết lại) sẽ không bao giờ leo thang. Với sự cố thưa (ví dụ treo lúc 12h, 17h, 8h sáng hôm sau) bộ đếm đã về 0 từ lâu, nên mỗi sự cố được xử lý như mới.
-- D14. Mất MQTT hơn **10 phút**: watchdog reset cả board.
+- D14. Mất MQTT hơn **10 phút**: watchdog reset cả board, **áp cùng điều kiện scan như D10**: chỉ reset khi scan thấy SSID đã cấu hình hoặc scan lỗi (module không trả lời). Scan chạy bình thường mà không thấy SSID (router mất sóng) thì **không reset**, chờ và scan lại. Người dùng chọn phương án A cho câu hỏi Q1.
 - D15. **Không** giới hạn số lần reset cả board theo 24 giờ, nên không cần lưu số lần reset qua lần khởi động.
 - D16. Chưa có hàm thì viết thêm: hàm tầng MQTT yêu cầu ngắt và nối lại Wi-Fi, và hàm reset cả board.
 
@@ -88,8 +88,9 @@ Các mục sau do người dùng đã đồng ý rõ.
 
 ## 5. Quyết định còn mở
 
-- Q1. Nhánh "mất MQTT hơn 10 phút thì reset cả board" có áp **cùng điều kiện scan** như D10 (chỉ reset khi scan thấy SSID hoặc scan lỗi) hay reset cả board bất kể scan? **Chưa trả lời.**
-- Q2. SSID tại xưởng có bị **ẩn** không? SSID ẩn không hiện trong scan, nên điều kiện D10 sẽ chặn cả việc phục hồi. Cần xác nhận.
+- Q1. **Đã chốt** (phương án A): reset cả board sau 10 phút cũng áp điều kiện scan, xem D14.
+- Q2. SSID tại xưởng có bị **ẩn** không? SSID ẩn không hiện trong scan, nên điều kiện D10 và D14 sẽ chặn cả việc phục hồi. Cần xác nhận.
+- Q3. **Hệ quả của phương án A [Suy luận từ thiết kế, chưa kiểm]:** nếu Wi-Fi vẫn tốt nhưng **broker MQTT không tới được** (broker tắt hoặc đường ra internet hỏng), scan vẫn thấy SSID, nên điều kiện D14 thoả và board vẫn bị reset cứ mỗi 10 phút, dù reset không giúp được gì. Thiết kế hiện chưa phân biệt "module hỏng" với "broker không tới được". Cần quyết định cách xử lý.
 
 ## 6. Thang xử lý (tổng hợp)
 
@@ -115,7 +116,9 @@ Reset module:
     3 lần reset liên tiếp mà MQTT không lên -> giãn cách 5 phút
     MQTT giữ liên tục 2 phút -> xoá bộ đếm reset
 
-Mất MQTT hơn 10 phút -> reset cả board (điều kiện scan: xem Q1)
+Mất MQTT hơn 10 phút -> reset cả board, CHỈ khi scan thấy SSID hoặc scan lỗi (D14).
+    Scan chạy bình thường mà không thấy SSID -> không reset, chờ và scan lại.
+    Lưu ý Q3: broker không tới được nhưng Wi-Fi tốt vẫn thoả điều kiện này.
 ```
 
 ## 7. Phạm vi file dự kiến
@@ -140,7 +143,8 @@ Nguyên tắc: không ghi "chạy được" cho đến khi có log board.
 | T5 | Mô phỏng module không trả lời `query_session` (dùng hook debug) | Thử 2 lần cách 2 s, rồi reset ST67 (D7) |
 | T6 | Mô phỏng `alive = false` 3 lần liên tiếp | Ngắt rồi nối lại Wi-Fi (D8) |
 | T7 | Dao động nhanh: MQTT lên vài giây rồi chết lại | Bộ đếm reset leo thang, giãn cách thành 5 phút (D12, D13) |
-| T8 | Router tắt hơn 10 phút | Hành vi theo Q1, đã chốt trước khi test |
+| T8 | Router tắt hơn 10 phút | Không thấy SSID trong scan: board **không** reset, chờ và scan lại (D14) |
+| T10 | Tắt broker hơn 10 phút, Wi-Fi vẫn tốt | Theo thiết kế hiện tại board vẫn reset (Q3). Chốt cách xử lý Q3 trước khi test |
 | T9 | Treo thật tại xưởng | Thu log USB-CDC lúc treo để xác nhận nguyên nhân gốc |
 
 ## 9. Ngoài phạm vi
