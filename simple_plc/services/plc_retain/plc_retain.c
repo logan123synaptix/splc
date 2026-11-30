@@ -5,14 +5,15 @@
  * file's header comment, splc_flash_define.h (Flash layout/size constants,
  * section "Retain page log") and docs/handoff.md.
  *
- * NOT built with the real toolchain, NOT run on a board yet.
+ * Format v1 ("page log") ran on a board before (docs/handoff.md section 102).
+ * The flash layout v2 (docs/SPLC_Flash_Layout_Design.md) has NOT been built
+ * with the real toolchain and NOT run on a board yet.
  *
  * ---------------------------------------------------------------------------
  * Format v1 ("page log"): ONE sector, append-only, 144-byte pages.
  * ---------------------------------------------------------------------------
- * Only the FIRST sector of the retain region (SPLC_FLASH_RETAIN_BASE_ADDR) is
- * written. The region itself stays SPLC_FLASH_RETAIN_SECTOR_COUNT (3) sectors
- * long so no other address moves; sectors +1 and +2 are reserved.
+ * The retain region (SPLC_FLASH_RETAIN_BASE_ADDR) is exactly one sector
+ * (SPLC_FLASH_STORE_RETAIN_NUM == 1, checked in splc_flash_define.h).
  *
  * Page layout (big-endian), SPLC_RETAIN_PAGE_SIZE = 144 bytes:
  *   offset 0..3     uint32_t seq_num   newer page = larger number
@@ -40,24 +41,13 @@
  * or at boot when not even one blank page is left.
  *
  * ---------------------------------------------------------------------------
- * Boot: scan, load, and one-time migration from the old format
+ * Boot
  * ---------------------------------------------------------------------------
- * Old format (v0): 208-byte records (8 B header + 32 x {tag_index 2, value 4}
- * + 8 B padding), ring over 3 sectors. Boot rules:
- *   1. A valid v1 page exists in sector 0: use the newest one (highest seq).
- *      The old format is not looked at (see "downgrade" in docs/handoff.md).
- *   2. No v1 page, a valid v0 record exists: MIGRATE (retain_migrate_legacy()).
- *   3. Neither: first boot, every retain tag stays 0; sector 0 is erased only
- *      if it holds garbage.
- * Migration order, safe against a power loss at every step: (a) if the newest
- * old record is in sector 0, copy it byte for byte to sector 1 and verify it;
- * (b) erase sector 0; (c) write page 0 with seq = old seq + 1; (d) read it back
- * and check the CRC; (e) only then erase sectors 1 and 2 (stale old records).
- * A power loss before (d) leaves a valid old record, so the next boot migrates
- * again. If a step fails, s_migration_pending stays set, the write position
- * stays unknown (no write, no PVD write) and every retain_snapshot_write()
- * retries; retain_values_changed() stays true, so retain_service() retries
- * once per RETAIN_SNAPSHOT_PERIOD_MS.
+ *   1. A valid page exists: use the newest one (highest seq_num).
+ *   2. No valid page: first boot, every retain tag stays 0; the sector is
+ *      erased only if it holds garbage.
+ * There is no migration from the former 208-byte, 3-sector format: a board
+ * that holds it must be erased (erase full chip) before it runs this firmware.
  */
 
 #include "plc_retain.h"
@@ -74,26 +64,18 @@
 
 static const char *TAG = "PLC_RETAIN";
 
-/* Both formats keep seq_num at 0 and crc16 at 6. */
 #define RETAIN_SEQ_OFFSET        0U
 #define RETAIN_CRC_OFFSET        6U
 
-/* v1 page */
+/* page */
 #define RETAIN_PAGE_FMTCNT_OFFSET 4U
 #define RETAIN_PAGE_VALUES_OFFSET SPLC_RETAIN_PAGE_HEADER_SIZE
 
-/* v0 record (read only, for migration) */
-#define RETAIN_LEG_COUNT_OFFSET   4U
-#define RETAIN_LEG_ENTRIES_OFFSET 8U
-#define RETAIN_LEG_ENTRY_SIZE     6U
-
 #ifndef __cplusplus
-_Static_assert(SPLC_RETAIN_ACTIVE_SECTORS == 1U,
+_Static_assert(SPLC_FLASH_RETAIN_SECTORS == 1U,
                "plc_retain.c implements the one-sector page log only");
 _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLASH_SECTOR_SIZE,
                "the retain pages must fit in one sector");
-_Static_assert(SPLC_RETAIN_RECORD_SIZE % 16U == 0U,
-               "the old retain record must be a whole number of quad-words");
 _Static_assert(SPLC_RETAIN_MAIN_PAGES >= 1U,
                "the main loop needs at least one page");
 #endif
@@ -101,7 +83,6 @@ _Static_assert(SPLC_RETAIN_MAIN_PAGES >= 1U,
 static uint32_t s_next_seq_num      = 0;     /* seq_num for the NEXT page */
 static uint32_t s_write_page        = 0;     /* page index for the NEXT write (0..SPLC_RETAIN_PAGES_PER_SECTOR) */
 static bool     s_write_pos_known   = false; /* true once boot has established where to write next */
-static bool     s_migration_pending = false; /* old-format migration failed, retry */
 
 static uint32_t s_last_snapshot_tick_ms = 0;
 
@@ -193,7 +174,7 @@ static void write_i32_be(uint8_t *p, int32_t v)
 }
 
 /*
- * CRC-16/MODBUS over a whole record/page with the crc16 field (offset 6..7)
+ * CRC-16/MODBUS over a whole page with the crc16 field (offset 6..7)
  * taken as 0. nanoMODBUS's nmbs_crc_calc() returns the result byte-swapped
  * for RTU wire order; this swaps it back to a plain arithmetic uint16_t.
  * raw[6..7] is zeroed temporarily and restored; the rest is read-only.
@@ -220,16 +201,10 @@ static uint32_t retain_sector_addr(uint32_t sector_idx)
     return SPLC_FLASH_RETAIN_BASE_ADDR + sector_idx * SPLC_FLASH_SECTOR_SIZE;
 }
 
-/* v1 page `page` of sector 0 */
+/* page `page` of the retain sector */
 static uint32_t retain_page_addr(uint32_t page)
 {
     return retain_sector_addr(0U) + page * SPLC_RETAIN_PAGE_SIZE;
-}
-
-/* v0 record slot `slot_idx` of sector `sector_idx` (migration only) */
-static uint32_t retain_leg_addr(uint32_t sector_idx, uint32_t slot_idx)
-{
-    return retain_sector_addr(sector_idx) + slot_idx * SPLC_RETAIN_RECORD_SIZE;
 }
 
 /* True if [addr, addr+len) reads as erased (all 0xFF). Reads through
@@ -283,7 +258,7 @@ void retain_flash_op_end(void)
     }
 }
 
-/* -------------------------------------------------------------- v1 pages */
+/* ----------------------------------------------------------------- pages */
 
 /*
  * Reads and validates page `page`: matching CRC, format byte 0xA5 and a value
@@ -363,48 +338,6 @@ static bool retain_scan_pages(uint32_t *seq_out, uint32_t *page_out)
     return found;
 }
 
-/* ------------------------------------------------- v0 records (migration) */
-
-static bool retain_leg_is_valid(uint32_t sector_idx, uint32_t slot_idx, uint32_t *seq_out)
-{
-    uint8_t raw[SPLC_RETAIN_RECORD_SIZE];
-    sx_flash_read(retain_leg_addr(sector_idx, slot_idx), raw, SPLC_RETAIN_RECORD_SIZE);
-
-    if (read_u16_be(&raw[RETAIN_CRC_OFFSET]) != retain_crc(raw, SPLC_RETAIN_RECORD_SIZE)) {
-        return false;
-    }
-    if (seq_out != NULL) {
-        *seq_out = read_u32_be(&raw[RETAIN_SEQ_OFFSET]);
-    }
-    return true;
-}
-
-/* Newest valid old-format record in the whole 3-sector region. */
-static bool retain_scan_legacy(uint32_t *seq_out, uint32_t *sector_out, uint32_t *slot_out)
-{
-    bool     found = false;
-    uint32_t best_seq = 0U, best_sector = 0U, best_slot = 0U;
-
-    for (uint32_t sector = 0; sector < SPLC_FLASH_RETAIN_SECTOR_COUNT; sector++) {
-        for (uint32_t slot = 0; slot < SPLC_RETAIN_RECORDS_PER_SECTOR; slot++) {
-            uint32_t seq;
-            if (!retain_leg_is_valid(sector, slot, &seq)) {
-                continue;
-            }
-            if (!found || seq > best_seq) {
-                found = true;
-                best_seq = seq;
-                best_sector = sector;
-                best_slot = slot;
-            }
-        }
-    }
-    *seq_out = best_seq;
-    *sector_out = best_sector;
-    *slot_out = best_slot;
-    return found;
-}
-
 /* ------------------------------------------------------ change detection */
 
 static bool retain_values_changed(void)
@@ -434,108 +367,13 @@ static void retain_saved_from_tags(void)
     s_saved_valid = true;
 }
 
-/* ------------------------------------------------------------- migration */
-
-/*
- * Old format -> v1 page log. Main loop only (erases). `seq` / `sector` /
- * `slot` locate the newest valid old record. load_tags: copy its values into
- * the tags first (boot); false on a retry, when the tags already hold the
- * loaded (and possibly newer) values. Returns true when page 0 is written and
- * verified. See the file header for the step order.
- */
-static bool retain_migrate_legacy(uint32_t seq, uint32_t sector, uint32_t slot, bool load_tags)
-{
-    uint8_t raw[SPLC_RETAIN_RECORD_SIZE];
-    sx_flash_read(retain_leg_addr(sector, slot), raw, SPLC_RETAIN_RECORD_SIZE);
-
-    log_info(TAG, "migrate: old record seq=%lu in sector %u slot %u",
-             (unsigned long)seq, (unsigned)sector, (unsigned)slot);
-
-    if (load_tags) {
-        uint16_t count = read_u16_be(&raw[RETAIN_LEG_COUNT_OFFSET]);
-        if (count > SPLC_RETAIN_TAG_COUNT) {
-            count = SPLC_RETAIN_TAG_COUNT;
-        }
-        for (uint16_t i = 0; i < count; i++) {
-            const uint8_t *entry = &raw[RETAIN_LEG_ENTRIES_OFFSET + i * RETAIN_LEG_ENTRY_SIZE];
-            uint16_t tag_idx = read_u16_be(&entry[0]);
-            int32_t  value   = read_i32_be(&entry[2]);
-            if (tag_idx < MAX_TAGS && tag_get_kind(tag_idx) == TAG_VREG_RETAIN) {
-                tag_write(tag_idx, value);
-            }
-        }
-    }
-
-    /* (a) the newest old record is about to be destroyed with sector 0: keep a
-     * verified copy in sector 1 first. Sector 1 then holds only older records
-     * (the newest one is in sector 0), so it may be erased. */
-    if (sector == 0U) {
-        if (!retain_sector_is_blank(1U)) {
-            retain_erase_sector(1U);
-        }
-        sx_flash_unlock();
-        sx_flash_write(retain_leg_addr(1U, 0U), raw, SPLC_RETAIN_RECORD_SIZE);
-        sx_flash_lock();
-
-        uint32_t seq_back = 0U;
-        if (!retain_leg_is_valid(1U, 0U, &seq_back) || seq_back != seq) {
-            log_error(TAG, "migrate: backup copy in sector 1 failed, sector 0 untouched");
-            return false;
-        }
-        log_debug(TAG, "migrate: backup copy in sector 1 verified");
-    }
-
-    /* (b) erase sector 0 */
-    retain_erase_sector(0U);
-    if (!retain_sector_is_blank(0U)) {
-        log_error(TAG, "migrate: sector 0 is not blank after erase");
-        return false;
-    }
-
-    /* (c) page 0 = current tag values */
-    int32_t snap[SPLC_RETAIN_TAG_COUNT];
-    for (uint16_t i = 0; i < SPLC_RETAIN_TAG_COUNT; i++) {
-        snap[i] = tag_read(s_retain_tag_indices[i]);
-    }
-    const uint32_t new_seq = seq + 1U;
-    retain_program_page(0U, new_seq, snap, false);
-
-    /* (d) read back */
-    uint32_t seq_back = 0U;
-    if (!retain_page_is_valid(0U, &seq_back, NULL) || seq_back != new_seq) {
-        log_error(TAG, "migrate: page 0 did not verify");
-        return false;
-    }
-
-    memcpy(s_saved_values, snap, sizeof(s_saved_values));
-    s_saved_valid     = true;
-    s_next_seq_num    = new_seq + 1U;
-    s_write_page      = 1U;
-    s_write_pos_known = true;
-    s_migration_pending = false;
-
-    /* (e) stale old records: erase them so a downgraded firmware cannot find
-     * an out-of-date record. Only done here, never at a normal boot (sectors
-     * 1 and 2 are reserved for a later extension record). */
-    for (uint32_t s = 1U; s < SPLC_FLASH_RETAIN_SECTOR_COUNT; s++) {
-        if (!retain_sector_is_blank(s)) {
-            retain_erase_sector(s);
-        }
-    }
-
-    log_info(TAG, "migrate: done, page 0 seq=%lu verified, old sectors cleared",
-             (unsigned long)new_seq);
-    return true;
-}
-
 /* ------------------------------------------------------------------ boot */
 
 /*
- * Establishes the write position (and, on the first call, loads the tags).
- * load_tags is true from retain_store_restore() and false on a retry from
- * retain_snapshot_write(). Main loop only.
+ * Establishes the write position and loads the tags from the newest valid
+ * page. Called once, from retain_store_restore(). Main loop only.
  */
-static void retain_boot_init(bool load_tags)
+static void retain_boot_init(void)
 {
     retain_tag_indices_init();
     retain_flash_op_begin();
@@ -554,23 +392,17 @@ static void retain_boot_init(bool load_tags)
             page_vals[i] = read_i32_be(&raw[RETAIN_PAGE_VALUES_OFFSET + i * SPLC_RETAIN_PAGE_VALUE_SIZE]);
         }
 
-        if (load_tags) {
-            for (uint32_t i = 0; i < count; i++) {
-                uint16_t idx = s_retain_tag_indices[i];
-                if (tag_get_kind(idx) == TAG_VREG_RETAIN) {
-                    tag_write(idx, page_vals[i]);
-                }
+        for (uint32_t i = 0; i < count; i++) {
+            uint16_t idx = s_retain_tag_indices[i];
+            if (tag_get_kind(idx) == TAG_VREG_RETAIN) {
+                tag_write(idx, page_vals[i]);
             }
-            retain_saved_from_tags();
-        } else {
-            memcpy(s_saved_values, page_vals, sizeof(s_saved_values));
-            s_saved_valid = true;
         }
+        retain_saved_from_tags();
 
         s_next_seq_num      = seq + 1U;
         s_write_page        = page + 1U;
         s_write_pos_known   = true;
-        s_migration_pending = false;
 
         /* A partly programmed page (power lost mid-write) is not blank: skip. */
         while (s_write_page < SPLC_RETAIN_PAGES_PER_SECTOR && !retain_page_is_blank(s_write_page)) {
@@ -579,30 +411,16 @@ static void retain_boot_init(bool load_tags)
         log_info(TAG, "restored: page %lu seq=%lu next page %lu",
                  (unsigned long)page, (unsigned long)seq, (unsigned long)s_write_page);
     } else {
-        uint32_t leg_seq = 0U, leg_sector = 0U, leg_slot = 0U;
-
-        if (retain_scan_legacy(&leg_seq, &leg_sector, &leg_slot)) {
-            if (retain_migrate_legacy(leg_seq, leg_sector, leg_slot, load_tags)) {
-                /* state already set by the migration */
-            } else {
-                s_write_pos_known   = false;
-                s_migration_pending = true;
-                s_saved_valid       = false;
-                log_error(TAG, "migrate: failed, will retry (retain writes disabled until it succeeds)");
-            }
-        } else {
-            /* First boot, or nothing readable. Tags keep their power-on value (0). */
-            if (!retain_sector_is_blank(0U)) {
-                log_info(TAG, "no valid retain data, erasing the unreadable retain sector");
-                retain_erase_sector(0U);
-            }
-            retain_saved_from_tags();
-            s_next_seq_num      = 0U;
-            s_write_page        = 0U;
-            s_write_pos_known   = true;
-            s_migration_pending = false;
-            log_info(TAG, "no retain data in Flash (first boot or cleared)");
+        /* First boot, or nothing readable. Tags keep their power-on value (0). */
+        if (!retain_sector_is_blank(0U)) {
+            log_info(TAG, "no valid retain data, erasing the unreadable retain sector");
+            retain_erase_sector(0U);
         }
+        retain_saved_from_tags();
+        s_next_seq_num    = 0U;
+        s_write_page      = 0U;
+        s_write_pos_known = true;
+        log_info(TAG, "no retain data in Flash (first boot or cleared)");
     }
 
     retain_flash_op_end();
@@ -627,9 +445,9 @@ static void retain_boot_init(bool load_tags)
 static bool retain_write_record(bool in_isr)
 {
     if (!s_write_pos_known) {
-        /* Defensive: boot must run first (plc_engine_init() guarantees this),
-         * or a migration is pending. Refusing to write with an unknown
-         * position avoids clobbering data whose validity is not established. */
+        /* Defensive: boot must run first (plc_engine_init() guarantees this).
+         * Refusing to write with an unknown position avoids clobbering data
+         * whose validity is not established. */
         return false;
     }
 
@@ -698,9 +516,8 @@ void retain_store_restore(void)
      * reflects this board's real layout. */
     s_write_pos_known   = false;
     s_saved_valid       = false;
-    s_migration_pending = false;
 
-    retain_boot_init(true);
+    retain_boot_init();
 
     /* No blank page is left at all (the PVD reserve is used up too): compact
      * now (main loop), otherwise a PVD write could not save anything. While
@@ -717,9 +534,6 @@ void retain_store_restore(void)
 bool retain_snapshot_write(void)
 {
     retain_flash_op_begin();
-    if (!s_write_pos_known && s_migration_pending) {
-        retain_boot_init(false);
-    }
     bool ok = retain_write_record(false);
     retain_flash_op_end();
     return ok;
@@ -783,8 +597,7 @@ void retain_service(void)
      * the actual elapsed time never exceeds UINT32_MAX ms (~49.7 days) --
      * true for any period this project uses. Safety net only: the PVD
      * interrupt is the primary power-loss path, so a period with no change
-     * costs no Flash write. While a migration is pending, retain_values_changed()
-     * is true, so this is also the periodic retry of the migration. */
+     * costs no Flash write. */
     if ((now - s_last_snapshot_tick_ms) >= RETAIN_SNAPSHOT_PERIOD_MS) {
         if (retain_values_changed()) {
             (void)retain_snapshot_write();

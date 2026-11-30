@@ -12,11 +12,12 @@
  * range (see splc_flash_define.h, which already fixes every size/
  * address constant this file needs).
  *
- * STORAGE FORMAT v1 (NOT built, NOT run on a board yet): only the FIRST of the
- * 3 reserved retain sectors is written, as an append-only log of 144-byte pages
- * (one full snapshot of the 32 tags per page, see plc_retain.c). The old
- * format (208-byte records, 3-sector ring) is read once at boot and migrated.
- * The public API below is unchanged from the old format.
+ * STORAGE FORMAT v1: the retain region is ONE sector, used as an append-only
+ * log of 144-byte pages (one full snapshot of the 32 tags per page, see
+ * plc_retain.c). Format v1 ran on a board; flash layout v2 (where the sector
+ * lives, docs/SPLC_Flash_Layout_Design.md) has NOT been built or run yet.
+ * There is no migration from the former 208-byte, 3-sector format: erase the
+ * chip before running this firmware. The public API is unchanged.
  *
  * ONLY for TAG_VREG_RETAIN tags -- NOT shared with the Rule Table, which
  * has its own separate two-sector (A/B) Flash region and its own load
@@ -57,12 +58,6 @@ extern "C" {
  * its values into the retain tags via tag_write(): value i goes to the i-th
  * TAG_VREG_RETAIN tag (position based, no tag_index stored).
  *
- * No valid page but a valid OLD-format record in the 3-sector region: it is
- * loaded and MIGRATED to the new format (copy to sector 1 if needed, erase
- * sector 0, write page 0, read back, then erase the stale old sectors). If
- * the migration fails, retain writes (including the PVD one) stay disabled
- * and retain_snapshot_write() / retain_service() retry it.
- *
  * No record found with a valid CRC (e.g. first boot, blank Flash): every
  * TAG_VREG_RETAIN tag is left at its power-on-reset value (0), per
  * docs/SimplePLC_RuleStruct_MCU_Spec_v0.1.md section 7.2 -- this function
@@ -98,7 +93,7 @@ void retain_service(void);
  *
  * Returns true only if the page was read back from Flash with a valid
  * CRC and the expected seq_num (Wire Contract section 7 step 3: commit is
- * verified). false = write position unknown (e.g. migration pending), or the
+ * verified). false = write position unknown (boot has not run), or the
  * read-back check failed; the page is still consumed (a partly programmed
  * page cannot be reused), and the previous page stays the newest valid one,
  * so a failed write never loses data already saved. retain_service() ignores the
@@ -130,7 +125,7 @@ bool retain_snapshot_write(void);
  *     of the previous emergency write;
  *   - defers to the main loop if no blank page is left (an erase is needed
  *     -- the 2 reserve pages make this rare) or the write did not verify;
- *   - does nothing while the write position is unknown (migration pending).
+ *   - does nothing while the write position is unknown (boot has not run).
  * Uses about 0.4 KB of stack (page buffer x2 + tag snapshot).
  */
 void retain_emergency_snapshot(void);
