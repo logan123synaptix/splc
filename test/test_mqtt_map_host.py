@@ -28,6 +28,7 @@ REPO = os.path.dirname(HERE)
 SVC = os.path.join(REPO, "simple_plc", "services", "plc_mqtt", "splc_mqtt_wire.h")
 DOC = os.path.join(REPO, "simple_plc", "docs", "firmware", "splc_mqtt_wire.h")
 TLS = os.path.join(REPO, "simple_plc", "services", "plc_mqtt_tls", "plc_mqtt_tls.h")
+SUB = os.path.join(REPO, "simple_plc", "services", "plc_mqtt_sub", "plc_mqtt_sub.h")
 
 # ----------------------------------------------------------------------------
 # Expected map (typed from the App team's table, NOT read from the header)
@@ -70,6 +71,8 @@ EXPECT = {
     "SPLC_MQTT_COMMIT_REG_MAGIC": 0,
     "SPLC_MQTT_COMMIT_REG_STATUS": 1,
     "SPLC_MQTT_COMMIT_REG_ERROR": 2,
+    "SPLC_MQTT_COMMIT_REG_ACTIVE_PUB": 3,
+    "SPLC_MQTT_COMMIT_REG_ACTIVE_SUB": 4,
     "SPLC_MQTT_COMMIT_MAGIC": 0xA5A5,
     # struct layout
     "sizeof(SPLC_MqttTelemetryBlock_t)": 576,
@@ -94,6 +97,37 @@ TLS_EXPECT = {
     "PLC_MQTT_TLS_READ_REGS": 71,
     "PLC_MQTT_TLS_COMMIT_MAGIC": 0xA5A5,
     "PLC_MQTT_TLS_BASE + PLC_MQTT_TLS_READ_REGS - 1": 0x2DC6,
+}
+
+# plc_mqtt_sub.h: from the App table (block i = 0x2900 + 0x80 * i, pin = 16 registers, key 24 chars)
+SUB_EXPECT = {
+    "PLC_MQTT_SUB_BASE": 0x2900,
+    "PLC_MQTT_SUB_BLOCKS": 8,
+    "PLC_MQTT_SUB_BLOCK_REGS": 128,
+    "PLC_MQTT_SUB_USED_REGS": 88,
+    "PLC_MQTT_SUB_RESERVED_REGS": 40,
+    "PLC_MQTT_SUB_REGS": 1024,
+    "PLC_MQTT_SUB_BASE + PLC_MQTT_SUB_REGS - 1": 0x2CFF,
+    "PLC_MQTT_SUB_BASE + 7 * PLC_MQTT_SUB_BLOCK_REGS": 0x2C80,
+    "PLC_MQTT_SUB_FLASH_SIZE": 1408,
+    "PLC_MQTT_SUB_OFF_FLAGS": 0,
+    "PLC_MQTT_SUB_OFF_TIMEOUT": 2,
+    "PLC_MQTT_SUB_OFF_PIN_COUNT": 4,
+    "PLC_MQTT_SUB_OFF_TOPIC": 8,
+    "PLC_MQTT_SUB_TOPIC_REGS": 16,
+    "PLC_MQTT_SUB_OFF_PINS": 24,
+    "PLC_MQTT_SUB_PIN_REGS": 16,
+    "PLC_MQTT_SUB_PIN_OFF_TAG": 0,
+    "PLC_MQTT_SUB_PIN_OFF_TYPE": 1,
+    "PLC_MQTT_SUB_PIN_OFF_DEFAULT": 2,
+    "PLC_MQTT_SUB_PIN_OFF_KEY": 4,
+    "PLC_MQTT_SUB_KEY_REGS": 12,
+    "PLC_MQTT_SUB_KEY_CHARS": 24,
+    "PLC_MQTT_SUB_MAX_PINS": 4,
+    "PLC_MQTT_SUB_PAYLOAD_MAX": 480,
+    "PLC_MQTT_SUB_TOPIC_MAX": 32,
+    "PLC_MQTT_SUB_OFF_PINS + 3 * PLC_MQTT_SUB_PIN_REGS + PLC_MQTT_SUB_PIN_REGS - 1": 87,   # last used register
+    "PLC_MQTT_SUB_CAP_MQTT_SUB": 0x20,
 }
 
 # last register of every window, from the App table
@@ -183,43 +217,58 @@ def run_checks(svc, doc, workdir, neutral=False):
     return fails, n
 
 
-def run_tls_checks(tls_path, wire_dir, workdir, neutral=False):
-    """Compile a probe that includes plc_mqtt_tls.h (with a stub splc_opt.h) and compare."""
+def run_probe_checks(header_path, header_name, expect, stub_defs, wire_dir, workdir, neutral=False):
+    """Compile a probe that includes `header_name` (with a stub splc_opt.h) and compare every
+    expression of `expect` with the value the C compiler computes."""
     fails, n = [], 0
     stub = os.path.join(workdir, "stub")
     os.makedirs(stub, exist_ok=True)
     with open(os.path.join(stub, "splc_opt.h"), "w") as f:
-        f.write("#define SPLC_MQTT_ENABLE 1\n#define SPLC_MQTT_TLS_CERT_ENABLE 1\n")
-    names = list(TLS_EXPECT)
-    src = ["#include <stdio.h>", '#include "plc_mqtt_tls.h"', "int main(void){"]
-    for nm in names:
-        src.append('printf("%%d:%%ld\\n",%d,(long)(%s));' % (names.index(nm), nm))
+        f.write(stub_defs)
+    names = list(expect)
+    src = ["#include <stdio.h>", '#include "%s"' % header_name, "int main(void){"]
+    for i, nm in enumerate(names):
+        src.append('printf("%%d:%%ld\\n",%d,(long)(%s));' % (i, nm))
     src.append("return 0;}")
-    c, exe = os.path.join(workdir, "tprobe.c"), os.path.join(workdir, "tprobe")
+    c, exe = os.path.join(workdir, "pprobe.c"), os.path.join(workdir, "pprobe")
     open(c, "w").write("\n".join(src))
-    cmd = ["gcc", "-std=c11", "-Wall", "-I", stub, "-I", wire_dir, "-I", os.path.dirname(tls_path), c, "-o", exe]
+    cmd = ["gcc", "-std=c11", "-Wall", "-I", stub, "-I", wire_dir, "-I", os.path.dirname(header_path), c, "-o", exe]
     if neutral:
         cmd.insert(2, "-D_Static_assert(a,b)=")
     r = subprocess.run(cmd, capture_output=True, text=True)
     n += 1
     if r.returncode != 0:
-        fails.append("tls compile failed: " + (r.stderr.strip().splitlines() or ["?"])[0])
+        fails.append("%s compile failed: %s" % (header_name, (r.stderr.strip().splitlines() or ["?"])[0]))
         return fails, n
     got = {}
     for line in subprocess.run([exe], capture_output=True, text=True).stdout.splitlines():
         i, v = line.split(":")
         got[names[int(i)]] = int(v)
-    for nm, want in TLS_EXPECT.items():
+    for nm, want in expect.items():
         n += 1
         if got.get(nm) != want:
             fails.append("%s = %s, expected %s" % (nm, got.get(nm), want))
     return fails, n
 
 
+TLS_STUB = "#define SPLC_MQTT_ENABLE 1\n#define SPLC_MQTT_TLS_CERT_ENABLE 1\n"
+SUB_STUB = "#define SPLC_MQTT_ENABLE 1\n#define SPLC_MQTT_SUB_ENABLE 1\n#define SPLC_MQTT_SUB_FIFO_DEPTH 1\n"
+
+
+def run_tls_checks(path, wire_dir, workdir, neutral=False):
+    return run_probe_checks(path, "plc_mqtt_tls.h", TLS_EXPECT, TLS_STUB, wire_dir, workdir, neutral)
+
+
+def run_sub_checks(path, wire_dir, workdir, neutral=False):
+    return run_probe_checks(path, "plc_mqtt_sub.h", SUB_EXPECT, SUB_STUB, wire_dir, workdir, neutral)
+
+
 # ----------------------------------------------------------------------------
 # Mutations: (description, old text, new text, apply_to)  apply_to: "both" | "doc"
 # ----------------------------------------------------------------------------
 MUTATIONS = [
+    ("commit ACTIVE_PUB reg 3 -> 2",   "#define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       3", "#define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       2", "both"),
+    ("commit ACTIVE_SUB reg 4 -> 5",   "#define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       4", "#define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       5", "both"),
     ("template 256 -> 128 regs",        "#define SPLC_MQTT_PUB_TEMPLATE_REGS           256",
                                         "#define SPLC_MQTT_PUB_TEMPLATE_REGS           128", "both"),
     ("sub base 0x2900 -> 0x2901",       "#define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x2900",
@@ -276,6 +325,46 @@ TLS_MUTATIONS = [
 ]
 
 
+SUB_MUTATIONS = [
+    ('sub base back to 0x0D80',
+     '#define PLC_MQTT_SUB_BASE          ((unsigned)SPLC_MODBUS_REG_MQTT_SUB_BASE)',
+     '#define PLC_MQTT_SUB_BASE          0x0D80U'),
+    ('sub payload 480 -> 128',
+     '#define PLC_MQTT_SUB_PAYLOAD_MAX   480U',
+     '#define PLC_MQTT_SUB_PAYLOAD_MAX   128U'),
+    ('sub flash 8x88 -> 8x128 regs',
+     '(PLC_MQTT_SUB_BLOCKS * PLC_MQTT_SUB_USED_REGS * 2U)',
+     '(PLC_MQTT_SUB_BLOCKS * PLC_MQTT_SUB_BLOCK_REGS * 2U)'),
+    ('sub pins start at 22',
+     '#define PLC_MQTT_SUB_OFF_PINS       24U',
+     '#define PLC_MQTT_SUB_OFF_PINS       22U'),
+    ('sub topic at 6',
+     '#define PLC_MQTT_SUB_OFF_TOPIC      8U',
+     '#define PLC_MQTT_SUB_OFF_TOPIC      6U'),
+    ('sub timeout at 3',
+     '#define PLC_MQTT_SUB_OFF_TIMEOUT    2U',
+     '#define PLC_MQTT_SUB_OFF_TIMEOUT    3U'),
+    ('sub pin count at 5',
+     '#define PLC_MQTT_SUB_OFF_PIN_COUNT  4U',
+     '#define PLC_MQTT_SUB_OFF_PIN_COUNT  5U'),
+    ('sub pin key at 6',
+     '#define PLC_MQTT_SUB_PIN_OFF_KEY     4U',
+     '#define PLC_MQTT_SUB_PIN_OFF_KEY     6U'),
+    ('sub pin type at 2',
+     '#define PLC_MQTT_SUB_PIN_OFF_TYPE    1U',
+     '#define PLC_MQTT_SUB_PIN_OFF_TYPE    2U'),
+    ('sub default at 3',
+     '#define PLC_MQTT_SUB_PIN_OFF_DEFAULT 2U',
+     '#define PLC_MQTT_SUB_PIN_OFF_DEFAULT 3U'),
+    ('sub topic chars 32 -> 24',
+     '#define PLC_MQTT_SUB_TOPIC_MAX     32U',
+     '#define PLC_MQTT_SUB_TOPIC_MAX     24U'),
+    ('sub cap bit 0x20 -> 0x40',
+     '#define PLC_MQTT_SUB_CAP_MQTT_SUB  0x00000020UL',
+     '#define PLC_MQTT_SUB_CAP_MQTT_SUB  0x00000040UL'),
+]
+
+
 def main():
     ok = True
     tmp = tempfile.mkdtemp(prefix="mqttmap_")
@@ -300,6 +389,17 @@ def main():
             for f in tf:
                 print("  FAIL:", f)
             if tf:
+                ok = False
+
+        # --- plc_mqtt_sub.h against the App table
+        for mode, neutral in (("with _Static_asserts", False), ("table only (asserts off)", True)):
+            d = os.path.join(tmp, "sub_real_%d" % neutral)
+            os.makedirs(d)
+            sf, sn = run_sub_checks(SUB, os.path.dirname(SVC), d, neutral)
+            print("plc_mqtt_sub.h [%s]: %d checks, %d failed" % (mode, sn, len(sf)))
+            for f in sf:
+                print("  FAIL:", f)
+            if sf:
                 ok = False
 
         # --- every mutation must be caught by the TABLE alone (asserts off), and we also report
@@ -357,6 +457,32 @@ def main():
                   (i, "YES" if t_ok else "NO", "YES" if a_ok else "NO", desc))
         print("TLS mutations caught by the table: %d/%d, with asserts on: %d/%d"
               % (tc_table, len(TLS_MUTATIONS), tc_assert, len(TLS_MUTATIONS)))
+
+        # --- Sub mutations: copy the Sub header, change it, probe with the REAL wire header
+        stext = open(SUB, encoding="utf-8").read()
+        sc_table = sc_assert = 0
+        for i, (desc, old, new) in enumerate(SUB_MUTATIONS):
+            if stext.count(old) != 1:
+                print("  SUB MUTATION %2d SKIPPED (pattern found %d times): %s" % (i, stext.count(old), desc))
+                ok = False
+                continue
+            res = {}
+            for neutral in (False, True):
+                d = os.path.join(tmp, "sm%d_%d" % (i, neutral))
+                os.makedirs(os.path.join(d, "sub"))
+                sp = os.path.join(d, "sub", "plc_mqtt_sub.h")
+                open(sp, "w", encoding="utf-8").write(stext.replace(old, new, 1))
+                f2, _ = run_sub_checks(sp, os.path.dirname(SVC), d, neutral)
+                res[neutral] = f2
+            t_ok, a_ok = bool(res[True]), bool(res[False])
+            sc_table += t_ok
+            sc_assert += a_ok
+            if not t_ok:
+                ok = False
+            print("  SUB MUTATION %2d table:%-3s with-asserts:%-3s  %s" %
+                  (i, "YES" if t_ok else "NO", "YES" if a_ok else "NO", desc))
+        print("SUB mutations caught by the table: %d/%d, with asserts on: %d/%d"
+              % (sc_table, len(SUB_MUTATIONS), sc_assert, len(SUB_MUTATIONS)))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

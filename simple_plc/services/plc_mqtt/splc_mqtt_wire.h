@@ -43,7 +43,8 @@ extern "C" {
  *   0x2D80..0x2DBF    64  TLS staging (one SPLC_CertChunk_t, 128 B)
  *   0x2DC0..0x2DC6     7  TLS: Ack +0, Status +1, Commit +2 (0xA5A5), ActiveMask +3, CRC Root/Cert/Key +4..+6
  *   0x2DC7..0x2DDF    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
- *   0x2DE0..0x2DE5     6  MQTT Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error, +3..+5 reserved
+ *   0x2DE0..0x2DE5     6  MQTT Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
+ *                         +3 active pub blocks (RO), +4 active sub blocks (RO), +5 reserved (RO, 0)
  *
  * The old windows (0x0C00..0x0FFF and 0x1800..0x1AFF) are gone: there is no compatibility with them.
  * ========================================================================= */
@@ -94,6 +95,8 @@ extern "C" {
 #define SPLC_MQTT_COMMIT_REG_MAGIC            0
 #define SPLC_MQTT_COMMIT_REG_STATUS           1
 #define SPLC_MQTT_COMMIT_REG_ERROR            2
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       3     /* read-only: valid enabled publish blocks, 0..8 */
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       4     /* read-only: valid enabled subscribe blocks, 0..8 */
 #define SPLC_MQTT_COMMIT_MAGIC                0xA5A5
 
 /* =========================================================================

@@ -15,28 +15,28 @@
 
 static const char *TAG = "PLC_MQTT_SUB";
 
-#define BLOCKS   PLC_MQTT_SUB_BLOCKS          /* 8: legacy 0..1 + extension 2..7 */
-#define LEGACY   PLC_MQTT_SUB_LEGACY_BLOCKS
-#define REGS     PLC_MQTT_SUB_BLOCK_REGS
+#define BLOCKS   PLC_MQTT_SUB_BLOCKS          /* 8 */
+#define REGS     PLC_MQTT_SUB_BLOCK_REGS      /* 128: the wire block, and the DRAFT block (it must see the reserved part) */
+#define USED     PLC_MQTT_SUB_USED_REGS       /* 88: the RUNNING block (the 40 reserved registers are always 0) */
 _Static_assert(PLC_MQTT_SUB_BLOCKS <= 8U, "s_draft_mask is 8 bits: one bit per block");
-_Static_assert(PLC_MQTT_SUB_EXT_FLASH_SIZE == (PLC_MQTT_SUB_BLOCKS - PLC_MQTT_SUB_LEGACY_BLOCKS) * PLC_MQTT_SUB_BLOCK_REGS * 2U,
-               "extension Flash image = the register images of blocks 2..7");
+_Static_assert(PLC_MQTT_SUB_FLASH_SIZE == PLC_MQTT_SUB_BLOCKS * PLC_MQTT_SUB_USED_REGS * 2U,
+               "Flash image = the used registers of every block");
 #define DEPTH    ((unsigned)SPLC_MQTT_SUB_FIFO_DEPTH)
 
-/* --- block field offsets (register index inside a block) ----------------- */
-#define F_FLAGS      0U
-#define F_TIMEOUT    2U    /* 2 regs, High Word first */
-#define F_PIN_COUNT  4U
-#define F_TOPIC      8U    /* 16 regs = 32 chars */
-#define TOPIC_REGS   16U
-#define F_PINS       24U
-#define PIN_REGS     10U
-#define P_TAG        0U
-#define P_TYPE       1U
-#define P_DEFAULT    2U    /* 2 regs, High Word first */
-#define P_KEY        4U    /* 6 regs = 12 chars */
-#define KEY_REGS     6U
-#define KEY_CHARS    12U
+/* --- block field offsets (register index inside a block): the header is the single source ---- */
+#define F_FLAGS      PLC_MQTT_SUB_OFF_FLAGS
+#define F_TIMEOUT    PLC_MQTT_SUB_OFF_TIMEOUT    /* 2 regs, High Word first */
+#define F_PIN_COUNT  PLC_MQTT_SUB_OFF_PIN_COUNT
+#define F_TOPIC      PLC_MQTT_SUB_OFF_TOPIC      /* 16 regs = 32 chars */
+#define TOPIC_REGS   PLC_MQTT_SUB_TOPIC_REGS
+#define F_PINS       PLC_MQTT_SUB_OFF_PINS
+#define PIN_REGS     PLC_MQTT_SUB_PIN_REGS       /* 16 */
+#define P_TAG        PLC_MQTT_SUB_PIN_OFF_TAG
+#define P_TYPE       PLC_MQTT_SUB_PIN_OFF_TYPE
+#define P_DEFAULT    PLC_MQTT_SUB_PIN_OFF_DEFAULT /* 2 regs, High Word first */
+#define P_KEY        PLC_MQTT_SUB_PIN_OFF_KEY    /* 12 regs = 24 chars */
+#define KEY_REGS     PLC_MQTT_SUB_KEY_REGS
+#define KEY_CHARS    PLC_MQTT_SUB_KEY_CHARS
 
 /* F_FLAGS */
 #define FLAG_ENABLED     0x0001U
@@ -63,7 +63,7 @@ typedef struct {
 typedef struct {
     uint8_t head;                               /* oldest message */
     uint8_t count;
-    uint8_t len[DEPTH];
+    uint16_t len[DEPTH];                        /* up to PLC_MQTT_SUB_PAYLOAD_MAX = 480 */
     char    buf[DEPTH][PLC_MQTT_SUB_PAYLOAD_MAX];
 } queue_t;
 
@@ -73,8 +73,8 @@ typedef struct {
     uint32_t last_rx_ms;
 } block_rt_t;
 
-static uint16_t   s_run[BLOCKS][REGS];     /* RUNNING */
-static uint16_t   s_draft[BLOCKS][REGS];   /* valid only where the mask bit is set */
+static uint16_t   s_run[BLOCKS][USED];     /* RUNNING: offsets 0..87 */
+static uint16_t   s_draft[BLOCKS][REGS];   /* valid only where the mask bit is set: all 128 registers, so COMMIT sees a write into the reserved part */
 static uint8_t    s_draft_mask;
 static queue_t    s_q[BLOCKS];
 static block_rt_t s_rt[BLOCKS];
@@ -187,8 +187,22 @@ static bool topic_match(const char *f, const char *t)
 /* ------------------------------------------------------------------------ */
 /* Validation of one block                                                  */
 
+/* `b` has all REGS registers (the draft, or an imported block padded with zeros). */
+static bool reserved_is_zero(const uint16_t *b)
+{
+    if (b[1] != 0U || b[5] != 0U || b[6] != 0U || b[7] != 0U) { return false; }
+    for (unsigned r = USED; r < REGS; r++) {
+        if (b[r] != 0U) { return false; }
+    }
+    return true;
+}
+
 static bool block_valid(const uint16_t *b, unsigned idx)
 {
+    if (!reserved_is_zero(b)) {            /* decision with the App team: reject, whether the block is enabled or not */
+        log_warn(TAG, "block %u: a reserved register is not 0", idx);
+        return false;
+    }
     if (!blk_enabled(b)) {
         return true;                       /* the App writes 0 into a block it no longer uses */
     }
@@ -665,7 +679,8 @@ void plc_mqtt_sub_read(uint16_t offset, uint16_t quantity, uint16_t *registers_o
 {
     for (uint16_t i = 0U; i < quantity; i++) {
         const uint16_t o = (uint16_t)(offset + i);
-        registers_out[i] = (o < PLC_MQTT_SUB_REGS) ? s_run[o / REGS][o % REGS] : 0U;
+        registers_out[i] = 0U;
+        if (o < PLC_MQTT_SUB_REGS && (o % REGS) < USED) { registers_out[i] = s_run[o / REGS][o % REGS]; }
     }
 }
 
@@ -676,30 +691,8 @@ plc_mqtt_sub_write_result_t plc_mqtt_sub_write(uint16_t offset, uint16_t quantit
         const uint16_t o = (uint16_t)(offset + i);
         const unsigned blk = o / REGS;
         if ((s_draft_mask & (1U << blk)) == 0U) {
-            memcpy(s_draft[blk], s_run[blk], sizeof(s_draft[blk]));    /* a partial write keeps the rest */
-            s_draft_mask |= (uint8_t)(1U << blk);
-        }
-        s_draft[blk][o % REGS] = registers[i];
-    }
-    return PLC_MQTT_SUB_WRITE_OK;
-}
-
-void plc_mqtt_sub_ext_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
-{
-    for (uint16_t i = 0U; i < quantity; i++) {
-        const uint16_t o = (uint16_t)(offset + i);
-        registers_out[i] = (o < PLC_MQTT_SUB_EXT_REGS) ? s_run[LEGACY + o / REGS][o % REGS] : 0U;
-    }
-}
-
-plc_mqtt_sub_write_result_t plc_mqtt_sub_ext_write(uint16_t offset, uint16_t quantity, const uint16_t *registers)
-{
-    if ((uint32_t)offset + quantity > PLC_MQTT_SUB_EXT_REGS) { return PLC_MQTT_SUB_WRITE_BAD_ADDRESS; }
-    for (uint16_t i = 0U; i < quantity; i++) {
-        const uint16_t o = (uint16_t)(offset + i);
-        const unsigned blk = LEGACY + o / REGS;
-        if ((s_draft_mask & (1U << blk)) == 0U) {
-            memcpy(s_draft[blk], s_run[blk], sizeof(s_draft[blk]));    /* a partial write keeps the rest */
+            memcpy(s_draft[blk], s_run[blk], sizeof(s_run[blk]));      /* a partial write keeps the rest */
+            memset(&s_draft[blk][USED], 0, (REGS - USED) * sizeof(uint16_t));
             s_draft_mask |= (uint8_t)(1U << blk);
         }
         s_draft[blk][o % REGS] = registers[i];
@@ -720,7 +713,7 @@ void plc_mqtt_sub_commit_draft(void)
     unsigned enabled = 0U;
     for (unsigned i = 0U; i < BLOCKS; i++) {
         if ((s_draft_mask & (1U << i)) != 0U) {
-            memcpy(s_run[i], s_draft[i], sizeof(s_run[i]));
+            memcpy(s_run[i], s_draft[i], sizeof(s_run[i]));            /* the 88 used registers */
             block_reset(i);
             if (blk_enabled(s_run[i]) && (s_run[i][F_FLAGS] & FLAG_FIFO) != 0U && DEPTH <= 1U) {
                 log_warn(TAG, "block %u asks for a FIFO but SPLC_MQTT_SUB_FIFO_DEPTH is 1: latest message only", i);
@@ -737,75 +730,46 @@ void plc_mqtt_sub_commit_draft(void)
 
 void plc_mqtt_sub_discard_draft(void) { s_draft_mask = 0U; }
 
-/* Blocks [first, first + n): `out` / `in` start at the image of block `first`. */
-static void blocks_export(uint8_t *out, unsigned first, unsigned n)
+unsigned plc_mqtt_sub_active_count(void)
 {
-    for (unsigned b = 0U; b < n; b++) {
-        for (unsigned r = 0U; r < REGS; r++) {
-            const uint16_t v = s_run[first + b][r];
-            out[(b * REGS + r) * 2U]      = (uint8_t)(v >> 8);
-            out[(b * REGS + r) * 2U + 1U] = (uint8_t)(v & 0xFFU);
-        }
+    unsigned n = 0U;
+    for (unsigned i = 0U; i < BLOCKS; i++) {
+        if (blk_enabled(s_run[i])) { n++; }       /* a RUNNING block is always valid */
     }
-}
-
-static bool blocks_import(const uint8_t *in, unsigned first, unsigned n)
-{
-    uint16_t blk[REGS];                          /* 128 B on the stack: no static copy */
-    for (unsigned b = 0U; b < n; b++) {
-        for (unsigned r = 0U; r < REGS; r++) {
-            blk[r] = (uint16_t)(((uint16_t)in[(b * REGS + r) * 2U] << 8) | in[(b * REGS + r) * 2U + 1U]);
-        }
-        if (!block_valid(blk, first + b)) { return false; }          /* nothing applied yet */
-    }
-    for (unsigned b = 0U; b < n; b++) {
-        for (unsigned r = 0U; r < REGS; r++) {
-            s_run[first + b][r] = (uint16_t)(((uint16_t)in[(b * REGS + r) * 2U] << 8) | in[(b * REGS + r) * 2U + 1U]);
-        }
-        block_reset(first + b);
-    }
-    s_draft_mask = 0U;
-    s_gen++;
-    return true;
+    return n;
 }
 
 void plc_mqtt_sub_export(uint8_t *out)
 {
-    blocks_export(out, 0U, LEGACY);              /* blocks 0..1 only: byte-identical to phase 1 */
+    for (unsigned b = 0U; b < BLOCKS; b++) {
+        for (unsigned r = 0U; r < USED; r++) {
+            const uint16_t v = s_run[b][r];
+            out[(b * USED + r) * 2U]      = (uint8_t)(v >> 8);
+            out[(b * USED + r) * 2U + 1U] = (uint8_t)(v & 0xFFU);
+        }
+    }
+}
+
+static uint16_t img_reg(const uint8_t *in, unsigned b, unsigned r)
+{
+    return (uint16_t)(((uint16_t)in[(b * USED + r) * 2U] << 8) | in[(b * USED + r) * 2U + 1U]);
 }
 
 bool plc_mqtt_sub_import(const uint8_t *in)
 {
-    return blocks_import(in, 0U, LEGACY);
-}
-
-void plc_mqtt_sub_ext_export(uint8_t *out)
-{
-    blocks_export(out, LEGACY, BLOCKS - LEGACY);
-}
-
-bool plc_mqtt_sub_ext_import(const uint8_t *in)
-{
-    return blocks_import(in, LEGACY, BLOCKS - LEGACY);
-}
-
-bool plc_mqtt_sub_ext_is_default(void)
-{
-    for (unsigned b = LEGACY; b < BLOCKS; b++) {
-        for (unsigned r = 0U; r < REGS; r++) {
-            if (s_run[b][r] != 0U) { return false; }
-        }
+    uint16_t blk[REGS];                          /* 256 B on the stack: no static copy */
+    for (unsigned b = 0U; b < BLOCKS; b++) {
+        for (unsigned r = 0U; r < USED; r++) { blk[r] = img_reg(in, b, r); }
+        memset(&blk[USED], 0, (REGS - USED) * sizeof(uint16_t));
+        if (!block_valid(blk, b)) { return false; }                  /* nothing applied yet */
     }
-    return true;
-}
-
-void plc_mqtt_sub_ext_clear(void)
-{
-    for (unsigned b = LEGACY; b < BLOCKS; b++) {
-        memset(s_run[b], 0, sizeof(s_run[b]));
+    for (unsigned b = 0U; b < BLOCKS; b++) {
+        for (unsigned r = 0U; r < USED; r++) { s_run[b][r] = img_reg(in, b, r); }
         block_reset(b);
     }
-    s_gen++;                                      /* the set of topics changed: the host re-subscribes */
+    s_draft_mask = 0U;
+    s_gen++;
+    return true;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -842,7 +806,7 @@ static void enqueue(unsigned blk, const char *payload, size_t len)
         q->count++;
     }
     if (len > 0U) { memcpy(q->buf[slot], payload, len); }
-    q->len[slot] = (uint8_t)len;
+    q->len[slot] = (uint16_t)len;
 }
 
 bool splc_mqtt_input(const char *topic, const char *payload, size_t len, bool retained)
