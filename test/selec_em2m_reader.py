@@ -2,23 +2,28 @@
 import serial
 import struct
 import time
+import json
 
 
 # ============================================================
 # CONFIGURATION
 # ============================================================
 
-SERIAL_PORT = "COM35"       # USB-RS485 COM port
+SERIAL_PORT = "COM35"
 BAUDRATE = 9600
 SLAVE_ID = 1
 
-TIMEOUT = 1.5
+SERIAL_TIMEOUT = 1.0
 READ_INTERVAL = 1.0
 
-# Serial configuration: 9600, 8N1
+# Modbus RTU: 8N1
 BYTESIZE = serial.EIGHTBITS
 PARITY = serial.PARITY_NONE
 STOPBITS = serial.STOPBITS_ONE
+
+# Selec EM2M register configuration
+START_ADDRESS = 2
+REGISTER_QUANTITY = 24
 
 
 # ============================================================
@@ -41,7 +46,30 @@ def modbus_crc16(data):
 
 
 # ============================================================
-# MODBUS RTU - READ INPUT REGISTERS (FC04)
+# READ EXACT NUMBER OF BYTES
+# ============================================================
+
+def read_exact(ser, length):
+    data = bytearray()
+    start_time = time.monotonic()
+
+    while len(data) < length:
+
+        chunk = ser.read(length - len(data))
+
+        if chunk:
+            data.extend(chunk)
+
+        if time.monotonic() - start_time > SERIAL_TIMEOUT:
+            raise TimeoutError(
+                f"Timeout: received {len(data)}/{length} bytes"
+            )
+
+    return data
+
+
+# ============================================================
+# MODBUS FC04 - READ INPUT REGISTERS
 # ============================================================
 
 def read_input_registers(ser, slave_id, start_address, quantity):
@@ -57,7 +85,7 @@ def read_input_registers(ser, slave_id, start_address, quantity):
 
     crc = modbus_crc16(request)
 
-    # Modbus CRC is transmitted low byte first
+    # CRC low byte first
     request.append(crc & 0xFF)
     request.append((crc >> 8) & 0xFF)
 
@@ -66,49 +94,44 @@ def read_input_registers(ser, slave_id, start_address, quantity):
     ser.write(request)
     ser.flush()
 
-    expected_length = 5 + quantity * 2
-    response = bytearray()
+    # Read response header
+    header = read_exact(ser, 3)
 
-    start_time = time.monotonic()
-
-    while len(response) < expected_length:
-
-        remaining = expected_length - len(response)
-        chunk = ser.read(remaining)
-
-        if chunk:
-            response.extend(chunk)
-
-        if time.monotonic() - start_time > TIMEOUT:
-            raise TimeoutError(
-                f"Modbus timeout. Received "
-                f"{len(response)}/{expected_length} bytes. "
-                f"RX: {response.hex(' ')}"
-            )
-
-    # Check Slave ID
-    if response[0] != slave_id:
+    if header[0] != slave_id:
         raise ValueError(
-            f"Wrong Slave ID: {response[0]}"
+            f"Wrong Slave ID: {header[0]}"
         )
 
-    # Check Modbus exception response
-    if response[1] & 0x80:
+    # Modbus exception response
+    if header[1] & 0x80:
+        tail = read_exact(ser, 2)
+        response = header + tail
+
+        received_crc = response[-2] | (response[-1] << 8)
+        calculated_crc = modbus_crc16(response[:-2])
+
+        if received_crc != calculated_crc:
+            raise ValueError("CRC error in exception response")
+
         raise RuntimeError(
-            f"Modbus exception code: 0x{response[2]:02X}"
+            f"Modbus exception: 0x{header[2]:02X}"
         )
 
-    # Check Function Code
-    if response[1] != 0x04:
+    if header[1] != 0x04:
         raise ValueError(
-            f"Wrong Function Code: 0x{response[1]:02X}"
+            f"Wrong Function Code: 0x{header[1]:02X}"
         )
 
-    # Check byte count
-    if response[2] != quantity * 2:
+    byte_count = header[2]
+
+    if byte_count != quantity * 2:
         raise ValueError(
-            f"Wrong byte count: {response[2]}"
+            f"Wrong byte count: {byte_count}"
         )
+
+    # Read data + CRC
+    tail = read_exact(ser, byte_count + 2)
+    response = header + tail
 
     # Verify CRC
     received_crc = response[-2] | (response[-1] << 8)
@@ -123,7 +146,7 @@ def read_input_registers(ser, slave_id, start_address, quantity):
     # Extract 16-bit registers
     registers = []
 
-    for i in range(3, 3 + quantity * 2, 2):
+    for i in range(3, 3 + byte_count, 2):
         value = (response[i] << 8) | response[i + 1]
         registers.append(value)
 
@@ -131,7 +154,7 @@ def read_input_registers(ser, slave_id, start_address, quantity):
 
 
 # ============================================================
-# DECODE FLOAT32 - WORD SWAPPED
+# FLOAT32 WORD SWAPPED
 # ============================================================
 
 def decode_float_swapped(registers, index):
@@ -139,7 +162,6 @@ def decode_float_swapped(registers, index):
     low_word = registers[index]
     high_word = registers[index + 1]
 
-    # Swap 16-bit word order
     raw_bytes = struct.pack(
         ">HH",
         high_word,
@@ -150,33 +172,51 @@ def decode_float_swapped(registers, index):
 
 
 # ============================================================
-# READ SELEC EM2M-1P-C-100A-CE
+# READ SELEC EM2M
 # ============================================================
 
 def read_meter(ser):
 
-    # Register offset 14 -> 23
-    # FC04, Quantity = 10 registers
-    #
-    # 14-15: Active Power       (P)
-    # 16-17: Reactive Power     (Q)
-    # 18-19: Apparent Power     (S)
-    # 20-21: Voltage L-N        (U)
-    # 22-23: Current            (I)
-
     registers = read_input_registers(
         ser=ser,
         slave_id=SLAVE_ID,
-        start_address=14,
-        quantity=10
+        start_address=START_ADDRESS,
+        quantity=REGISTER_QUANTITY
     )
 
+    # Register offset 2 is index 0
+    #
+    # 30002: Import Active Energy -> index 0
+    # 30014: Active Power         -> index 12
+    # 30016: Reactive Power       -> index 14
+    # 30018: Apparent Power       -> index 16
+    # 30020: Voltage              -> index 18
+    # 30022: Current              -> index 20
+    # 30024: Power Factor         -> index 22
+
+    energy_import = decode_float_swapped(registers, 0)
+    active_power_kw = decode_float_swapped(registers, 12)
+    reactive_power = decode_float_swapped(registers, 14)
+    apparent_power = decode_float_swapped(registers, 16)
+    voltage = decode_float_swapped(registers, 18)
+    current = decode_float_swapped(registers, 20)
+    power_factor = decode_float_swapped(registers, 22)
+
+    # Convert active power from kW to W
+    active_power_w = active_power_kw * 1000.0
+
     data = {
-        "P": decode_float_swapped(registers, 0),
-        "Q": decode_float_swapped(registers, 2),
-        "S": decode_float_swapped(registers, 4),
-        "U": decode_float_swapped(registers, 6),
-        "I": decode_float_swapped(registers, 8),
+        "voltage": {
+            "l1": round(voltage, 2)
+        },
+        "current": {
+            "l1": round(current, 3)
+        },
+        "active_power": {
+            "total": round(active_power_w, 2)
+        },
+        "power_factor": round(power_factor, 3),
+        "energy_import": round(energy_import, 3)
     }
 
     return data
@@ -189,14 +229,16 @@ def read_meter(ser):
 def main():
 
     print("=" * 65)
-    print("       SELEC EM2M-1P-C-100A-CE MODBUS RTU READER")
+    print("       SELEC EM2M-1P-C-100A-CE MODBUS RTU")
     print("=" * 65)
 
-    print(f"COM PORT : {SERIAL_PORT}")
-    print(f"BAUDRATE : {BAUDRATE}")
-    print(f"SLAVE ID : {SLAVE_ID}")
-    print("FORMAT   : 8N1")
-    print("FC       : 04 - READ INPUT REGISTERS")
+    print(f"COM PORT       : {SERIAL_PORT}")
+    print(f"BAUDRATE       : {BAUDRATE}")
+    print(f"SLAVE ID       : {SLAVE_ID}")
+    print("FORMAT         : 8N1")
+    print("FUNCTION CODE  : 04")
+    print(f"START ADDRESS  : {START_ADDRESS}")
+    print(f"QUANTITY       : {REGISTER_QUANTITY}")
     print("=" * 65)
 
     try:
@@ -213,16 +255,6 @@ def main():
             print("\nUSB-RS485 connected.")
             print("Start reading meter...\n")
 
-            print(
-                f"{'P (kW)':>12} | "
-                f"{'Q (kVAr)':>12} | "
-                f"{'S (kVA)':>12} | "
-                f"{'U (V)':>12} | "
-                f"{'I (A)':>12}"
-            )
-
-            print("-" * 75)
-
             while True:
 
                 try:
@@ -230,12 +262,14 @@ def main():
                     data = read_meter(ser)
 
                     print(
-                        f"{data['P']:12.3f} | "
-                        f"{data['Q']:12.3f} | "
-                        f"{data['S']:12.3f} | "
-                        f"{data['U']:12.2f} | "
-                        f"{data['I']:12.3f}"
+                        json.dumps(
+                            data,
+                            indent=4,
+                            ensure_ascii=False
+                        )
                     )
+
+                    print("-" * 65)
 
                 except Exception as error:
                     print(f"Read error: {error}")
@@ -243,7 +277,7 @@ def main():
                 time.sleep(READ_INTERVAL)
 
     except serial.SerialException as error:
-        print(f"\nSerial port error: {error}")
+        print(f"Serial port error: {error}")
 
     except KeyboardInterrupt:
         print("\nStopped by user.")
