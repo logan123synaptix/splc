@@ -76,9 +76,10 @@
  * fit in rule_num sectors). The Rule Table only changes when the App commits a new
  * rule set (rare, human-triggered), unlike Retain which can change every scan
  * cycle; see docs/architecture.md section 2.6.2 for the commit protocol.
- * NOTE: plc_rule_flash.c has been written for rule_num = 1 and is still being
- * extended for rule_num > 1 (phase B of the layout design); do not set
- * SPLC_FLASH_STORE_RULE_NUM above 1 before that is done and tested on a board.
+ * NOTE: plc_rule_flash.c writes, validates and copies a record in chunks (header
+ * programmed last), so rule_num > 1 is supported. Verified on the host only
+ * (test/test_plc_rule_flash_host.py, rule_num = 1 and 2); there is no board log
+ * yet for rule_num > 1.
  *
  * Payload region: the MQTT publish/subscribe and HTTP payload templates; layout
  * and code are phase C of the layout design (this file only reserves the

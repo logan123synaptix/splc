@@ -427,7 +427,8 @@ def build_lib(c_file, svc_dir, define_dir, cfg, workdir, tag):
     for h in ("sx_flash.h", "plc_modbus_cfg.h", "plc_fb.h", "plc_mqtt.h", "plc_mbm.h", "plc_tagtype.h",
               "plc_mbw.h", "plc_pulse.h", "plc_mqtt_sub.h", "plc_zigbee.h", "plc_retain.h", "plc_wdt.h",
               "splc_log.h"):
-        (w / h).write_text('#include "stubs.h"\n')
+        # the real plc_wdt.h includes splc_opt.h (SPLC_WDG_FLASH_GRACE_MS); keep that in the stub
+        (w / h).write_text('#include "stubs.h"\n' + ('#include "splc_opt.h"\n' if h == "plc_wdt.h" else ''))
     (w / "sx_platform_config.h").write_text(platform_config(cfg))
     (w / "stm32h5xx_hal.h").write_text("#define FLASH_BASE 0x08000000UL\n")
     (w / "splc_opt.h").write_text(OPT_H)
@@ -953,7 +954,11 @@ def run_tests(rig, R, quick, gold=None):
                 rig.apply_state(s_new)
                 good = rig.save()
                 rec_new = rig.build_record(0, s_new)
-                a_ok = rig.board.region(k.a)[8:len(rec_new)] == rec_new[8:] or True
+                a_ok = rig.board.region(k.a)[8:len(rec_new)] == rec_new[8:]   # body (seq/count/crc are bytes 0..7)
+                if not a_ok:
+                    bad += 1
+                    R.check("%s cut %d/%d follow-up save: A body == Python builder" % (label, kcut, total), False,
+                            "A differs from the independently built record")
                 rig.load()
                 if not (good and rig.matches(s_new) and not rig.board.viol):
                     bad += 1
@@ -1051,6 +1056,11 @@ MUTATIONS = [
     ("copy stops after one chunk",
      [("        off += n;\n    }\n    sx_flash_write(dst_addr, head, RULE_FLASH_QUAD);",
        "        off += n;\n        break;\n    }\n    sx_flash_write(dst_addr, head, RULE_FLASH_QUAD);")]),
+    ("validate rejects a record longer than one sector",
+     [("if (record_size > SPLC_FLASH_RULE_TABLE_SIZE) {", "if (record_size > SPLC_FLASH_SECTOR_SIZE) {")]),
+    ("save erases only the first sector",
+     [("    sx_flash_erase(dst_addr, SPLC_FLASH_RULE_TABLE_SIZE);\n    const uint32_t size",
+       "    sx_flash_erase(dst_addr, SPLC_FLASH_SECTOR_SIZE);\n    const uint32_t size")]),
     ("CRC never patched into the header",
      [("    write_u16_be(&w->head[RULE_FLASH_CRC_OFFSET], w->crc);\n", "")]),
 ]

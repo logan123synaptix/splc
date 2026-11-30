@@ -392,39 +392,6 @@ static void rule_flash_ext_resolve(uint32_t addr, rule_flash_layout_t *l)
 }
 
 /*
- * Field-embedded CRC-16/MODBUS over a record buffer of `record_size`
- * bytes (header + rule data) -- see plc_rule_flash.h for why this is a
- * deliberately different scope from rule_table_wire_crc16(). The crc16
- * field (2 bytes at RULE_FLASH_CRC_OFFSET) is temporarily zeroed for the
- * calculation and restored afterward, same convention as
- * plc_retain.c's retain_record_crc().
- *
- * Built from crc16_modbus_update() (plc_modbus_cfg.h) one byte at a
- * time -- the exact same underlying CRC-16/MODBUS algorithm
- * rule_table_wire_crc16() uses, just applied over a wider byte range
- * (header included). Not a "third CRC formula": same polynomial/init
- * value, different scope.
- */
-static uint16_t rule_flash_record_crc(uint8_t *buf, uint32_t record_size)
-{
-    uint8_t saved0 = buf[RULE_FLASH_CRC_OFFSET];
-    uint8_t saved1 = buf[RULE_FLASH_CRC_OFFSET + 1U];
-
-    buf[RULE_FLASH_CRC_OFFSET]      = 0;
-    buf[RULE_FLASH_CRC_OFFSET + 1U] = 0;
-
-    uint16_t crc = 0xFFFFU;
-    for (uint32_t i = 0; i < record_size; i++) {
-        crc = crc16_modbus_update(crc, buf[i]);
-    }
-
-    buf[RULE_FLASH_CRC_OFFSET]      = saved0;
-    buf[RULE_FLASH_CRC_OFFSET + 1U] = saved1;
-
-    return crc;
-}
-
-/*
  * Write stream. Bytes are put in record order; the CRC (header's crc field counted as zero, exactly
  * the old whole-buffer scope) runs over them. Offsets 0..15 stay in head[] and are programmed LAST,
  * after every other byte: a power cut while the record is being written leaves the header erased
