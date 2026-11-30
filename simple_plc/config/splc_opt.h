@@ -66,24 +66,48 @@
 
 /* Total on-chip Flash of THIS chip, in KB (e.g. 256 for STM32H523CC, 512 for
  * STM32H523/H533 "E" parts, 2048 for STM32H563/H573). The Flash data regions
- * (Rule Table A/B + Retain, 5 sectors) are always placed at the END of the
- * Flash and counted backwards from this size, so this is the only number a
- * product has to state (platforms/<family>/<chip>/flash_define). The sector
+ * (Rule + config A/B, Payload + backup, Retain, certificate store) are placed
+ * at the END of the Flash and counted backwards from this size, so this is the
+ * only number a product has to state to place them (platforms/<family>/<chip>/
+ * flash_define; the layout is in docs/SPLC_Flash_Layout_Design.md). The sector
  * size is a property of the chip family, not an option. The firmware image
- * must stay below the data region: set the linker's FLASH LENGTH to
- * SPLC_FLASH_SIZE_KB minus the reserved size (SPLC_FLASH_RESERVED_SIZE). */
+ * must stay below the data area: set the linker's FLASH LENGTH to at most
+ * SPLC_FLASH_DATA_LOW_ADDR - FLASH_BASE (splc_flash_define.h; 0x34000 = 208 KB
+ * on a 256 KB chip with the three NUM options below at 1). */
 #ifndef SPLC_FLASH_SIZE_KB
 #define SPLC_FLASH_SIZE_KB               256
 #endif
 
-/* OPTIONAL: absolute address of the LOWEST data sector (Retain sector 1 of 3).
- * Leave it undefined (default) and the 5 data sectors are the last 5 sectors
- * of the Flash, counted back from SPLC_FLASH_SIZE_KB. Define it when a host
- * firmware (bootloader, A/B app slots, ...) already owns the end of the Flash
- * and has carved a 40 KB hole elsewhere: it must be 8 KB aligned, inside
- * bank 2, and the 5 sectors [addr, addr + 40 KB) must belong to SimplePLC
- * alone. Example: #define SPLC_FLASH_DATA_ADDR 0x081F0000UL */
+/* OPTIONAL: absolute address where the data area ENDS (one byte past its last
+ * sector). CHANGED in flash layout v2: before, this was the LOWEST address of a
+ * 40 KB hole; now the regions are laid out DOWNWARDS from this address.
+ * Leave it undefined (default) and the data area ends at the end of the Flash
+ * (SPLC_FLASH_SIZE_KB). Define it when a host firmware (bootloader, A/B app
+ * slots, ...) already owns the end of the Flash and has carved a hole elsewhere:
+ * it must be 8 KB aligned, and the whole data area (the sectors below, plus 1
+ * certificate sector) must lie inside bank 2 and belong to SimplePLC alone.
+ * Example (a 2 MB part whose last 64 KB belong to the host, so the data area
+ * ends at 0x081F0000): #define SPLC_FLASH_DATA_ADDR 0x081F0000UL */
 /* #define SPLC_FLASH_DATA_ADDR          0x081F0000UL */
+
+/* Size of the Flash data regions, in 8 KB sectors (flash layout v2). Rule and
+ * Payload each have a backup copy of the same size, so the data area is
+ *     2*RULE_NUM + 2*PAYLOAD_NUM + RETAIN_NUM + 1 (certificate store) sectors.
+ *   SPLC_FLASH_STORE_RULE_NUM     the Rule + config record (one copy). It must hold
+ *                                 SPLC_RULE_FLASH_RECORD_MAX_SIZE (checked at compile time).
+ *                                 Values above 1 are NOT supported by plc_rule_flash.c yet.
+ *   SPLC_FLASH_STORE_PAYLOAD_NUM  the MQTT/HTTP payload record (one copy); not used by code yet.
+ *   SPLC_FLASH_STORE_RETAIN_NUM   the Retain log; plc_retain.c implements 1 sector only,
+ *                                 anything else stops the build. */
+#ifndef SPLC_FLASH_STORE_RULE_NUM
+#define SPLC_FLASH_STORE_RULE_NUM        1
+#endif
+#ifndef SPLC_FLASH_STORE_PAYLOAD_NUM
+#define SPLC_FLASH_STORE_PAYLOAD_NUM     1
+#endif
+#ifndef SPLC_FLASH_STORE_RETAIN_NUM
+#define SPLC_FLASH_STORE_RETAIN_NUM      1
+#endif
 
 /* Product/board. Must agree with the board source CMake builds
  * (-DSPLC_BOARD_SKU=..., default zigbee_io); the board .c checks this and
@@ -134,7 +158,8 @@
  * ==================================================================== */
 /* Period of the routine snapshot (written only when the data changed).
  * Shortening it spends Flash endurance: the endurance estimate in
- * flash_define assumes 5 minutes. */
+ * flash_define assumes 10 minutes (the product sets that in its splcopts.h;
+ * this library default is still 5 minutes). */
 #ifndef RETAIN_SNAPSHOT_PERIOD_MS
 #define RETAIN_SNAPSHOT_PERIOD_MS        (5U * 60U * 1000U)
 #endif

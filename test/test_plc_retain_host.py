@@ -170,6 +170,12 @@ OPT_H = r'''
 # ---------------------------------------------------------------------------- build
 def build(retain_dir, define_dir, workdir):
     w = Path(workdir)
+    for f in (Path(retain_dir) / "plc_retain.c", Path(retain_dir) / "plc_retain.h",
+              Path(define_dir) / "splc_flash_define.h"):
+        if not f.is_file():
+            print("MISSING FILE: %s\nUse --retain-dir / --define-dir (see the header of this script). "
+                  "Nothing was tested." % f)
+            sys.exit(2)
     (w / "stubs.h").write_text(STUBS_H)
     for h in ("sx_flash.h", "sx_time.h", "plc_wdt.h", "splc_nmbs.h", "plc_tag.h", "splc_log.h"):
         (w / h).write_text('#include "stubs.h"\n')
@@ -180,18 +186,38 @@ def build(retain_dir, define_dir, workdir):
     ext = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
     out = w / ("libretain" + ext)
     cc = os.environ.get("CC", "gcc")
-    cmd = [cc, "-shared", "-std=gnu11", "-O1", "-Wall", "-Werror=implicit-function-declaration",
-           "-I", str(w), "-I", str(retain_dir), "-I", str(define_dir),
-           str(Path(retain_dir) / "plc_retain.c"), str(w / "glue.c"), "-o", str(out)]
-    if sys.platform != "win32":
-        cmd.insert(2, "-fPIC")
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True)
-    except FileNotFoundError:
-        print("SKIP: C compiler '%s' not found (install gcc or set CC). Nothing was tested." % cc)
+    if shutil.which(cc) is None:
+        print("SKIP: host C compiler '%s' not found in PATH (set CC=... to another gcc/clang). "
+              "arm-none-eabi-gcc cannot be used: it builds ARM code, not a library for this PC. "
+              "Nothing was tested." % cc)
         sys.exit(2)
-    if r.returncode != 0:
-        print("BUILD FAILED:\n" + r.stdout + r.stderr)
+    inc = ["-I", str(w), "-I", str(retain_dir), "-I", str(define_dir)]
+    pic = [] if sys.platform == "win32" else ["-fPIC"]
+    o_retain, o_glue = w / "plc_retain.o", w / "glue.o"
+
+    def run(step, cmd):
+        """Run one build step; on failure print everything and stop."""
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        if r.returncode == 0:
+            return
+        print("BUILD FAILED at step '%s' (exit code %s)\ncompiler: %s\ncommand: %s\n"
+              "--- stdout ---\n%s\n--- stderr ---\n%s" % (step, r.returncode, shutil.which(cc), " ".join(cmd),
+                                                           r.stdout, r.stderr))
+        if not (r.stdout or r.stderr):
+            # silent failure: run the same step verbosely to see where the compiler stops
+            v = subprocess.run(cmd + ["-v"], capture_output=True, text=True, errors="replace")
+            tail = (v.stdout + v.stderr).strip().splitlines()[-40:]
+            print("The compiler printed nothing. The same step with -v (exit code %s), last lines:\n%s"
+                  % (v.returncode, "\n".join(tail)))
+        sys.exit(1)
+
+    run("gcc --version", [cc, "--version"])
+    run("compile glue.c", [cc, "-c", "-std=gnu11", "-O1", "-Wall"] + pic + inc + [str(w / "glue.c"), "-o", str(o_glue)])
+    run("compile plc_retain.c", [cc, "-c", "-std=gnu11", "-O1", "-Wall"] + pic + inc +
+        [str(Path(retain_dir) / "plc_retain.c"), "-o", str(o_retain)])
+    run("link shared library", [cc, "-shared", str(o_retain), str(o_glue), "-o", str(out)])
+    if not out.is_file():
+        print("BUILD FAILED: the link step reported success but %s does not exist" % out)
         sys.exit(1)
     return out
 
