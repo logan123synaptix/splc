@@ -23,6 +23,9 @@
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
 #endif
+#if SPLC_PULSE_ENABLE
+#include "plc_pulse.h"
+#endif
 #if SPLC_INDICATOR_ENABLE
 #include "plc_indicator.h"
 #endif
@@ -91,6 +94,9 @@ void plc_engine_init(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_init();   /* before plc_rule_flash_load(): the Flash record will fill it (decision 47) */
+#endif
+#if SPLC_PULSE_ENABLE
+    plc_pulse_init();      /* before plc_rule_flash_load(): the Flash record (EXT section) will fill it (phase 2) */
 #endif
 
     rule_table_load_from_flash();

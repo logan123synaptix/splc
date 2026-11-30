@@ -25,6 +25,9 @@
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
 #endif
+#if SPLC_PULSE_ENABLE
+#include "plc_pulse.h"
+#endif
 #include "plc_wifi.h"
 #include "plc_mqtt_tls.h"
 #if SPLC_ZIGBEE_ENABLE
@@ -67,6 +70,17 @@ static uint8_t         s_types_backup[PLC_TAGTYPE_FLASH_SIZE];
 #if SPLC_MQTT_SUB_ENABLE
 static uint8_t         s_sub_backup[PLC_MQTT_SUB_FLASH_SIZE];
 #endif
+/* Phase 2 blocks (publish 4..7, subscribe 2..7, PULSE): cleared with the rules too, so a failed Flash
+ * save must be able to put them back. */
+#if SPLC_MQTT_ENABLE
+static uint8_t         s_mqtt_ext_backup[PLC_MQTT_EXT_FLASH_SIZE];
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+static uint8_t         s_sub_ext_backup[PLC_MQTT_SUB_EXT_FLASH_SIZE];
+#endif
+#if SPLC_PULSE_ENABLE
+static uint8_t         s_pulse_backup[PLC_PULSE_FLASH_SIZE];
+#endif
 
 bool plc_clear_rules(void)
 {
@@ -88,6 +102,15 @@ bool plc_clear_rules(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_export(s_sub_backup);    /* and the MQTT Subscribe blocks */
+#endif
+#if SPLC_MQTT_ENABLE
+    plc_mqtt_ext_export(s_mqtt_ext_backup);       /* phase 2: publish blocks 4..7 */
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+    plc_mqtt_sub_ext_export(s_sub_ext_backup);    /* phase 2: subscribe blocks 2..7 */
+#endif
+#if SPLC_PULSE_ENABLE
+    plc_pulse_export(s_pulse_backup);             /* phase 2: PULSE configuration */
 #endif
 
     /*
@@ -119,6 +142,9 @@ bool plc_clear_rules(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_clear_all();  /* every block disabled, draft and queues dropped; BEFORE the save like the others */
+#endif
+#if SPLC_PULSE_ENABLE
+    plc_pulse_clear_all();     /* phase 2: every PULSE block empty, draft dropped; BEFORE the save like the others */
 #endif
 #if SPLC_ZIGBEE_ENABLE
     /* Decision 98: CLEAR_RULES does NOT wipe the Zigbee configuration (it belongs to the device,
@@ -158,6 +184,15 @@ bool plc_clear_rules(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     (void)plc_mqtt_sub_import(s_sub_backup);    /* valid before, tag layout unchanged */
+#endif
+#if SPLC_MQTT_ENABLE
+    (void)plc_mqtt_ext_import(s_mqtt_ext_backup);       /* phase 2, valid before */
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+    (void)plc_mqtt_sub_ext_import(s_sub_ext_backup);    /* phase 2, valid before */
+#endif
+#if SPLC_PULSE_ENABLE
+    (void)plc_pulse_import(s_pulse_backup);             /* phase 2, valid before */
 #endif
     return false;
 }
