@@ -159,12 +159,31 @@ _Static_assert((RULE_FLASH_FLAGS_OWNED | SPLC_RULE_FLASH_COUNT_MASK) == 0xFFFFU,
 #define RULE_FLASH_CRC_OFFSET         6U
 #define RULE_FLASH_DATA_OFFSET        SPLC_RULE_FLASH_HEADER_SIZE
 
-/* Working buffer for one full-size record (header + up to MAX_RULES
- * records' wire bytes + the FB section + the MQTT section). Static, not stack-allocated: this
- * is Layer 3 running on a small MCU with a bounded stack budget, and this
- * buffer (3336 bytes, 4296 with MQTT) is large enough that putting it on the stack of a
- * function called from write_commit_command() would be a needless risk. */
-static uint8_t s_rule_flash_buf[SPLC_RULE_FLASH_RECORD_MAX_SIZE];
+/* Rule record I/O is chunked (flash layout v2, rule_num >= 1): no buffer holds a whole record.
+ *   s_rule_flash_buf  1 KB scratch: one config section at a time (the plc_*_export()/_import() calls
+ *                     need one contiguous section; the largest is the 960-byte MQTT section), and the
+ *                     chunk buffer of validate / copy.
+ *   rule_wr_t         the write stream: 16-byte head (header + first 8 data bytes, programmed LAST)
+ *                     and a 256-byte chunk that is programmed whenever it is full.
+ * A record is therefore limited by rule_num sectors only, not by RAM. */
+#define RULE_FLASH_BUF_SIZE   1024U
+#define RULE_FLASH_CHUNK      256U
+#define RULE_FLASH_QUAD       16U
+_Static_assert(RULE_FLASH_BUF_SIZE % RULE_FLASH_QUAD == 0U && RULE_FLASH_CHUNK % RULE_FLASH_QUAD == 0U,
+               "the scratch buffer and the write chunk must be whole 16-byte quad-words");
+_Static_assert(SPLC_RULE_FLASH_FB_SIZE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_MQTT_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_MB_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_TYPES_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_SUB_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_MBW_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_ZIGBEE_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_WILL_RESERVE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_EXT_PULSE_SIZE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_EXT_PUB_SIZE <= RULE_FLASH_BUF_SIZE &&
+               SPLC_RULE_FLASH_EXT_SUB_SIZE <= RULE_FLASH_BUF_SIZE,
+               "every config section must fit the 1 KB scratch buffer (raise RULE_FLASH_BUF_SIZE)");
+static uint8_t s_rule_flash_buf[RULE_FLASH_BUF_SIZE];
 
 /* Working buffer of decoded SPLC_RuleRecord structs (RAM layout), used
  * only by plc_rule_flash_load() right before calling rule_table_commit().
@@ -406,13 +425,74 @@ static uint16_t rule_flash_record_crc(uint8_t *buf, uint32_t record_size)
 }
 
 /*
- * Builds a full record (header + rule_count x 32-byte wire data + FB section
- * [+ MQTT section]) into s_rule_flash_buf from the CURRENT in-RAM state, with
- * the given seq_num. Returns the record's total size in bytes -- the exact
- * number of bytes that should be written to/read from Flash for this record,
- * NOT SPLC_RULE_FLASH_RECORD_MAX_SIZE.
+ * Write stream. Bytes are put in record order; the CRC (header's crc field counted as zero, exactly
+ * the old whole-buffer scope) runs over them. Offsets 0..15 stay in head[] and are programmed LAST,
+ * after every other byte: a power cut while the record is being written leaves the header erased
+ * (0xFF), so the record can never validate and the A/B mechanism treats it as absent. Flash H5
+ * programs 16-byte quad-words once each, which is why the head is a whole quad-word (header 8 B +
+ * the first 8 data bytes) and the rest starts on a quad-word boundary.
  */
-static uint32_t rule_flash_build_record(uint32_t seq_num)
+typedef struct {
+    uint32_t base;
+    uint32_t total;     /* bytes put so far (= record size once finished) */
+    uint32_t flashed;   /* body bytes (offset >= 16) already programmed */
+    uint32_t fill;      /* bytes waiting in chunk[] */
+    uint16_t crc;
+    uint8_t  head[RULE_FLASH_QUAD];
+    uint8_t  chunk[RULE_FLASH_CHUNK];
+} rule_wr_t;
+
+static rule_wr_t s_rule_wr;
+
+static void rule_wr_begin(rule_wr_t *w, uint32_t base)
+{
+    w->base = base;
+    w->total = 0U;
+    w->flashed = 0U;
+    w->fill = 0U;
+    w->crc = 0xFFFFU;
+    memset(w->head, 0xFF, sizeof(w->head));
+}
+
+static void rule_wr_flush(rule_wr_t *w)
+{
+    if (w->fill != 0U) {
+        sx_flash_write(w->base + RULE_FLASH_QUAD + w->flashed, w->chunk, w->fill);
+        w->flashed += w->fill;
+        w->fill = 0U;
+    }
+}
+
+static void rule_wr_put(rule_wr_t *w, const uint8_t *d, uint32_t n)
+{
+    for (uint32_t i = 0U; i < n; i++) {
+        const uint8_t b = d[i];
+        w->crc = crc16_modbus_update(w->crc, b);
+        if (w->total < RULE_FLASH_QUAD) {
+            w->head[w->total] = b;
+        } else {
+            w->chunk[w->fill++] = b;
+            if (w->fill == RULE_FLASH_CHUNK) {
+                rule_wr_flush(w);
+            }
+        }
+        w->total++;
+    }
+}
+
+/* Programs the tail, patches the CRC into the head and programs the head last. Returns the size. */
+static uint32_t rule_wr_finish(rule_wr_t *w)
+{
+    rule_wr_flush(w);
+    write_u16_be(&w->head[RULE_FLASH_CRC_OFFSET], w->crc);
+    sx_flash_write(w->base, w->head, RULE_FLASH_QUAD);
+    return w->total;
+}
+
+/* Builds the record from the CURRENT in-RAM state and streams it to `dst_addr` (already erased,
+ * Flash unlocked). Section order and bytes are the same as the old whole-buffer build. */
+
+static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
 {
     rule_flash_layout_t layout = {
         .rule_count = g_rule_count.rule_count,
@@ -487,101 +567,98 @@ static uint32_t rule_flash_build_record(uint32_t seq_num)
     }
 #endif
 
-    write_u32_be(&s_rule_flash_buf[RULE_FLASH_SEQ_OFFSET], seq_num);
-    /* Every save carries the FB section in the V2 (128-byte) layout, so both
-     * FB flags are always set here. */
-    write_u16_be(&s_rule_flash_buf[RULE_FLASH_COUNT_OFFSET], field);
+
+    rule_wr_t *w = &s_rule_wr;
+    rule_wr_begin(w, dst_addr);
+
+    uint8_t hdr[RULE_FLASH_DATA_OFFSET];
+    write_u32_be(&hdr[RULE_FLASH_SEQ_OFFSET], seq_num);
+    write_u16_be(&hdr[RULE_FLASH_COUNT_OFFSET], field);
+    write_u16_be(&hdr[RULE_FLASH_CRC_OFFSET], 0U);   /* the crc field counts as zero in the CRC */
+    rule_wr_put(w, hdr, sizeof(hdr));
 
     for (uint16_t i = 0; i < layout.rule_count; i++) {
-        rule_record_to_wire(&g_rule_table[i],
-                             &s_rule_flash_buf[RULE_FLASH_DATA_OFFSET + (uint32_t)i * SPLC_RULE_FLASH_RECORD_WIRE_SIZE]);
+        uint8_t wire[SPLC_RULE_FLASH_RECORD_WIRE_SIZE];
+        rule_record_to_wire(&g_rule_table[i], wire);
+        rule_wr_put(w, wire, sizeof(wire));
     }
 
-    /* FB section: the RUNNING config (plc_fb_commit_draft() has already
-     * promoted the draft by the time a COMMIT gets here). */
-    const uint32_t fb_off = RULE_FLASH_DATA_OFFSET +
-                            (uint32_t)layout.rule_count * SPLC_RULE_FLASH_RECORD_WIRE_SIZE;
-    plc_fb_export(&s_rule_flash_buf[fb_off]);
+    plc_fb_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_FB_SIZE);
 #if SPLC_MQTT_ENABLE
-    /* MQTT section: the RUNNING config too (plc_mqtt_commit_draft() has already
-     * run). It holds the broker password in clear text. */
-    plc_mqtt_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE]);
+    plc_mqtt_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_MQTT_RESERVE);
 #endif
 #if SPLC_MBM_ENABLE
-    /* MB_READ section: the RUNNING blocks (plc_mbm_commit_draft() has already run). */
-    plc_mbm_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE]);
+    plc_mbm_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_MB_RESERVE);
 #endif
 #if SPLC_REAL_ENABLE
-    /* Tag-type section: the RUNNING table (plc_tagtype_commit_draft() has already run). */
-    plc_tagtype_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE +
-                                         SPLC_RULE_FLASH_MB_RESERVE]);
+    plc_tagtype_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_TYPES_RESERVE);
 #endif
 #if SPLC_MQTT_SUB_ENABLE
-    /* MQTT Subscribe section (last): the RUNNING blocks (plc_mqtt_sub_commit_draft() has already run). */
-    plc_mqtt_sub_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE +
-                                          SPLC_RULE_FLASH_MB_RESERVE + SPLC_RULE_FLASH_TYPES_RESERVE]);
+    plc_mqtt_sub_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_SUB_RESERVE);
 #endif
 #if SPLC_MBW_ENABLE
-    /* MB_WRITE section (last): the RUNNING blocks (plc_mbw_commit_draft() has already run). */
-    plc_mbw_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE +
-                                     SPLC_RULE_FLASH_MB_RESERVE + SPLC_RULE_FLASH_TYPES_RESERVE +
-                                     SPLC_RULE_FLASH_SUB_RESERVE]);
+    plc_mbw_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_MBW_RESERVE);
 #endif
 #if SPLC_ZIGBEE_ENABLE
-    /* Zigbee section (last): the RUNNING configuration (plc_zigbee_commit_draft() has already
-     * run). It holds the network key as written. */
-    plc_zigbee_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE +
-                                        SPLC_RULE_FLASH_MB_RESERVE + SPLC_RULE_FLASH_TYPES_RESERVE +
-                                        SPLC_RULE_FLASH_SUB_RESERVE + SPLC_RULE_FLASH_MBW_RESERVE]);
+    plc_zigbee_export(s_rule_flash_buf);
+    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_ZIGBEE_RESERVE);
 #endif
 #if SPLC_MQTT_ENABLE
     if (layout.will_size != 0U) {
-        /* Last Will section (the very last one): the RUNNING Will (plc_mqtt_commit_draft() has already
-         * run). Its offset adds up the RESERVE of every section that is compiled in, because each of
-         * those sections is written in full by every save of its build. */
-        plc_mqtt_will_export(&s_rule_flash_buf[fb_off + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE +
-                                               SPLC_RULE_FLASH_MB_RESERVE + SPLC_RULE_FLASH_TYPES_RESERVE +
-                                               SPLC_RULE_FLASH_SUB_RESERVE + SPLC_RULE_FLASH_MBW_RESERVE +
-                                               SPLC_RULE_FLASH_ZIGBEE_RESERVE]);
+        plc_mqtt_will_export(s_rule_flash_buf);
+        rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_WILL_SIZE);
     }
 #endif
 
     if (layout.ext_present) {
-        /* EXT section (the very last): 4-byte header (flag bits, 16 reserved bits = 0), then the segments
-         * in bit order. It starts right after the Last Will section (or after the last section when no
-         * Will is written): the base size of the record. */
-        const uint32_t ext_off = rule_flash_base_size(&layout);
-        uint8_t *e = &s_rule_flash_buf[ext_off];
-        write_u16_be(&e[0], layout.ext_bits);
-        write_u16_be(&e[2], 0U);
-        uint32_t o = SPLC_RULE_FLASH_EXT_HDR_SIZE;
+        uint8_t eh[SPLC_RULE_FLASH_EXT_HDR_SIZE];
+        write_u16_be(&eh[0], layout.ext_bits);
+        write_u16_be(&eh[2], 0U);
+        rule_wr_put(w, eh, sizeof(eh));
 #if SPLC_PULSE_ENABLE
         if ((layout.ext_bits & SPLC_RULE_FLASH_EXT_BIT_PULSE) != 0U) {
-            plc_pulse_export(&e[o]);
-            o += SPLC_RULE_FLASH_EXT_PULSE_SIZE;
+            plc_pulse_export(s_rule_flash_buf);
+            rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_EXT_PULSE_SIZE);
         }
 #endif
 #if SPLC_MQTT_ENABLE
         if ((layout.ext_bits & SPLC_RULE_FLASH_EXT_BIT_PUB) != 0U) {
-            plc_mqtt_ext_export(&e[o]);
-            o += SPLC_RULE_FLASH_EXT_PUB_SIZE;
+            plc_mqtt_ext_export(s_rule_flash_buf);
+            rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_EXT_PUB_SIZE);
         }
 #endif
 #if SPLC_MQTT_SUB_ENABLE
         if ((layout.ext_bits & SPLC_RULE_FLASH_EXT_BIT_SUB) != 0U) {
-            plc_mqtt_sub_ext_export(&e[o]);
-            o += SPLC_RULE_FLASH_EXT_SUB_SIZE;
+            plc_mqtt_sub_ext_export(s_rule_flash_buf);
+            rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_EXT_SUB_SIZE);
         }
 #endif
     }
 
-    /* The one CRC covers header + rules + FB + MQTT + MB + TYPES + SUB + MBW + ZIGBEE + WILL + EXT. */
-    uint32_t record_size = rule_flash_record_size(&layout);
-    uint16_t crc = rule_flash_record_crc(s_rule_flash_buf, record_size);
-    write_u16_be(&s_rule_flash_buf[RULE_FLASH_CRC_OFFSET], crc);
-
-    return record_size;
+    return rule_wr_finish(w);
 }
+
+/* Erases the whole rule_num-sector region at `dst_addr`, then streams the new record into it.
+ * Flash-operation guard as before: the PVD interrupt must not start its own Flash operation
+ * while this runs (see plc_retain.h). */
+static uint32_t rule_flash_save_record(uint32_t dst_addr, uint32_t seq_num)
+{
+    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
+    retain_flash_op_begin();
+    sx_flash_unlock();
+    sx_flash_erase(dst_addr, SPLC_FLASH_RULE_TABLE_SIZE);
+    const uint32_t size = rule_flash_stream_record(dst_addr, seq_num);
+    sx_flash_lock();
+    retain_flash_op_end();
+    return size;
+}
+
 
 /*
  * Decodes one 32-byte wire image back into an SPLC_RuleRecord (RAM struct
@@ -650,46 +727,58 @@ static void rule_flash_read_header(uint32_t addr, uint32_t *seq_num_out, rule_fl
 }
 
 /*
- * Reads the full record at `addr` into s_rule_flash_buf and validates its
- * CRC. Returns true (and fills the out-params) only if:
- *   - the header's rule_count (flags already split off) is within
- *     0..MAX_RULES (a corrupted count read as a huge number must not be used
- *     to size a further read -- same defensive bound as
- *     retain_store_restore()'s count clamp), AND
- *   - the record's field-embedded CRC-16/MODBUS matches.
- *
- * Blank/erased Flash (reads back as all-0xFF) fails the check here, same as
- * plc_retain.c's retain_record_is_valid() -- there is no need to special-case
- * "blank" separately from "corrupted"; both are simply "not a valid record".
+ * Validates the record at `addr` without holding it in RAM: reads it in 1 KB chunks and runs the
+ * CRC over them (header crc field counted as zero). Returns true (and fills the out-params) only if
+ *   - the header is plausible (rule_count <= MAX_RULES, EXT header usable),
+ *   - the record fits the rule_num sectors of this build, and
+ *   - the field-embedded CRC-16/MODBUS matches.
  */
 static bool rule_flash_read_and_validate(uint32_t addr, uint32_t *seq_num_out, rule_flash_layout_t *layout_out)
 {
     rule_flash_layout_t layout;
-    rule_flash_read_header(addr, NULL, &layout);
+    uint32_t seq_num;
+    rule_flash_read_header(addr, &seq_num, &layout);
 
     if (layout.rule_count > MAX_RULES || layout.ext_bad) {
         return false;
     }
 
-    uint32_t record_size = rule_flash_record_size(&layout);
-    if (record_size > sizeof(s_rule_flash_buf)) {
-        /* A record with EXT segments this build has no room for (a feature is compiled out here). Never
-         * read past the buffer: reject it like any record this build does not understand. */
-        log_warn(TAG, "record at 0x%08lX needs %lu bytes, this build holds %lu -- rejected",
-                 (unsigned long)addr, (unsigned long)record_size, (unsigned long)sizeof(s_rule_flash_buf));
+    const uint32_t record_size = rule_flash_record_size(&layout);
+    if (record_size > SPLC_FLASH_RULE_TABLE_SIZE) {
+        log_warn(TAG, "record at 0x%08lX needs %lu bytes, the rule region holds %lu -- rejected",
+                 (unsigned long)addr, (unsigned long)record_size, (unsigned long)SPLC_FLASH_RULE_TABLE_SIZE);
         return false;
     }
-    sx_flash_read(addr, s_rule_flash_buf, record_size);
 
-    uint16_t stored_crc   = read_u16_be(&s_rule_flash_buf[RULE_FLASH_CRC_OFFSET]);
-    uint16_t computed_crc = rule_flash_record_crc(s_rule_flash_buf, record_size);
+    uint16_t computed_crc = 0xFFFFU;
+    uint16_t stored_crc   = 0U;
+    for (uint32_t pos = 0U; pos < record_size; ) {
+        uint32_t n = record_size - pos;
+        if (n > RULE_FLASH_BUF_SIZE) {
+            n = RULE_FLASH_BUF_SIZE;
+        }
+        sx_flash_read(addr + pos, s_rule_flash_buf, n);
+        for (uint32_t i = 0U; i < n; i++) {
+            const uint32_t p = pos + i;
+            uint8_t b = s_rule_flash_buf[i];
+            if (p == RULE_FLASH_CRC_OFFSET) {
+                stored_crc = (uint16_t)((uint16_t)b << 8);
+                b = 0U;
+            } else if (p == RULE_FLASH_CRC_OFFSET + 1U) {
+                stored_crc |= b;
+                b = 0U;
+            }
+            computed_crc = crc16_modbus_update(computed_crc, b);
+        }
+        pos += n;
+    }
 
     if (stored_crc != computed_crc) {
         return false;
     }
 
     if (seq_num_out != NULL) {
-        *seq_num_out = read_u32_be(&s_rule_flash_buf[RULE_FLASH_SEQ_OFFSET]);
+        *seq_num_out = seq_num;
     }
     if (layout_out != NULL) {
         *layout_out = layout;
@@ -698,90 +787,84 @@ static bool rule_flash_read_and_validate(uint32_t addr, uint32_t *seq_num_out, r
 }
 
 /*
- * Erases the sector at `dst_addr` and writes s_rule_flash_buf's current
- * contents (`size` bytes) to it. sx_flash_write() itself pads the actual
- * program operation up to the next 16-byte boundary with 0xFF -- callers
- * of this file never read that padding back, since reads are always
- * bounded by the record's own rule_count.
- */
-static void rule_flash_write_sector(uint32_t dst_addr, uint32_t size)
-{
-    /* Flash-operation guard: if the PVD interrupt fires while this erase
-     * +write is running it must not start its own Flash operation (see
-     * plc_retain.h); it defers the retain snapshot to retain_service(). */
-    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
-    retain_flash_op_begin();
-    sx_flash_unlock();
-    sx_flash_erase(dst_addr, SPLC_FLASH_RULE_TABLE_SIZE);
-    sx_flash_write(dst_addr, s_rule_flash_buf, size);
-    sx_flash_lock();
-    retain_flash_op_end();
-}
-
-/*
- * Copies a full record from `src_addr` to `dst_addr`: reads
- * SPLC_RULE_FLASH_HEADER_SIZE first to learn the real size, then reads
- * exactly that many bytes into s_rule_flash_buf, then erase+write to the
- * destination. Used for both directions of the A/B mechanism (A->B sync,
- * B->A restore) -- see plc_rule_flash.h.
+ * Copies a full record from `src_addr` to `dst_addr` in 1 KB chunks: reads the header to learn the
+ * real size, erases the destination (all rule_num sectors), copies the body, and programs the first
+ * quad-word (header) LAST, same power-cut rule as rule_wr_t. Used for both directions of the A/B
+ * mechanism (A->B sync, B->A restore) -- see plc_rule_flash.h.
  *
- * Does not validate CRC before copying: A->B copies happen when A is
- * already known-good (right after a successful write+verify), and B->A
- * copies happen precisely because B is the last-known-good fallback that
- * must always be trusted (see plc_rule_flash.h's mechanism -- B is never
- * written to except as a verified copy of a previously-good A, so it is
- * always safe to treat B as trustworthy when restoring from it).
+ * Does not validate CRC before copying: A->B copies happen when A is already known-good (right
+ * after a successful write+verify), and B->A copies happen precisely because B is the last-known-
+ * good fallback that must always be trusted.
  */
 static void rule_flash_copy_sector(uint32_t src_addr, uint32_t dst_addr)
 {
     rule_flash_layout_t layout;
     rule_flash_read_header(src_addr, NULL, &layout);
     if (layout.rule_count > MAX_RULES) {
-        layout.rule_count = MAX_RULES; /* defensive clamp, same rationale as rule_flash_read_and_validate() */
+        layout.rule_count = MAX_RULES; /* defensive clamp: a garbage header must not size the copy */
     }
 
-    /* The FB and MQTT sections must be copied too: dropping them here would
-     * silently lose that config on every A->B sync / B->A restore. */
+    /* Every section is copied, or that config would be lost on each A->B sync / B->A restore. */
     uint32_t size = rule_flash_record_size(&layout);
-    if (size > SPLC_RULE_FLASH_RECORD_MAX_SIZE) {
-        size = SPLC_RULE_FLASH_RECORD_MAX_SIZE;   /* garbage header (flags without a record): stay inside the buffer */
+    if (size > SPLC_FLASH_RULE_TABLE_SIZE) {
+        size = SPLC_FLASH_RULE_TABLE_SIZE;   /* garbage header: stay inside the region */
     }
-    sx_flash_read(src_addr, s_rule_flash_buf, size);
-    rule_flash_write_sector(dst_addr, size);
+
+    uint8_t head[RULE_FLASH_QUAD];
+    memset(head, 0xFF, sizeof(head));
+    sx_flash_read(src_addr, head, (size < RULE_FLASH_QUAD) ? size : RULE_FLASH_QUAD);
+
+    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
+    retain_flash_op_begin();
+    sx_flash_unlock();
+    sx_flash_erase(dst_addr, SPLC_FLASH_RULE_TABLE_SIZE);
+    for (uint32_t off = RULE_FLASH_QUAD; off < size; ) {
+        uint32_t n = size - off;
+        if (n > RULE_FLASH_BUF_SIZE) {
+            n = RULE_FLASH_BUF_SIZE;
+        }
+        sx_flash_read(src_addr + off, s_rule_flash_buf, n);
+        sx_flash_write(dst_addr + off, s_rule_flash_buf, n);
+        off += n;
+    }
+    sx_flash_write(dst_addr, head, RULE_FLASH_QUAD);
+    sx_flash_lock();
+    retain_flash_op_end();
 }
 
 /*
- * Applies the record currently sitting (already CRC-validated) in
- * s_rule_flash_buf: decodes the rules into RAM-struct layout and commits
- * them, then restores the Function Block config and the MQTT config if the
- * record carries them.
+ * Applies the record at `addr` (already CRC-validated; `l` is its layout): decodes the rules into
+ * RAM-struct layout and commits them, then imports each config section. Nothing here needs the
+ * whole record in RAM: the rules are read one 32-byte wire image at a time, and each section is read
+ * on its own into the scratch buffer right before its plc_*_import() call.
  *
- * A record with no FB section (written before Step 8b) leaves the FB config
- * DISABLED (plc_fb_init() already put it there). A FB image that fails
- * validation -- e.g. a retain tag that no longer exists because the board's
- * tag layout changed -- also leaves it DISABLED; that is logged but is not a
- * reason to drop the rules, which passed their own checks. The MQTT section
- * is treated the same way: absent or invalid -> the MQTT config stays as
- * plc_mqtt_init() left it (every block DISABLED, broker not configured);
- * plc_mqtt_import() applies nothing when any part of the image is bad.
+ * Failure semantics unchanged: an absent or invalid section leaves that config as its init left it
+ * (DISABLED / empty) and is logged; it is not a reason to drop the rules, which passed their checks.
  */
-static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *from)
+static const uint8_t *rule_flash_section(uint32_t addr, uint32_t *off, uint32_t size)
+{
+    sx_flash_read(addr + *off, s_rule_flash_buf, size);
+    *off += size;
+    return s_rule_flash_buf;
+}
+
+static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const char *from)
 {
     const uint16_t rule_count = l->rule_count;
     for (uint16_t i = 0; i < rule_count; i++) {
-        rule_wire_to_record(&s_rule_flash_buf[RULE_FLASH_DATA_OFFSET + (uint32_t)i * SPLC_RULE_FLASH_RECORD_WIRE_SIZE],
-                             &s_rule_flash_decoded[i]);
+        uint8_t wire[SPLC_RULE_FLASH_RECORD_WIRE_SIZE];
+        sx_flash_read(addr + RULE_FLASH_DATA_OFFSET + (uint32_t)i * SPLC_RULE_FLASH_RECORD_WIRE_SIZE,
+                      wire, sizeof(wire));
+        rule_wire_to_record(wire, &s_rule_flash_decoded[i]);
     }
     rule_table_commit((const uint8_t *)s_rule_flash_decoded, rule_count);
 
-    const uint8_t *fb = &s_rule_flash_buf[RULE_FLASH_DATA_OFFSET +
-                                          (uint32_t)rule_count * SPLC_RULE_FLASH_RECORD_WIRE_SIZE];
+    uint32_t off = RULE_FLASH_DATA_OFFSET + (uint32_t)rule_count * SPLC_RULE_FLASH_RECORD_WIRE_SIZE;
+
     if (l->fb_size == 0U) {
         log_info(TAG, "Flash %s has no FB section (pre-8b record) -- FB config left DISABLED", from);
     } else {
-        /* A legacy 112-byte image (written before Step 8d) has no Timer rule
-         * binding: its Timers load unbound. The next save rewrites the record
-         * in the 128-byte layout. */
+        const uint8_t *fb = rule_flash_section(addr, &off, l->fb_size);
         bool imported = (l->fb_size == SPLC_RULE_FLASH_FB_SIZE) ? plc_fb_import(fb) : plc_fb_import_v1(fb);
         if (imported) {
             log_info(TAG, "FB config restored from Flash %s", from);
@@ -793,7 +876,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_MQTT_ENABLE
     if (l->mqtt_size == 0U) {
         log_info(TAG, "Flash %s has no MQTT section -- MQTT config left DISABLED", from);
-    } else if (plc_mqtt_import(fb + l->fb_size)) {
+    } else if (plc_mqtt_import(rule_flash_section(addr, &off, l->mqtt_size))) {
         log_info(TAG, "MQTT config restored from Flash %s", from);
     } else {
         log_warn(TAG, "MQTT section in Flash %s failed validation -- MQTT config left DISABLED", from);
@@ -802,7 +885,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_MBM_ENABLE
     if (l->mb_size == 0U) {
         log_info(TAG, "Flash %s has no MB_READ section -- every block left DISABLED", from);
-    } else if (plc_mbm_import(fb + l->fb_size + l->mqtt_size)) {
+    } else if (plc_mbm_import(rule_flash_section(addr, &off, l->mb_size))) {
         log_info(TAG, "MB_READ blocks restored from Flash %s", from);
     } else {
         log_warn(TAG, "MB_READ section in Flash %s failed validation -- every block left DISABLED", from);
@@ -811,13 +894,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_REAL_ENABLE
     if (l->types_size == 0U) {
         log_info(TAG, "Flash %s has no tag-type section -- every tag left undeclared (INT32)", from);
-    } else if (plc_tagtype_import(fb + l->fb_size + l->mqtt_size +
-#if SPLC_MBM_ENABLE
-                                      l->mb_size
-#else
-                                      0U
-#endif
-                                      )) {
+    } else if (plc_tagtype_import(rule_flash_section(addr, &off, l->types_size))) {
         log_info(TAG, "tag types restored from Flash %s", from);
     } else {
         log_warn(TAG, "tag-type section in Flash %s failed validation -- every tag left undeclared (INT32)", from);
@@ -826,14 +903,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_MQTT_SUB_ENABLE
     if (l->sub_size == 0U) {
         log_info(TAG, "Flash %s has no MQTT Subscribe section -- every block left DISABLED", from);
-    } else if (plc_mqtt_sub_import(fb + l->fb_size + l->mqtt_size +
-#if SPLC_MBM_ENABLE
-                                   l->mb_size +
-#endif
-#if SPLC_REAL_ENABLE
-                                   l->types_size +
-#endif
-                                   0U)) {
+    } else if (plc_mqtt_sub_import(rule_flash_section(addr, &off, l->sub_size))) {
         log_info(TAG, "MQTT Subscribe blocks restored from Flash %s", from);
     } else {
         log_warn(TAG, "MQTT Subscribe section in Flash %s failed validation -- every block left DISABLED", from);
@@ -842,17 +912,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_MBW_ENABLE
     if (l->mbw_size == 0U) {
         log_info(TAG, "Flash %s has no MB_WRITE section -- every block left DISABLED", from);
-    } else if (plc_mbw_import(fb + l->fb_size + l->mqtt_size +
-#if SPLC_MBM_ENABLE
-                              l->mb_size +
-#endif
-#if SPLC_REAL_ENABLE
-                              l->types_size +
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-                              l->sub_size +
-#endif
-                              0U)) {
+    } else if (plc_mbw_import(rule_flash_section(addr, &off, l->mbw_size))) {
         log_info(TAG, "MB_WRITE blocks restored from Flash %s", from);
     } else {
         log_warn(TAG, "MB_WRITE section in Flash %s failed validation -- every block left DISABLED", from);
@@ -861,20 +921,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_ZIGBEE_ENABLE
     if (l->zigbee_size == 0U) {
         log_info(TAG, "Flash %s has no Zigbee section -- Zigbee left DISABLED", from);
-    } else if (plc_zigbee_import(fb + l->fb_size + l->mqtt_size +
-#if SPLC_MBM_ENABLE
-                                 l->mb_size +
-#endif
-#if SPLC_REAL_ENABLE
-                                 l->types_size +
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-                                 l->sub_size +
-#endif
-#if SPLC_MBW_ENABLE
-                                 l->mbw_size +
-#endif
-                                 0U)) {
+    } else if (plc_zigbee_import(rule_flash_section(addr, &off, l->zigbee_size))) {
         log_info(TAG, "Zigbee config restored from Flash %s", from);
     } else {
         log_warn(TAG, "Zigbee section in Flash %s failed validation -- Zigbee left DISABLED", from);
@@ -883,23 +930,7 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
 #if SPLC_MQTT_ENABLE
     if (l->will_size == 0U) {
         log_debug(TAG, "Flash %s has no Last Will section -- Last Will left DISABLED", from);
-    } else if (plc_mqtt_will_import(fb + l->fb_size + l->mqtt_size +
-#if SPLC_MBM_ENABLE
-                                    l->mb_size +
-#endif
-#if SPLC_REAL_ENABLE
-                                    l->types_size +
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-                                    l->sub_size +
-#endif
-#if SPLC_MBW_ENABLE
-                                    l->mbw_size +
-#endif
-#if SPLC_ZIGBEE_ENABLE
-                                    l->zigbee_size +
-#endif
-                                    0U)) {
+    } else if (plc_mqtt_will_import(rule_flash_section(addr, &off, l->will_size))) {
         log_info(TAG, "Last Will restored from Flash %s", from);
     } else {
         log_warn(TAG, "Last Will section in Flash %s failed validation -- Last Will left DISABLED", from);
@@ -912,45 +943,44 @@ static void rule_flash_apply_buffer(const rule_flash_layout_t *l, const char *fr
     if (l->ext_size == 0U) {
         log_debug(TAG, "Flash %s has no phase-2 EXT section", from);
     } else {
-        const uint8_t *e = s_rule_flash_buf + rule_flash_base_size(l);
-        uint32_t o = SPLC_RULE_FLASH_EXT_HDR_SIZE;
+        off = rule_flash_base_size(l) + SPLC_RULE_FLASH_EXT_HDR_SIZE;
         if ((l->ext_bits & SPLC_RULE_FLASH_EXT_BIT_PULSE) != 0U) {
 #if SPLC_PULSE_ENABLE
-            if (plc_pulse_import(&e[o])) {
+            if (plc_pulse_import(rule_flash_section(addr, &off, SPLC_RULE_FLASH_EXT_PULSE_SIZE))) {
                 log_info(TAG, "PULSE config restored from Flash %s", from);
             } else {
                 log_warn(TAG, "PULSE segment in Flash %s failed validation -- PULSE left empty", from);
             }
 #else
             log_warn(TAG, "Flash %s holds a PULSE segment this build ignores (SPLC_PULSE_ENABLE=0)", from);
+            off += SPLC_RULE_FLASH_EXT_PULSE_SIZE;
 #endif
-            o += SPLC_RULE_FLASH_EXT_PULSE_SIZE;
         }
         if ((l->ext_bits & SPLC_RULE_FLASH_EXT_BIT_PUB) != 0U) {
 #if SPLC_MQTT_ENABLE
-            if (plc_mqtt_ext_import(&e[o])) {
+            if (plc_mqtt_ext_import(rule_flash_section(addr, &off, SPLC_RULE_FLASH_EXT_PUB_SIZE))) {
                 log_info(TAG, "MQTT publish blocks 4..7 restored from Flash %s", from);
             } else {
                 log_warn(TAG, "MQTT publish blocks 4..7 in Flash %s failed validation -- left DISABLED", from);
             }
 #else
             log_warn(TAG, "Flash %s holds MQTT blocks 4..7 this build ignores (SPLC_MQTT_ENABLE=0)", from);
+            off += SPLC_RULE_FLASH_EXT_PUB_SIZE;
 #endif
-            o += SPLC_RULE_FLASH_EXT_PUB_SIZE;
         }
         if ((l->ext_bits & SPLC_RULE_FLASH_EXT_BIT_SUB) != 0U) {
 #if SPLC_MQTT_SUB_ENABLE
-            if (plc_mqtt_sub_ext_import(&e[o])) {
+            if (plc_mqtt_sub_ext_import(rule_flash_section(addr, &off, SPLC_RULE_FLASH_EXT_SUB_SIZE))) {
                 log_info(TAG, "MQTT subscribe blocks 2..7 restored from Flash %s", from);
             } else {
                 log_warn(TAG, "MQTT subscribe blocks 2..7 in Flash %s failed validation -- left DISABLED", from);
             }
 #else
             log_warn(TAG, "Flash %s holds MQTT subscribe blocks 2..7 this build ignores (SPLC_MQTT_SUB_ENABLE=0)", from);
+            off += SPLC_RULE_FLASH_EXT_SUB_SIZE;
 #endif
-            o += SPLC_RULE_FLASH_EXT_SUB_SIZE;
         }
-        (void)o;
+        (void)off;
     }
 }
 
@@ -961,11 +991,11 @@ void plc_rule_flash_load(void)
 
     if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_A_ADDR, &seq_num, &layout)) {
         /* A is good: the normal, steady-state boot path. The record is in
-         * s_rule_flash_buf; rule_flash_apply_buffer() decodes each rule's
+         * Flash; rule_flash_apply() decodes each rule's
          * 32-byte wire image back into RAM-struct layout before calling
          * rule_table_commit() -- see rule_wire_to_record()'s comment for
          * why (rule_table_commit() expects native struct bytes). */
-        rule_flash_apply_buffer(&layout, "A");
+        rule_flash_apply(SPLC_FLASH_RULE_TABLE_A_ADDR, &layout, "A");
         log_info(TAG, "loaded %u rule(s) from Flash A (seq_num=%lu)",
                  layout.rule_count, (unsigned long)seq_num);
         return;
@@ -976,13 +1006,12 @@ void plc_rule_flash_load(void)
     if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_B_ADDR, &seq_num, &layout)) {
         /* B is good but A was not: restore A from B before committing to
          * RAM, so the running/backup pair is back in sync on disk before
-         * anything else touches Flash. The copy re-reads B into
-         * s_rule_flash_buf, which therefore still holds B's record. */
+         * anything else touches Flash. B is applied from Flash directly. */
         log_warn(TAG, "Flash B valid (seq_num=%lu), restoring A from B",
                  (unsigned long)seq_num);
         rule_flash_copy_sector(SPLC_FLASH_RULE_TABLE_B_ADDR, SPLC_FLASH_RULE_TABLE_A_ADDR);
 
-        rule_flash_apply_buffer(&layout, "B");
+        rule_flash_apply(SPLC_FLASH_RULE_TABLE_B_ADDR, &layout, "B");
         log_info(TAG, "loaded %u rule(s) from Flash B (A restored)", layout.rule_count);
         return;
     }
@@ -1024,8 +1053,7 @@ bool plc_rule_flash_save(void)
 
     /* Step 2: Clear A, write the new rule table (already committed in
      * RAM by the caller) into A. */
-    uint32_t record_size = rule_flash_build_record(new_seq_num);
-    rule_flash_write_sector(SPLC_FLASH_RULE_TABLE_A_ADDR, record_size);
+    (void)rule_flash_save_record(SPLC_FLASH_RULE_TABLE_A_ADDR, new_seq_num);
 
     /* Step 3: Read A back, check CRC AND seq_num.
      *
