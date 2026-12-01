@@ -57,6 +57,7 @@ static int32_t         s_retain_backup[MAX_TAGS];
 static uint8_t         s_fb_backup[PLC_FB_FLASH_SIZE];
 #if SPLC_MQTT_ENABLE
 static uint8_t         s_mqtt_backup[PLC_MQTT_FLASH_SIZE];   /* holds the broker password: cleared right after use */
+static uint8_t         s_mqtt_tmpl_backup[PLC_MQTT_TMPL_FLASH_SIZE];   /* the 8 publish templates (4 KB): cleared with the rules too */
 #endif
 #if SPLC_MBM_ENABLE
 static uint8_t         s_mb_backup[PLC_MBM_FLASH_SIZE];
@@ -70,14 +71,7 @@ static uint8_t         s_types_backup[PLC_TAGTYPE_FLASH_SIZE];
 #if SPLC_MQTT_SUB_ENABLE
 static uint8_t         s_sub_backup[PLC_MQTT_SUB_FLASH_SIZE];
 #endif
-/* Phase 2 blocks (publish 4..7, subscribe 2..7, PULSE): cleared with the rules too, so a failed Flash
- * save must be able to put them back. */
-#if SPLC_MQTT_ENABLE
-static uint8_t         s_mqtt_ext_backup[PLC_MQTT_EXT_FLASH_SIZE];
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-static uint8_t         s_sub_ext_backup[PLC_MQTT_SUB_EXT_FLASH_SIZE];
-#endif
+/* PULSE: cleared with the rules too, so a failed Flash save must be able to put it back. */
 #if SPLC_PULSE_ENABLE
 static uint8_t         s_pulse_backup[PLC_PULSE_FLASH_SIZE];
 #endif
@@ -89,7 +83,8 @@ bool plc_clear_rules(void)
     memcpy(s_rules_backup, g_rule_table, sizeof(s_rules_backup));
     plc_fb_export(s_fb_backup);   /* FB config is part of the program being cleared */
 #if SPLC_MQTT_ENABLE
-    plc_mqtt_export(s_mqtt_backup);   /* so is the MQTT config (telemetry blocks + broker) */
+    plc_mqtt_export(s_mqtt_backup);   /* so is the MQTT config (publish block headers + broker) */
+    plc_mqtt_tmpl_export(s_mqtt_tmpl_backup);   /* ... and the publish templates */
 #endif
 #if SPLC_MBM_ENABLE
     plc_mbm_export(s_mb_backup);          /* and the MB_READ blocks */
@@ -103,14 +98,8 @@ bool plc_clear_rules(void)
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_export(s_sub_backup);    /* and the MQTT Subscribe blocks */
 #endif
-#if SPLC_MQTT_ENABLE
-    plc_mqtt_ext_export(s_mqtt_ext_backup);       /* phase 2: publish blocks 4..7 */
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-    plc_mqtt_sub_ext_export(s_sub_ext_backup);    /* phase 2: subscribe blocks 2..7 */
-#endif
 #if SPLC_PULSE_ENABLE
-    plc_pulse_export(s_pulse_backup);             /* phase 2: PULSE configuration */
+    plc_pulse_export(s_pulse_backup);             /* PULSE configuration */
 #endif
 
     /*
@@ -170,7 +159,7 @@ bool plc_clear_rules(void)
     (void)rule_table_commit((const uint8_t *)s_rules_backup, old_count);
     (void)plc_fb_import(s_fb_backup);   /* valid before, tag layout unchanged */
 #if SPLC_MQTT_ENABLE
-    (void)plc_mqtt_import(s_mqtt_backup);
+    (void)plc_mqtt_import(s_mqtt_backup, s_mqtt_tmpl_backup);
     memset(s_mqtt_backup, 0, sizeof(s_mqtt_backup));
 #endif
 #if SPLC_MBM_ENABLE
@@ -185,14 +174,8 @@ bool plc_clear_rules(void)
 #if SPLC_MQTT_SUB_ENABLE
     (void)plc_mqtt_sub_import(s_sub_backup);    /* valid before, tag layout unchanged */
 #endif
-#if SPLC_MQTT_ENABLE
-    (void)plc_mqtt_ext_import(s_mqtt_ext_backup);       /* phase 2, valid before */
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-    (void)plc_mqtt_sub_ext_import(s_sub_ext_backup);    /* phase 2, valid before */
-#endif
 #if SPLC_PULSE_ENABLE
-    (void)plc_pulse_import(s_pulse_backup);             /* phase 2, valid before */
+    (void)plc_pulse_import(s_pulse_backup);             /* valid before */
 #endif
     return false;
 }

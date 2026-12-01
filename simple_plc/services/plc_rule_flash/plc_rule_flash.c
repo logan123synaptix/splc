@@ -18,6 +18,7 @@
 #include "plc_fb.h"         /* plc_fb_export()/plc_fb_import(): Function Block config image */
 #if SPLC_MQTT_ENABLE
 #include "plc_mqtt.h"       /* plc_mqtt_export()/plc_mqtt_import(): MQTT config image (step E.3) */
+#include "plc_payload_flash.h" /* the Payload sector: the 8 publish templates, named by payload_seq */
 #endif
 #if SPLC_MBM_ENABLE
 #include "plc_mbm.h"        /* plc_mbm_export()/plc_mbm_import(): MB_READ blocks (decision 41) */
@@ -68,8 +69,10 @@ _Static_assert(SPLC_RULE_FLASH_FB_SIZE_V1 == PLC_FB_FLASH_SIZE_V1,
  * *_OWNED_FLAG macros are 0 for a feature that is compiled out, so one check
  * covers every build configuration. */
 #if SPLC_MQTT_ENABLE
-_Static_assert(SPLC_RULE_FLASH_MQTT_SIZE == PLC_MQTT_FLASH_SIZE,
-               "SPLC_RULE_FLASH_MQTT_SIZE out of sync with PLC_MQTT_FLASH_SIZE");
+_Static_assert(SPLC_RULE_FLASH_MQTT_SIZE == SPLC_RULE_FLASH_MQTT_SEQ_SIZE + PLC_MQTT_FLASH_SIZE,
+               "SPLC_RULE_FLASH_MQTT_SIZE out of sync with payload_seq + PLC_MQTT_FLASH_SIZE");
+_Static_assert(PLC_PAYLOAD_FLASH_IMAGE_SIZE == PLC_MQTT_TMPL_FLASH_SIZE,
+               "the Payload sector image is out of sync with PLC_MQTT_TMPL_FLASH_SIZE");
 _Static_assert(SPLC_RULE_FLASH_WILL_SIZE == PLC_MQTT_WILL_FLASH_SIZE,
                "SPLC_RULE_FLASH_WILL_SIZE out of sync with PLC_MQTT_WILL_FLASH_SIZE");
 #endif
@@ -89,15 +92,7 @@ _Static_assert(SPLC_RULE_FLASH_MBW_SIZE == PLC_MBW_FLASH_SIZE,
 _Static_assert(SPLC_RULE_FLASH_SUB_SIZE == PLC_MQTT_SUB_FLASH_SIZE,
                "SPLC_RULE_FLASH_SUB_SIZE out of sync with PLC_MQTT_SUB_FLASH_SIZE");
 #endif
-/* Phase 2 EXT segments: the sizes in splc_flash_define.h must match the modules'. */
-#if SPLC_MQTT_ENABLE
-_Static_assert(SPLC_RULE_FLASH_EXT_PUB_SIZE == PLC_MQTT_EXT_FLASH_SIZE,
-               "SPLC_RULE_FLASH_EXT_PUB_SIZE out of sync with PLC_MQTT_EXT_FLASH_SIZE");
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-_Static_assert(SPLC_RULE_FLASH_EXT_SUB_SIZE == PLC_MQTT_SUB_EXT_FLASH_SIZE,
-               "SPLC_RULE_FLASH_EXT_SUB_SIZE out of sync with PLC_MQTT_SUB_EXT_FLASH_SIZE");
-#endif
+/* EXT segment (PULSE only): the size in splc_flash_define.h must match the module's. */
 #if SPLC_PULSE_ENABLE
 _Static_assert(SPLC_RULE_FLASH_EXT_PULSE_SIZE == PLC_PULSE_FLASH_SIZE,
                "SPLC_RULE_FLASH_EXT_PULSE_SIZE out of sync with PLC_PULSE_FLASH_SIZE");
@@ -106,9 +101,8 @@ _Static_assert(SPLC_RULE_FLASH_EXT_PULSE_SIZE == PLC_PULSE_FLASH_SIZE,
 _Static_assert(SPLC_RULE_FLASH_EXT_FLAG_VALUE == SPLC_RULE_FLASH_FB_V2_FLAG &&
                SPLC_RULE_FLASH_EXT_FLAG_MASK == (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG),
                "the EXT announcement must be (FB flag, FB V2 flag) = (0, 1)");
-_Static_assert((SPLC_RULE_FLASH_EXT_HDR_SIZE + SPLC_RULE_FLASH_EXT_PUB_SIZE + SPLC_RULE_FLASH_EXT_SUB_SIZE +
-                SPLC_RULE_FLASH_EXT_PULSE_SIZE) == 1796U,
-               "EXT worst case is 4 + 768 + 768 + 256 = 1796 bytes");
+_Static_assert((SPLC_RULE_FLASH_EXT_HDR_SIZE + SPLC_RULE_FLASH_EXT_PULSE_SIZE) == 260U,
+               "EXT worst case is 4 + 256 = 260 bytes");
 #define RULE_FLASH_FLAGS_OWNED (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG | \
                                 SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG | \
                                 SPLC_RULE_FLASH_TYPES_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG | \
@@ -160,13 +154,16 @@ _Static_assert((RULE_FLASH_FLAGS_OWNED | SPLC_RULE_FLASH_COUNT_MASK) == 0xFFFFU,
 #define RULE_FLASH_DATA_OFFSET        SPLC_RULE_FLASH_HEADER_SIZE
 
 /* Rule record I/O is chunked (flash layout v2, rule_num >= 1): no buffer holds a whole record.
- *   s_rule_flash_buf  1 KB scratch: one config section at a time (the plc_*_export()/_import() calls
- *                     need one contiguous section; the largest is the 960-byte MQTT section), and the
- *                     chunk buffer of validate / copy.
+ *   s_rule_flash_buf  2 KB scratch: one config section at a time (the plc_*_export()/_import() calls
+ *                     need one contiguous section; the largest is the 1408-byte MQTT Subscribe
+ *                     section), and the chunk buffer of validate / copy.
+ *   s_payload_buf     4 KB (MQTT builds only): the template image on its way to / from the Payload
+ *                     sector (plc_payload_flash.h). Separate from the scratch buffer because the MQTT
+ *                     section sits in the scratch buffer while the templates are being loaded.
  *   rule_wr_t         the write stream: 16-byte head (header + first 8 data bytes, programmed LAST)
  *                     and a 256-byte chunk that is programmed whenever it is full.
  * A record is therefore limited by rule_num sectors only, not by RAM. */
-#define RULE_FLASH_BUF_SIZE   1024U
+#define RULE_FLASH_BUF_SIZE   2048U
 #define RULE_FLASH_CHUNK      256U
 #define RULE_FLASH_QUAD       16U
 _Static_assert(RULE_FLASH_BUF_SIZE % RULE_FLASH_QUAD == 0U && RULE_FLASH_CHUNK % RULE_FLASH_QUAD == 0U,
@@ -179,11 +176,13 @@ _Static_assert(SPLC_RULE_FLASH_FB_SIZE <= RULE_FLASH_BUF_SIZE &&
                SPLC_RULE_FLASH_MBW_RESERVE <= RULE_FLASH_BUF_SIZE &&
                SPLC_RULE_FLASH_ZIGBEE_RESERVE <= RULE_FLASH_BUF_SIZE &&
                SPLC_RULE_FLASH_WILL_RESERVE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_EXT_PULSE_SIZE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_EXT_PUB_SIZE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_EXT_SUB_SIZE <= RULE_FLASH_BUF_SIZE,
-               "every config section must fit the 1 KB scratch buffer (raise RULE_FLASH_BUF_SIZE)");
+               SPLC_RULE_FLASH_EXT_PULSE_SIZE <= RULE_FLASH_BUF_SIZE,
+               "every config section must fit the 2 KB scratch buffer (raise RULE_FLASH_BUF_SIZE)");
 static uint8_t s_rule_flash_buf[RULE_FLASH_BUF_SIZE];
+#if SPLC_MQTT_ENABLE
+static uint8_t  s_payload_buf[PLC_PAYLOAD_FLASH_IMAGE_SIZE];
+static uint32_t s_pending_payload_seq;   /* payload_seq the record being written must carry (set by plc_rule_flash_save) */
+#endif
 
 /* Working buffer of decoded SPLC_RuleRecord structs (RAM layout), used
  * only by plc_rule_flash_load() right before calling rule_table_commit().
@@ -220,7 +219,7 @@ static void write_u16_be(uint8_t *p, uint16_t v)
 typedef struct {
     uint16_t rule_count;
     uint32_t fb_size;     /* 0 (none), 112 (legacy) or 128 (V2) */
-    uint32_t mqtt_size;   /* 0 (none) or 960; always 0 when SPLC_MQTT_ENABLE = 0 */
+    uint32_t mqtt_size;   /* 0 (none) or 708; always 0 when SPLC_MQTT_ENABLE = 0 */
 #if SPLC_MBM_ENABLE
     uint32_t mb_size;     /* 0 (none) or 640; the member does not exist when SPLC_MBM_ENABLE = 0 */
 #endif
@@ -228,7 +227,7 @@ typedef struct {
     uint32_t types_size;  /* 0 (none) or 128; the member does not exist when SPLC_REAL_ENABLE = 0 (keeps that build byte-identical) */
 #endif
 #if SPLC_MQTT_SUB_ENABLE
-    uint32_t sub_size;    /* 0 (none) or 256; the member does not exist when SPLC_MQTT_SUB_ENABLE = 0 */
+    uint32_t sub_size;    /* 0 (none) or 1408; the member does not exist when SPLC_MQTT_SUB_ENABLE = 0 */
 #endif
 #if SPLC_MBW_ENABLE
     uint32_t mbw_size;    /* 0 (none) or 512; the member does not exist when SPLC_MBW_ENABLE = 0 */
@@ -239,7 +238,7 @@ typedef struct {
 #if SPLC_MQTT_ENABLE
     uint32_t will_size;   /* 0 (none) or 64; the member does not exist when SPLC_MQTT_ENABLE = 0 */
 #endif
-    /* Phase 2 EXT section. Present in EVERY build: a record is sized the same way whatever features this
+    /* EXT section. Present in EVERY build: a record is sized the same way whatever features this
      * build has, so a build without a feature can still step over that feature's segment. */
     bool     ext_present; /* the field says (bit 15, bit 14) = (0, 1) */
     bool     ext_bad;     /* ext_present but the EXT header is unusable (no bit / unknown bit / does not fit) */
@@ -353,8 +352,6 @@ static uint32_t rule_flash_ext_segments_size(uint16_t bits)
     }
     uint32_t n = 0U;
     if ((bits & SPLC_RULE_FLASH_EXT_BIT_PULSE) != 0U) { n += SPLC_RULE_FLASH_EXT_PULSE_SIZE; }
-    if ((bits & SPLC_RULE_FLASH_EXT_BIT_PUB)   != 0U) { n += SPLC_RULE_FLASH_EXT_PUB_SIZE; }
-    if ((bits & SPLC_RULE_FLASH_EXT_BIT_SUB)   != 0U) { n += SPLC_RULE_FLASH_EXT_SUB_SIZE; }
     return n;
 }
 
@@ -464,7 +461,7 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
     rule_flash_layout_t layout = {
         .rule_count = g_rule_count.rule_count,
         .fb_size    = SPLC_RULE_FLASH_FB_SIZE,
-        .mqtt_size  = SPLC_RULE_FLASH_MQTT_RESERVE,   /* 960 with MQTT, else 0 */
+        .mqtt_size  = SPLC_RULE_FLASH_MQTT_RESERVE,   /* 708 with MQTT (payload_seq + 704), else 0 */
 #if SPLC_MBM_ENABLE
         .mb_size    = SPLC_RULE_FLASH_MB_RESERVE,     /* 640 with MBM */
 #endif
@@ -472,7 +469,7 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
         .types_size = SPLC_RULE_FLASH_TYPES_RESERVE,  /* 128 with REAL */
 #endif
 #if SPLC_MQTT_SUB_ENABLE
-        .sub_size   = SPLC_RULE_FLASH_SUB_RESERVE,    /* 256 with MQTT SUB */
+        .sub_size   = SPLC_RULE_FLASH_SUB_RESERVE,    /* 1408 with MQTT SUB */
 #endif
 #if SPLC_MBW_ENABLE
         .mbw_size   = SPLC_RULE_FLASH_MBW_RESERVE,    /* 512 with MB_WRITE */
@@ -486,7 +483,7 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
         .will_size   = plc_mqtt_will_is_default() ? 0U : SPLC_RULE_FLASH_WILL_SIZE,
 #endif
     };
-    /* Phase 2 EXT section: written only when at least one phase-2 block has content ("empty" = every
+    /* EXT section (PULSE only): written only when the block has content ("empty" = every
      * register 0). Without any, the record is byte-identical to the one older firmware wrote. */
     layout.ext_present = false;
     layout.ext_bad     = false;
@@ -494,12 +491,6 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
     layout.ext_size    = 0U;
 #if SPLC_PULSE_ENABLE
     if (!plc_pulse_is_default()) { layout.ext_bits |= SPLC_RULE_FLASH_EXT_BIT_PULSE; }
-#endif
-#if SPLC_MQTT_ENABLE
-    if (!plc_mqtt_ext_is_default()) { layout.ext_bits |= SPLC_RULE_FLASH_EXT_BIT_PUB; }
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-    if (!plc_mqtt_sub_ext_is_default()) { layout.ext_bits |= SPLC_RULE_FLASH_EXT_BIT_SUB; }
 #endif
     if (layout.ext_bits != 0U) {
         layout.ext_present = true;
@@ -553,8 +544,13 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
     plc_fb_export(s_rule_flash_buf);
     rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_FB_SIZE);
 #if SPLC_MQTT_ENABLE
-    plc_mqtt_export(s_rule_flash_buf);
-    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_MQTT_RESERVE);
+    {   /* MQTT section = payload_seq (the Payload sector generation these headers belong to) + config image */
+        uint8_t pseq[SPLC_RULE_FLASH_MQTT_SEQ_SIZE];
+        write_u32_be(pseq, s_pending_payload_seq);
+        rule_wr_put(w, pseq, sizeof(pseq));
+        plc_mqtt_export(s_rule_flash_buf);
+        rule_wr_put(w, s_rule_flash_buf, PLC_MQTT_FLASH_SIZE);
+    }
 #endif
 #if SPLC_MBM_ENABLE
     plc_mbm_export(s_rule_flash_buf);
@@ -592,18 +588,6 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
         if ((layout.ext_bits & SPLC_RULE_FLASH_EXT_BIT_PULSE) != 0U) {
             plc_pulse_export(s_rule_flash_buf);
             rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_EXT_PULSE_SIZE);
-        }
-#endif
-#if SPLC_MQTT_ENABLE
-        if ((layout.ext_bits & SPLC_RULE_FLASH_EXT_BIT_PUB) != 0U) {
-            plc_mqtt_ext_export(s_rule_flash_buf);
-            rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_EXT_PUB_SIZE);
-        }
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-        if ((layout.ext_bits & SPLC_RULE_FLASH_EXT_BIT_SUB) != 0U) {
-            plc_mqtt_sub_ext_export(s_rule_flash_buf);
-            rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_EXT_SUB_SIZE);
         }
 #endif
     }
@@ -694,7 +678,7 @@ static void rule_flash_read_header(uint32_t addr, uint32_t *seq_num_out, rule_fl
 }
 
 /*
- * Validates the record at `addr` without holding it in RAM: reads it in 1 KB chunks and runs the
+ * Validates the record at `addr` without holding it in RAM: reads it in RULE_FLASH_BUF_SIZE chunks and runs the
  * CRC over them (header crc field counted as zero). Returns true (and fills the out-params) only if
  *   - the header is plausible (rule_count <= MAX_RULES, EXT header usable),
  *   - the record fits the rule_num sectors of this build, and
@@ -754,7 +738,7 @@ static bool rule_flash_read_and_validate(uint32_t addr, uint32_t *seq_num_out, r
 }
 
 /*
- * Copies a full record from `src_addr` to `dst_addr` in 1 KB chunks: reads the header to learn the
+ * Copies a full record from `src_addr` to `dst_addr` in RULE_FLASH_BUF_SIZE chunks: reads the header to learn the
  * real size, erases the destination (all rule_num sectors), copies the body, and programs the first
  * quad-word (header) LAST, same power-cut rule as rule_wr_t. Used for both directions of the A/B
  * mechanism (A->B sync, B->A restore) -- see plc_rule_flash.h.
@@ -843,10 +827,23 @@ static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const 
 #if SPLC_MQTT_ENABLE
     if (l->mqtt_size == 0U) {
         log_info(TAG, "Flash %s has no MQTT section -- MQTT config left DISABLED", from);
-    } else if (plc_mqtt_import(rule_flash_section(addr, &off, l->mqtt_size))) {
-        log_info(TAG, "MQTT config restored from Flash %s", from);
     } else {
-        log_warn(TAG, "MQTT section in Flash %s failed validation -- MQTT config left DISABLED", from);
+        /* payload_seq + config image; the templates come from the Payload copy with that seq. `sec`
+         * lives in s_rule_flash_buf, which the Payload module never touches. */
+        const uint8_t *sec = rule_flash_section(addr, &off, l->mqtt_size);
+        const uint32_t pseq = read_u32_be(sec);
+        bool from_backup = false;
+        const plc_payload_load_t pl = plc_payload_flash_load(pseq, s_payload_buf, &from_backup);
+        if (pl == PLC_PAYLOAD_LOAD_MISSING) {
+            log_warn(TAG, "Payload sector has no templates for seq=%lu (Flash %s) -- MQTT config left DISABLED",
+                     (unsigned long)pseq, from);
+        } else if (plc_mqtt_import(&sec[SPLC_RULE_FLASH_MQTT_SEQ_SIZE],
+                                   (pl == PLC_PAYLOAD_LOAD_OK) ? s_payload_buf : NULL)) {
+            log_info(TAG, "MQTT config restored from Flash %s (templates: %s)", from,
+                     (pl == PLC_PAYLOAD_LOAD_EMPTY) ? "none" : (from_backup ? "Payload backup" : "Payload"));
+        } else {
+            log_warn(TAG, "MQTT section in Flash %s failed validation -- MQTT config left DISABLED", from);
+        }
     }
 #endif
 #if SPLC_MBM_ENABLE
@@ -904,11 +901,11 @@ static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const 
     }
 #endif
 
-    /* Phase 2 EXT section. Each segment is imported on its own: one that fails validation leaves ITS
+    /* EXT section (PULSE only). Each segment is imported on its own: one that fails validation leaves ITS
      * blocks at their defaults (empty) without touching the others. A segment whose feature is compiled
      * out of this build is stepped over (its size is known from the bit) and ignored. */
     if (l->ext_size == 0U) {
-        log_debug(TAG, "Flash %s has no phase-2 EXT section", from);
+        log_debug(TAG, "Flash %s has no EXT section", from);
     } else {
         off = rule_flash_base_size(l) + SPLC_RULE_FLASH_EXT_HDR_SIZE;
         if ((l->ext_bits & SPLC_RULE_FLASH_EXT_BIT_PULSE) != 0U) {
@@ -921,30 +918,6 @@ static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const 
 #else
             log_warn(TAG, "Flash %s holds a PULSE segment this build ignores (SPLC_PULSE_ENABLE=0)", from);
             off += SPLC_RULE_FLASH_EXT_PULSE_SIZE;
-#endif
-        }
-        if ((l->ext_bits & SPLC_RULE_FLASH_EXT_BIT_PUB) != 0U) {
-#if SPLC_MQTT_ENABLE
-            if (plc_mqtt_ext_import(rule_flash_section(addr, &off, SPLC_RULE_FLASH_EXT_PUB_SIZE))) {
-                log_info(TAG, "MQTT publish blocks 4..7 restored from Flash %s", from);
-            } else {
-                log_warn(TAG, "MQTT publish blocks 4..7 in Flash %s failed validation -- left DISABLED", from);
-            }
-#else
-            log_warn(TAG, "Flash %s holds MQTT blocks 4..7 this build ignores (SPLC_MQTT_ENABLE=0)", from);
-            off += SPLC_RULE_FLASH_EXT_PUB_SIZE;
-#endif
-        }
-        if ((l->ext_bits & SPLC_RULE_FLASH_EXT_BIT_SUB) != 0U) {
-#if SPLC_MQTT_SUB_ENABLE
-            if (plc_mqtt_sub_ext_import(rule_flash_section(addr, &off, SPLC_RULE_FLASH_EXT_SUB_SIZE))) {
-                log_info(TAG, "MQTT subscribe blocks 2..7 restored from Flash %s", from);
-            } else {
-                log_warn(TAG, "MQTT subscribe blocks 2..7 in Flash %s failed validation -- left DISABLED", from);
-            }
-#else
-            log_warn(TAG, "Flash %s holds MQTT subscribe blocks 2..7 this build ignores (SPLC_MQTT_SUB_ENABLE=0)", from);
-            off += SPLC_RULE_FLASH_EXT_SUB_SIZE;
 #endif
         }
         (void)off;
@@ -993,6 +966,19 @@ void plc_rule_flash_load(void)
 
 bool plc_rule_flash_save(void)
 {
+#if SPLC_MQTT_ENABLE
+    /* Templates first (see plc_payload_flash.h): the Payload sector is written ONLY when they changed,
+     * and the record below carries the seq of the copy its block headers belong to. If the Payload
+     * record does not verify, nothing else is written: the Rule Table record on Flash stays as it was
+     * and the caller reports a Flash error (the next commit tries again). */
+    plc_mqtt_tmpl_export(s_payload_buf);
+    uint32_t payload_seq = 0U;
+    if (!plc_payload_flash_save(s_payload_buf, &payload_seq)) {
+        log_warn(TAG, "Payload sector write failed -- rule table NOT saved");
+        return false;
+    }
+    s_pending_payload_seq = payload_seq;
+#endif
     /*
      * Step 1: Copy A (old) -> B, per plc_rule_flash.h's mechanism.
      * If A currently holds no valid record at all (e.g. very first save
@@ -1037,6 +1023,12 @@ bool plc_rule_flash_save(void)
         /* New record verified: re-sync B = A, so B is ready as the backup
          * for the next save. */
         rule_flash_copy_sector(SPLC_FLASH_RULE_TABLE_A_ADDR, SPLC_FLASH_RULE_TABLE_B_ADDR);
+#if SPLC_MQTT_ENABLE
+        /* The record now names the running Payload copy: bring the backup copy to the same record. */
+        if (s_pending_payload_seq != 0U && !plc_payload_flash_sync_backup()) {
+            log_warn(TAG, "Payload backup copy not refreshed (the record is saved; the next save retries)");
+        }
+#endif
         log_info(TAG, "rule table saved to Flash A+B (seq_num=%lu)", (unsigned long)new_seq_num);
         return true;
     }

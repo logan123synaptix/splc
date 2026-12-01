@@ -58,10 +58,19 @@
  *                 with bit 14 set, 112 bytes (legacy, no Timer rule
  *                 binding) with it clear.
  *   then, only when the MQTT flag (bit 13) is set:
- *                 MQTT config image (plc_mqtt_export()): 960 bytes = 4
- *                 telemetry blocks x 192 B + broker image 192 B. It holds
- *                 the broker PASSWORD in clear text. Record layout:
- *                 header | rules | FB | MQTT; one crc16 covers all of it.
+ *                 MQTT section, 708 bytes: payload_seq (4 B, big-endian) +
+ *                 the plc_mqtt_export() image (704 B = the 32-register
+ *                 header of the 8 publish blocks x 64 B + the broker image
+ *                 192 B). It holds the broker PASSWORD in clear text. The
+ *                 publish TEMPLATES are not here: they are in the Payload
+ *                 sector (plc_payload_flash.h) and payload_seq names the
+ *                 generation of it these headers belong to (0 = no template).
+ *                 Record layout: header | rules | FB | MQTT; one crc16
+ *                 covers all of it.
+ *   plc_rule_flash_save() writes the Payload sector FIRST (only when the
+ *   templates changed), then this record carrying its seq, then refreshes
+ *   the Payload backup. plc_rule_flash_load() takes the Payload copy whose
+ *   seq equals payload_seq; if none does, the MQTT config stays DISABLED.
  *
  * The FB section lives INSIDE the one record on purpose (Step 8b): one
  * crc16 covers rules and FB together, so after a power loss during a save
@@ -81,17 +90,17 @@
  * flag (older firmware, or MQTT off) still loads in an MQTT build; its MQTT
  * config stays DISABLED.
  *
- * PHASE 2 EXTENSION SECTION (NOT built, NOT run on a board yet), the very last section of the record
+ * EXTENSION SECTION (PULSE only; NOT run on a board yet), the very last section of the record
  * (header | rules | FB | MQTT | MB | TYPES | SUB | MBW | ZIGBEE | WILL | EXT). It has no flag bit of its
  * own (none is left); it is announced by (bit 15, bit 14) = (0, 1) of the field, which before phase 2
  * was never written and was read as "no FB section":
  *     (1,0) FB legacy 112 B | (1,1) FB V2 128 B, no EXT (the 0xC000 every old record has)
  *     (0,1) FB V2 128 B + EXT section | (0,0) no FB section
  * EXT = 4-byte header (16 flag bits big-endian, 16 reserved bits = 0) + the segments whose bit is set, in
- * bit order: bit 0 PULSE 256 B, bit 1 MQTT publish blocks 4..7 768 B, bit 2 MQTT subscribe blocks 2..7
- * 768 B. The same crc16 covers it. It is written ONLY when at least one of those blocks has content
- * (not all registers 0), so a device that does not use them keeps writing records byte-identical to the old
- * ones. Reading: the record size is the old size plus the EXT size, which is found by reading the 4-byte
+ * bit order: bit 0 PULSE 256 B (bits 1 and 2 were MQTT publish 4..7 / subscribe 2..7 of the old map and are
+ * now unknown bits: such a record is rejected). The same crc16 covers it. It is written ONLY when the PULSE
+ * block has content (not all registers 0), so a device that does not use it keeps writing records
+ * byte-identical to the old ones. Reading: the record size is the old size plus the EXT size, which is found by reading the 4-byte
  * EXT header right after the Last Will section; a record whose EXT header has no bit, an unknown bit, or
  * whose total size does not fit this build's buffer is rejected like any record this build does not
  * understand. DOWNGRADE: firmware without phase 2 reads (0,1) as "no FB section", sizes the record wrong
