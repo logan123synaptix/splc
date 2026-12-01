@@ -34,27 +34,86 @@ extern "C" {
 #pragma pack(push, 1)
 
 /* =========================================================================
- * 1. MODBUS HOLDING REGISTER MAP ADDRESSES & LIMITS
+ * 1. MODBUS HOLDING REGISTER MAP ADDRESSES & LIMITS  (map v2, 0x2000..0x2DE5)
+ *
+ *   0x2000..0x28FF  2304  Publish   8 blocks x 288 (header 32 + template 256), stride 0x120
+ *   0x2900..0x2CFF  1024  Subscribe 8 blocks x 128 (88 used + 40 reserved, must be 0), stride 0x80
+ *   0x2D00..0x2D5F    96  Broker    84 config + 12 read-only status (0x2D54..0x2D5F)
+ *   0x2D60..0x2D7F    32  Last Will
+ *   0x2D80..0x2DBF    64  TLS staging (one SPLC_CertChunk_t, 128 B)
+ *   0x2DC0..0x2DC6     7  TLS: Ack +0, Status +1, Commit +2 (0xA5A5), ActiveMask +3, CRC Root/Cert/Key +4..+6
+ *   0x2DC7..0x2DDF    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
+ *   0x2DE0..0x2DE5     6  MQTT Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
+ *                         +3 active pub blocks (RO), +4 active sub blocks (RO), +5 reserved (RO, 0)
+ *
+ * The old windows (0x0C00..0x0FFF and 0x1800..0x1AFF) are gone: there is no compatibility with them.
  * ========================================================================= */
-#define SPLC_MODBUS_REG_MQTT_TELEMETRY_BASE   0x0C00
-/* Phase 2: 8 telemetry blocks in total. Blocks 0..3 ("legacy") stay at 0x0C00 and keep the 960-byte
- * Flash section (4 blocks + broker). Blocks 4..7 ("extension") live in their own Modbus window and in
- * the optional extension section of the rule record -- see plc_rule_flash.c. */
 #define SPLC_MQTT_MAX_TELEMETRY_BLOCKS        8
-#define SPLC_MQTT_LEGACY_TELEMETRY_BLOCKS     4
-#define SPLC_MQTT_EXT_TELEMETRY_BLOCKS        (SPLC_MQTT_MAX_TELEMETRY_BLOCKS - SPLC_MQTT_LEGACY_TELEMETRY_BLOCKS)
-#define SPLC_MODBUS_REG_MQTT_TELEMETRY_EXT_BASE 0x1800   /* blocks 4..7: 4 x 96 = 384 registers, 0x1800..0x197F */
-#define SPLC_MQTT_REGS_PER_BLOCK              96
-#define SPLC_MQTT_BYTES_PER_BLOCK             192
+
+/* Publish blocks. A block is the 32-register header followed by the payload template. */
+#define SPLC_MODBUS_REG_MQTT_PUB_BASE         0x2000
+#define SPLC_MQTT_PUB_HEADER_REGS             32
+#define SPLC_MQTT_PUB_HEADER_BYTES            64
+#define SPLC_MQTT_PUB_TEMPLATE_REGS           256
+#define SPLC_MQTT_REGS_PER_BLOCK              (SPLC_MQTT_PUB_HEADER_REGS + SPLC_MQTT_PUB_TEMPLATE_REGS)  /* 288 = 0x120 */
+#define SPLC_MQTT_BYTES_PER_BLOCK             (SPLC_MQTT_REGS_PER_BLOCK * 2)                             /* 576 */
+#define SPLC_MQTT_PUB_REGS                    (SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 2304 */
 #define SPLC_MQTT_MAX_TOPIC_CHARS             32
-#define SPLC_MQTT_MAX_TEMPLATE_CHARS          128
+#define SPLC_MQTT_MAX_TEMPLATE_CHARS          512   /* fills all 256 registers: NOT NUL-terminated when full */
 #define SPLC_MQTT_MAX_TAGS_PER_BLOCK          8
 
-#define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x0E00
+/* Subscribe blocks. */
+#define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x2900
+#define SPLC_MQTT_SUB_BLOCKS                  8
+#define SPLC_MQTT_SUB_BLOCK_REGS              128
+#define SPLC_MQTT_SUB_USED_REGS               88    /* offset 0..87 */
+#define SPLC_MQTT_SUB_RESERVED_REGS           (SPLC_MQTT_SUB_BLOCK_REGS - SPLC_MQTT_SUB_USED_REGS)  /* 40: offset 88..127, must be 0 */
+#define SPLC_MQTT_SUB_REGS                    (SPLC_MQTT_SUB_BLOCKS * SPLC_MQTT_SUB_BLOCK_REGS)     /* 1024 */
+#define SPLC_MQTT_SUB_TOPIC_REGS              16
+#define SPLC_MQTT_SUB_PIN_REGS                16    /* tag, type, default (2), key (12) */
+#define SPLC_MQTT_SUB_KEY_REGS                12
+#define SPLC_MQTT_SUB_KEY_CHARS               24
+#define SPLC_MQTT_SUB_MAX_PINS                4
+
+/* Broker + Last Will. */
+#define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x2D00
 #define SPLC_MQTT_BROKER_CONFIG_REGS          96
 #define SPLC_MQTT_BROKER_CONFIG_BYTES         192
 #define SPLC_MQTT_BROKER_HOST_MAX_CHARS       64
 #define SPLC_MQTT_BROKER_CRED_MAX_CHARS       32
+#define SPLC_MODBUS_REG_MQTT_WILL_BASE        0x2D60
+#define SPLC_MQTT_WILL_REGS                   32
+
+/* TLS certificate transfer (ICD SPLC-SPEC-MQTT-003): offsets inside the block are unchanged. */
+#define SPLC_MODBUS_REG_MQTT_TLS_BASE         0x2D80
+#define SPLC_MQTT_TLS_STAGING_REGS            64
+#define SPLC_MQTT_TLS_READ_REGS               71    /* 0x2D80..0x2DC6 */
+
+/* MQTT Commit & Status Control. */
+#define SPLC_MODBUS_REG_MQTT_COMMIT_BASE      0x2DE0
+#define SPLC_MQTT_COMMIT_REGS                 6
+#define SPLC_MQTT_COMMIT_REG_MAGIC            0
+#define SPLC_MQTT_COMMIT_REG_STATUS           1
+#define SPLC_MQTT_COMMIT_REG_ERROR            2
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       3     /* read-only: valid enabled publish blocks, 0..8 */
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       4     /* read-only: valid enabled subscribe blocks, 0..8 */
+#define SPLC_MQTT_COMMIT_MAGIC                0xA5A5
+
+/* Status (+1) and error code (+2) of the MQTT commit. The numbers are the ones the App listed in its reply
+ * of 30/11/2026; they are NOT the numbers of CONFIG_STATUS at 0x9000 (2 VERIFYING, 3 READY, 4 ERROR) and the
+ * error codes are NOT SPLC_ErrorCode. The commit is synchronous, so VERIFYING is never seen by a poll. */
+#define SPLC_MQTT_COMMIT_STATUS_IDLE          0
+#define SPLC_MQTT_COMMIT_STATUS_VERIFYING     1
+#define SPLC_MQTT_COMMIT_STATUS_SUCCESS       2
+#define SPLC_MQTT_COMMIT_STATUS_ERROR         3
+#define SPLC_MQTT_COMMIT_ERR_NONE             0
+#define SPLC_MQTT_COMMIT_ERR_TOPIC_EMPTY      1     /* an enabled publish/subscribe block has no topic */
+#define SPLC_MQTT_COMMIT_ERR_BROKER_INVALID   2     /* broker or Last Will refused */
+#define SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX      3     /* publish template refused (bad token / syntax) */
+#define SPLC_MQTT_COMMIT_ERR_TOO_LONG         4     /* publish template worst case > 512 bytes */
+#define SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO 5     /* a reserved subscribe register is not 0 (not in the App's list) */
+#define SPLC_MQTT_COMMIT_ERR_INVALID_FIELD    6     /* any other field out of range (not in the App's list) */
+#define SPLC_MQTT_COMMIT_ERR_FLASH            7     /* applied and running, but the Flash save failed (status stays SUCCESS) */
 
 /* =========================================================================
  * 2. MQTT TELEMETRY BLOCK BITMASKS & ENUMS (Offset +0 in Block)
@@ -100,7 +159,7 @@ typedef SPLC_MqttQos_t          splc_mqtt_qos_t;
 typedef SPLC_MqttPayloadMode_t  splc_mqtt_payload_mode_t;
 
 /* =========================================================================
- * 3. MQTT TELEMETRY BLOCK WIRE STRUCTURE (192 Bytes = 96 Holding Registers)
+ * 3. MQTT TELEMETRY BLOCK WIRE STRUCTURE (576 Bytes = 288 Holding Registers)
  * ========================================================================= */
 typedef struct SPLC_PACKED {
     /* Offset +0: Control Flags */
@@ -121,27 +180,30 @@ typedef struct SPLC_PACKED {
     /* Offset +7..14: Tag Binding List (Up to 8 Tag Indices, 0xFFFF if unused) */
     uint16_t bound_tags[SPLC_MQTT_MAX_TAGS_PER_BLOCK];
 
-    /* Offset +15: Reserved Header (luôn ghi 0x0000 theo SPLC-SPEC-IEC-002) */
+    /* Offset +15: Reserved for Alignment / Telemetry Diagnostics */
     uint16_t reserved_header;
 
     /* Offset +16..31: MQTT Topic (32 bytes ASCII null-padded, 2 chars/reg Big-Endian) */
     char     topic[SPLC_MQTT_MAX_TOPIC_CHARS];
 
-    /* Offset +32..95: Custom JSON Payload Template (128 bytes ASCII null-padded) */
+    /* Offset +32..287: Custom Payload Template (512 bytes ASCII null-padded; no NUL when all 512 are used) */
     char     payload_template[SPLC_MQTT_MAX_TEMPLATE_CHARS];
 } SPLC_MqttTelemetryBlock_t;
 
-/* Backwards compatibility aliases */
+/* Backwards compatibility alias */
 typedef SPLC_MqttTelemetryBlock_t splc_mqtt_telemetry_block_t;
 
 /* =========================================================================
- * 4. MQTT BROKER CONFIGURATION BITMASKS (Offset +0 at 0x0E00)
+ * 4. MQTT BROKER CONFIGURATION BITMASKS (Offset +0 at 0x2D00)
  * ========================================================================= */
 #define SPLC_BROKER_CTRL_ENABLED_BIT          0x0001
 #define SPLC_BROKER_CTRL_USE_TLS_BIT          0x0002
 #define SPLC_BROKER_CTRL_CLEAN_SESSION_BIT    0x0004
 #define SPLC_BROKER_CTRL_VERSION_MASK         0x0018
 #define SPLC_BROKER_CTRL_VERSION_SHIFT        3
+#define SPLC_BROKER_CTRL_USE_MTLS_BIT         0x0020   /* bit 5: mutual TLS: needs USE_TLS; client cert + key are required */
+#define SPLC_BROKER_CTRL_IGNORE_HOSTNAME_BIT  0x0040   /* bit 6: skip the host name / SAN check (host decides if it can) */
+#define SPLC_BROKER_CTRL_ALLOW_SELF_SIGNED_BIT 0x0080  /* bit 7: accept a self-signed server certificate (host decides if it can) */
 
 /* =========================================================================
  * 5. MQTT BROKER CONFIGURATION WIRE STRUCTURE (192 Bytes = 96 Holding Registers)
@@ -187,11 +249,21 @@ typedef SPLC_MqttBrokerConfig_t splc_mqtt_broker_config_t;
 
 /* Compile-time static assertions for exact memory layout */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == 192, "SPLC_MqttTelemetryBlock_t must be 192 bytes (96 regs)");
+_Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == 576, "SPLC_MqttTelemetryBlock_t must be 576 bytes (288 regs)");
+_Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == SPLC_MQTT_BYTES_PER_BLOCK, "block size out of sync with SPLC_MQTT_BYTES_PER_BLOCK");
 _Static_assert(sizeof(SPLC_MqttBrokerConfig_t)   == 192, "SPLC_MqttBrokerConfig_t must be 192 bytes (96 regs)");
-_Static_assert(SPLC_MQTT_LEGACY_TELEMETRY_BLOCKS * SPLC_MQTT_BYTES_PER_BLOCK + SPLC_MQTT_BROKER_CONFIG_BYTES == 960,
-               "the legacy MQTT Flash section (4 blocks + broker) must stay 960 bytes: older firmware and the record format depend on it");
-_Static_assert(SPLC_MQTT_EXT_TELEMETRY_BLOCKS == 4, "the extension window 0x1800..0x197F holds exactly 4 blocks");
+_Static_assert(SPLC_MQTT_PUB_HEADER_BYTES + SPLC_MQTT_MAX_TEMPLATE_CHARS == SPLC_MQTT_BYTES_PER_BLOCK, "header + template = block");
+_Static_assert(SPLC_MQTT_PUB_TEMPLATE_REGS * 2 == SPLC_MQTT_MAX_TEMPLATE_CHARS, "template regs vs chars");
+/* The map is contiguous from 0x2000 to 0x2D7F and every window starts where the previous one ends. */
+_Static_assert(SPLC_MODBUS_REG_MQTT_PUB_BASE + SPLC_MQTT_PUB_REGS == SPLC_MODBUS_REG_MQTT_SUB_BASE, "pub window ends at 0x28FF");
+_Static_assert(SPLC_MODBUS_REG_MQTT_SUB_BASE + SPLC_MQTT_SUB_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE, "sub window ends at 0x2CFF");
+_Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS == SPLC_MODBUS_REG_MQTT_WILL_BASE, "broker ends at 0x2D5F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x2D7F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == 0x2DC7, "TLS ends at 0x2DC6");
+_Static_assert(SPLC_MQTT_SUB_USED_REGS == 8 + SPLC_MQTT_SUB_TOPIC_REGS + SPLC_MQTT_SUB_MAX_PINS * SPLC_MQTT_SUB_PIN_REGS,
+               "sub block: 8 header regs + topic + 4 pins x 16 = 88");
+_Static_assert(SPLC_MQTT_SUB_PIN_REGS == 4 + SPLC_MQTT_SUB_KEY_REGS, "pin: tag, type, default x2, key");
+_Static_assert(SPLC_MQTT_SUB_KEY_CHARS == SPLC_MQTT_SUB_KEY_REGS * 2, "key chars vs regs");
 #endif
 
 #ifdef __cplusplus

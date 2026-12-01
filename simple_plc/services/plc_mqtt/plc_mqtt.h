@@ -14,13 +14,14 @@
  * the host's publish callback, registered with splc_mqtt_register(), does the
  * actual network send).
  *
- * Register map (Structs MQTT profile, splc_mqtt_wire.h):
- *   0x0C00 + i*96   (i = 0..3)  Telemetry block i, 96 registers   R/W
- *   0x1800 + j*96   (j = 0..3)  Telemetry block 4+j (phase 2),      R/W   (extension window, see below)
- *                               96 registers
- *   0x0E00..0x0E53              Broker config, 84 registers       R/W
- *   0x0E54..0x0E5F              Broker status, 12 registers       RO
- *   0x0E60..0x0E7F              Last Will (LWT), 32 registers     R/W   (SPLC-SPEC-MQTT-004, see below)
+ * Register map (MQTT map v2, splc_mqtt_wire.h):
+ *   0x2000 + i*0x120 (i = 0..7)  Publish block i, 288 registers (32 header + 256 template)   R/W
+ *                                the 8 blocks are ONE window, 0x2000..0x28FF
+ *   0x2D00..0x2D53               Broker config, 84 registers       R/W
+ *   0x2D54..0x2D5F               Broker status, 12 registers       RO
+ *   0x2D60..0x2D7F               Last Will (LWT), 32 registers     R/W   (SPLC-SPEC-MQTT-004, see below)
+ * The old windows (0x0C00, 0x0E00, 0x1800) are gone, with no compatibility. The commit of ALL the MQTT
+ * configuration (publish, subscribe, broker, Will) is 0x2DE0, handled by plc_modbus_cfg.c.
  *
  * Staging (same idea as plc_fb, Step 8b):
  *   Host writes do NOT touch the running config. They go to a DRAFT and each
@@ -35,7 +36,7 @@
  *   The draft is also dropped by plc_mqtt_init() (boot) and
  *   plc_mqtt_clear_all() (CLEAR_RULES / FACTORY_RESET).
  *
- * The Last Will region (0x0E60..0x0E7F) is staged the same way as the broker region: its own
+ * The Last Will region (0x2D60..0x2D7F) is staged the same way as the broker region: its own
  * draft + draft bit, checked in plc_mqtt_validate_draft(), promoted in plc_mqtt_commit_draft(),
  * kept by a COMMIT that did not write it. Layout (offsets inside the 32 registers):
  *   +0        control: bit0 Enabled, bit1 Retain, bits2..3 QoS (0..2); the other bits are stored as written
@@ -75,19 +76,15 @@
 extern "C" {
 #endif
 
-/* Telemetry blocks 0..3 ("legacy" window). The calls plc_mqtt_telemetry_read/_write below reach ONLY
- * these 384 registers: a request that runs past 0x0D7F is still BAD_ADDRESS (0x0D80 is the Subscribe
- * area). Blocks 4..7 have their own window and their own calls (plc_mqtt_telemetry_ext_*). */
-#define PLC_MQTT_TELEMETRY_BASE      0x0C00U
-#define PLC_MQTT_TELEMETRY_REGS      (SPLC_MQTT_LEGACY_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 384 */
-/* Telemetry blocks 4..7 (extension window, phase 2): 0x1800..0x197F. */
-#define PLC_MQTT_TELEMETRY_EXT_BASE  SPLC_MODBUS_REG_MQTT_TELEMETRY_EXT_BASE
-#define PLC_MQTT_TELEMETRY_EXT_REGS  (SPLC_MQTT_EXT_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK)   /* 384 */
-#define PLC_MQTT_BROKER_BASE         0x0E00U
-#define PLC_MQTT_BROKER_CFG_REGS     84U     /* 0x0E00..0x0E53, writable */
-#define PLC_MQTT_BROKER_REGS         96U     /* 0x0E00..0x0E5F, incl. 12 RO status registers */
-#define PLC_MQTT_WILL_BASE           0x0E60U
-#define PLC_MQTT_WILL_REGS           32U     /* 0x0E60..0x0E7F */
+/* Publish blocks 0..7: one window of 2304 registers. plc_mqtt_telemetry_read/_write reach 0..2303; a
+ * request that runs past 0x28FF is BAD_ADDRESS (0x2900 is the Subscribe area). */
+#define PLC_MQTT_TELEMETRY_BASE      ((unsigned)SPLC_MODBUS_REG_MQTT_PUB_BASE)   /* 0x2000 */
+#define PLC_MQTT_TELEMETRY_REGS      ((unsigned)SPLC_MQTT_PUB_REGS)              /* 2304 */
+#define PLC_MQTT_BROKER_BASE         ((unsigned)SPLC_MODBUS_REG_MQTT_BROKER_BASE) /* 0x2D00 */
+#define PLC_MQTT_BROKER_CFG_REGS     84U     /* 0x2D00..0x2D53, writable */
+#define PLC_MQTT_BROKER_REGS         96U     /* 0x2D00..0x2D5F, incl. 12 RO status registers */
+#define PLC_MQTT_WILL_BASE           ((unsigned)SPLC_MODBUS_REG_MQTT_WILL_BASE)  /* 0x2D60 */
+#define PLC_MQTT_WILL_REGS           32U     /* 0x2D60..0x2D7F */
 
 #define PLC_MQTT_WILL_CTRL_ENABLED_BIT  0x0001U
 #define PLC_MQTT_WILL_CTRL_RETAIN_BIT   0x0002U
@@ -104,8 +101,8 @@ void plc_mqtt_init(void);
 
 /* ------------------------------------------------------------------ Modbus access */
 
-/* FC03 of `quantity` registers starting at `offset` (0..383) inside the
- * telemetry area. Returns the RUNNING config. offset + quantity must stay
+/* FC03 of `quantity` registers starting at `offset` (0..2303) inside the
+ * publish area. Returns the RUNNING config. offset + quantity must stay
  * inside the area (the caller clamps each pass). */
 void plc_mqtt_telemetry_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 
@@ -116,7 +113,8 @@ void plc_mqtt_broker_read(uint16_t offset, uint16_t quantity, uint16_t *register
 
 typedef enum {
     PLC_MQTT_WRITE_OK = 0,
-    PLC_MQTT_WRITE_BAD_ADDRESS     /* -> Modbus 0x02 */
+    PLC_MQTT_WRITE_BAD_ADDRESS,    /* -> Modbus 0x02 */
+    PLC_MQTT_WRITE_VALUE           /* -> Modbus 0x03 (only the commit register: a wrong magic) */
 } plc_mqtt_write_result_t;
 
 /* FC16 (FC06 arrives as quantity 1) into the DRAFT. A request that runs past
@@ -125,20 +123,12 @@ typedef enum {
 plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quantity,
                                                  const uint16_t *registers);
 
-/* FC03 / FC16 inside the EXTENSION window (blocks 4..7), offset 0..383 = 0x1800..0x197F. Same rules as
- * the two calls above (FC03 returns the RUNNING config, FC16 goes to the draft, no content check here,
- * a request that runs past 0x197F is BAD_ADDRESS and changes nothing). The blocks share the draft,
- * validate/commit/discard cycle below with blocks 0..3. */
-void plc_mqtt_telemetry_ext_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
-plc_mqtt_write_result_t plc_mqtt_telemetry_ext_write(uint16_t offset, uint16_t quantity,
-                                                     const uint16_t *registers);
-
 /* Same for the broker area, offset 0..95. A write that covers the read-only
  * status registers (84..95) is accepted and those registers are skipped. */
 plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity,
                                               const uint16_t *registers);
 
-/* FC03 inside the Last Will area, offset 0..31 (0x0E60..0x0E7F): the RUNNING Will. */
+/* FC03 inside the Last Will area, offset 0..31 (0x2D60..0x2D7F): the RUNNING Will. */
 void plc_mqtt_will_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 
 /* FC16 (FC06 as quantity 1) into the Last Will DRAFT, offset 0..31. A request that runs past
@@ -162,14 +152,16 @@ void plc_mqtt_discard_draft(void);
 
 /* ------------------------------------------------------------------ Flash image (step E.3) */
 
-/* Size of the image below: 4 telemetry blocks (the "legacy" blocks 0..3) x 192 B + broker 192 B.
- * It did NOT grow in phase 2: the 8-block configuration keeps this section byte-identical.
- * plc_rule_flash.c cross-checks it with SPLC_RULE_FLASH_MQTT_SIZE. */
-#define PLC_MQTT_FLASH_SIZE   960U
+/* Configuration image: the 32-register HEADER of the 8 publish blocks (8 x 64 B = 512 B) followed by
+ * the broker (96 registers = 192 B, the 12 status registers stored as zero). Each register is
+ * big-endian, exactly the word FC03 returns. The TEMPLATES (256 registers = 512 B per block) are not
+ * in it: they have their own image below, kept in the Payload sector. plc_rule_flash.c cross-checks
+ * this size with SPLC_RULE_FLASH_MQTT_SIZE. */
+#define PLC_MQTT_FLASH_SIZE   704U
 
-/* Extension image (phase 2): telemetry blocks 4..7, 4 x 192 B, each register big-endian exactly as
- * FC03 returns it. A SEPARATE section of the optional extension part of the Rule Table record. */
-#define PLC_MQTT_EXT_FLASH_SIZE   768U
+/* Template image: the 256 template registers of the 8 publish blocks, 8 x 512 B = 4096 B, block 0
+ * first, big-endian. */
+#define PLC_MQTT_TMPL_FLASH_SIZE   4096U
 
 /* Last Will image: 32 registers x 2 B, big-endian, exactly the words FC03 returns. It is a
  * SEPARATE section of the Rule Table record (SPLC_RULE_FLASH_WILL_FLAG, the last section) and
@@ -177,36 +169,43 @@ void plc_mqtt_discard_draft(void);
  * plc_rule_flash.c cross-checks the size with SPLC_RULE_FLASH_WILL_SIZE. */
 #define PLC_MQTT_WILL_FLASH_SIZE   64U
 
-/* Serialise the RUNNING config (never the draft) into `out`
- * (PLC_MQTT_FLASH_SIZE bytes): 4 x 96 telemetry registers, then 96 broker
- * registers (84 config + 12 zero), each register big-endian, exactly the
- * words FC03 would carry. The password IS stored (it lives in Flash in clear
- * text; reading it back over Modbus still returns 0). */
+/* Serialise the RUNNING configuration (never the draft) into `out` (PLC_MQTT_FLASH_SIZE bytes):
+ * the 32-register header of blocks 0..7, then 96 broker registers (84 config + 12 zero). The password
+ * IS stored (it lives in Flash in clear text; reading it back over Modbus still returns 0). */
 void plc_mqtt_export(uint8_t *out);
 
-/* Load an image written by plc_mqtt_export(). The whole image is checked
- * with the same rules as COMMIT; if any block fails, NOTHING is applied
- * (config stays as it was) and false is returned. On success the running
- * config is replaced, `generation` moves if app_configured changed, and any
- * draft is dropped. Used at boot (before the engine runs) and to roll back a
- * failed CLEAR_RULES. */
-bool plc_mqtt_import(const uint8_t *in);
+/* The RUNNING templates of blocks 0..7 into `out` (PLC_MQTT_TMPL_FLASH_SIZE bytes). */
+void plc_mqtt_tmpl_export(uint8_t *out);
 
-/* Extension blocks 4..7 (phase 2). Same contract as plc_mqtt_export()/plc_mqtt_import(), for the blocks
- * the 960-byte image does not carry. plc_mqtt_import() never touches blocks 4..7.
- *   plc_mqtt_ext_export()      RUNNING blocks 4..7 into `out` (PLC_MQTT_EXT_FLASH_SIZE bytes).
- *   plc_mqtt_ext_import()      every block is checked with the COMMIT rules; any failure applies
- *                              NOTHING and returns false. On success blocks 4..7 are replaced and
- *                              any draft is dropped.
- *   plc_mqtt_ext_is_default()  true when every register of blocks 4..7 is 0 ("empty"). A block that
- *                              was configured and then disabled still has content, so it is NOT empty.
- *                              plc_rule_flash leaves the extension out of the record when this is true.
- *   plc_mqtt_ext_clear()       blocks 4..7 back to all-zero (a record with no extension section, or
- *                              rolling back a failed CLEAR_RULES). Does not touch the draft. */
-void plc_mqtt_ext_export(uint8_t *out);
-bool plc_mqtt_ext_import(const uint8_t *in);
-bool plc_mqtt_ext_is_default(void);
-void plc_mqtt_ext_clear(void);
+/* Load a configuration image (plc_mqtt_export()) together with the template image
+ * (plc_mqtt_tmpl_export()); `tmpl` NULL = every template empty (all zero). Both are needed at once
+ * because a block is checked as a whole, template included. The whole set is checked with the same
+ * rules as COMMIT; if any block fails, NOTHING is applied (config stays as it was) and false is
+ * returned. On success the running config is replaced, `generation` moves if app_configured changed,
+ * and any draft is dropped. Used at boot (before the engine runs) and to roll back a failed
+ * CLEAR_RULES. */
+bool plc_mqtt_import(const uint8_t *cfg, const uint8_t *tmpl);
+
+/* Why the last plc_mqtt_validate_draft() refused (SPLC_MQTT_COMMIT_ERR_*, 0 = it did not). */
+uint8_t plc_mqtt_last_error(void);
+
+/* MQTT Commit & Status Control, 0x2DE0..0x2DE5 (6 registers): the commit of ALL the MQTT configuration
+ * (publish, subscribe, broker, Will). The rule COMMIT 0xA000 no longer touches any of it.
+ *   +0 write 0xA5A5 = commit (reads 0)   +1 status   +2 error code   +3 active pub   +4 active sub   +5 0
+ * A commit checks publish + broker + Will, then subscribe; if any fails NOTHING is applied and all the
+ * drafts are dropped. On success the drafts become running and `save` (plc_rule_flash_save) is called;
+ * a failed save keeps status SUCCESS and sets error SPLC_MQTT_COMMIT_ERR_FLASH, like 0xA000 does.
+ * Write: only +0, quantity 1 (BAD_ADDRESS otherwise: +1..+5 are read-only); a value other than 0xA5A5
+ * is PLC_MQTT_WRITE_VALUE and changes nothing. `save` may be NULL. */
+#define PLC_MQTT_COMMIT_BASE   ((unsigned)SPLC_MODBUS_REG_MQTT_COMMIT_BASE)   /* 0x2DE0 */
+#define PLC_MQTT_COMMIT_REGS   ((unsigned)SPLC_MQTT_COMMIT_REGS)              /* 6 */
+void plc_mqtt_commit_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
+plc_mqtt_write_result_t plc_mqtt_commit_write(uint16_t offset, uint16_t quantity, const uint16_t *registers,
+                                              bool (*save)(void));
+
+/* Number of RUNNING publish blocks that are enabled (0..8): the MQTT Commit & Status register
+ * ACTIVE_PUB_COUNT. A running block is always valid. */
+unsigned plc_mqtt_active_count(void);
 
 /* Serialise the RUNNING Last Will (never the draft) into `out` (PLC_MQTT_WILL_FLASH_SIZE bytes). */
 void plc_mqtt_will_export(uint8_t *out);
@@ -220,7 +219,7 @@ bool plc_mqtt_will_is_default(void);
  * replaced, `generation` moves if its content changed, and any Will draft is dropped. */
 bool plc_mqtt_will_import(const uint8_t *in);
 
-/* CLEAR_RULES / FACTORY_RESET: every block (0..7) DISABLED, broker "not configured"
+/* CLEAR_RULES / FACTORY_RESET: every block (0..7), template included, cleared and DISABLED, broker "not configured"
  * (generation moves if app_configured was true), draft dropped. */
 void plc_mqtt_clear_all(void);
 
@@ -269,7 +268,7 @@ uint32_t splc_mqtt_format_errors(void);
 
 /* ------------------------------------------------------------------ host-facing API (docs/plc_mqtt_design.md section 4) */
 
-typedef struct {                 /* the Host fills this; the library reflects it at 0x0E54.. */
+typedef struct {                 /* the Host fills this; the library reflects it at 0x2D54.. */
     uint16_t flags;              /* bit0 CONNECTED, bit1 TLS_ACTIVE, bit2 AUTH_OK */
     uint16_t latency_ms;
     uint16_t last_error;         /* SPLC_MqttBrokerErrorCode_t */
@@ -296,7 +295,7 @@ typedef struct {                 /* copy of the running broker config, NUL-termi
     bool     allow_self_signed;  /* App asked to accept a self-signed server certificate; same */
     bool     clean_session;
     uint8_t  version;            /* 0 = MQTT 3.1.1, 1 = MQTT 5.0 */
-    /* Last Will (0x0E60..0x0E7F). Filled whether or not the App configured a broker: the host
+    /* Last Will (0x2D60..0x2D7F). Filled whether or not the App configured a broker: the host
      * applies it to whichever broker it connects to. will_enabled is true only for Enabled=1 AND a
      * non-empty topic (COMMIT guarantees both together); while false the other will_* fields still
      * carry what the App stored. */

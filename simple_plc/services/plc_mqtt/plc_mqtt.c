@@ -26,7 +26,7 @@
 
 static const char *TAG = "PLC_MQTT";
 
-/* ---- Telemetry block layout (registers inside one 96-register block) ---- */
+/* ---- Publish block layout (registers inside one 288-register block, splc_mqtt_wire.h) ---- */
 #define TB_CONTROL      0U
 #define TB_EN_TAG       1U
 #define TB_INTERVAL_HI  2U
@@ -37,7 +37,7 @@ static const char *TAG = "PLC_MQTT";
 #define TB_TAGS         7U     /* 8 registers */
 #define TB_RESERVED     15U
 #define TB_TOPIC        16U    /* 16 registers = 32 chars */
-#define TB_TEMPLATE     32U    /* 64 registers = 128 chars */
+#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 32; 256 registers = 512 chars */
 
 #define TB_TOPIC_CHARS  SPLC_MQTT_MAX_TOPIC_CHARS
 #define TB_TMPL_CHARS   SPLC_MQTT_MAX_TEMPLATE_CHARS
@@ -60,7 +60,7 @@ static const char *TAG = "PLC_MQTT";
 #define BK_ST_TXBYTE_LO 89U
 #define BK_ST_LAST_ERR  90U
 
-/* ---- Last Will layout (registers inside the 32-register area at 0x0E60; SPLC-SPEC-MQTT-004) ---- */
+/* ---- Last Will layout (registers inside the 32-register area at 0x2D60; SPLC-SPEC-MQTT-004) ---- */
 #define WL_CONTROL      0U
 #define WL_TOPIC        1U     /* 16 registers = 32 chars */
 #define WL_PAYLOAD      17U    /* 15 registers = 30 chars */
@@ -73,16 +73,16 @@ _Static_assert(WL_PAYLOAD + (WL_PAYLOAD_CHARS / 2U) == PLC_MQTT_WILL_REGS,
                "Will layout must end exactly at register 32");
 _Static_assert(PLC_MQTT_WILL_REGS * 2U == PLC_MQTT_WILL_FLASH_SIZE, "Will Flash image is 2 bytes per register");
 
-_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 96U, "telemetry block layout assumes 96 registers");
+_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 288U, "publish block layout assumes 288 registers");
+_Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 32-register header");
 _Static_assert(SPLC_MQTT_BROKER_CONFIG_REGS == 96U, "broker layout assumes 96 registers");
 _Static_assert(TB_TEMPLATE + (TB_TMPL_CHARS / 2U) == SPLC_MQTT_REGS_PER_BLOCK,
-               "telemetry block layout must end exactly at register 96");
+               "publish block layout must end exactly at register 288");
 _Static_assert(BK_PASSWORD + (SPLC_MQTT_BROKER_CRED_MAX_CHARS / 2U) == BK_STATUS,
                "password must be the last writable broker field");
 _Static_assert(PLC_MQTT_BROKER_CFG_REGS == BK_STATUS, "writable broker registers end at the status block");
 
 #define BLOCKS          SPLC_MQTT_MAX_TELEMETRY_BLOCKS
-#define LEGACY_BLOCKS   SPLC_MQTT_LEGACY_TELEMETRY_BLOCKS   /* blocks 0..3: the 960-byte Flash section */
 #define BLOCK_REGS      SPLC_MQTT_REGS_PER_BLOCK
 
 /* Running config: what FC03 returns. */
@@ -98,7 +98,7 @@ static uint16_t s_draft_mask;
 #define DRAFT_WILL_BIT     (1U << (BLOCKS + 1U))      /* bit 9 with 8 telemetry blocks */
 _Static_assert(BLOCKS + 1U < 16U, "the draft mask is 16 bits: blocks + broker + Will must fit");
 
-/* Last Will: running image (what FC03 at 0x0E60 returns) and its draft. */
+/* Last Will: running image (what FC03 at 0x2D60 returns) and its draft. */
 static uint16_t s_will[PLC_MQTT_WILL_REGS];
 static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 
@@ -106,7 +106,7 @@ static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 static bool     s_app_configured;
 static uint32_t s_generation;
 
-/* Host-reported status, reflected at 0x0E54.. */
+/* Host-reported status, reflected at 0x2D54.. */
 static splc_mqtt_status_t s_status;
 
 /* Message / byte counters (+86..89). Updated by the publish scan (step E.4). */
@@ -142,7 +142,7 @@ static bool       s_nonfinite_warned;
 static splc_mqtt_publish_fn s_publish;  /* NOT cleared by plc_mqtt_init(): the Host registers before the engine starts */
 static void      *s_publish_ctx;
 
-static char s_payload[SPLC_MQTT_PAYLOAD_MAX];   /* one buffer shared by all blocks */
+static char s_payload[SPLC_MQTT_PAYLOAD_MAX];   /* one buffer shared by all blocks: 513 = 512 chars + NUL */
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -263,16 +263,6 @@ void plc_mqtt_telemetry_read(uint16_t offset, uint16_t quantity, uint16_t *regis
     }
 }
 
-void plc_mqtt_telemetry_ext_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
-{
-    for (uint16_t i = 0; i < quantity; i++) {
-        uint16_t idx = (uint16_t)(offset + i);
-        registers_out[i] = (idx < PLC_MQTT_TELEMETRY_EXT_REGS)
-                               ? s_tel[LEGACY_BLOCKS + idx / BLOCK_REGS][idx % BLOCK_REGS]
-                               : 0U;
-    }
-}
-
 static uint16_t broker_reg_now(uint16_t idx)
 {
     if (idx < BK_PASSWORD) {
@@ -320,7 +310,7 @@ plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quant
 {
     log_info(TAG, "telemetry write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_TELEMETRY_REGS) {
-        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x0D7F",
+        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x28FF",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -331,28 +321,12 @@ plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quant
     return PLC_MQTT_WRITE_OK;
 }
 
-plc_mqtt_write_result_t plc_mqtt_telemetry_ext_write(uint16_t offset, uint16_t quantity,
-                                                     const uint16_t *registers)
-{
-    log_debug(TAG, "telemetry ext write: offset=%u quantity=%u", offset, quantity);
-    if ((uint32_t)offset + quantity > PLC_MQTT_TELEMETRY_EXT_REGS) {
-        log_warn(TAG, "telemetry ext write rejected: offset=%u quantity=%u runs past 0x197F",
-                 offset, quantity);
-        return PLC_MQTT_WRITE_BAD_ADDRESS;
-    }
-    for (uint16_t i = 0; i < quantity; i++) {
-        uint16_t idx = (uint16_t)(offset + i);
-        tel_draft_set(LEGACY_BLOCKS + idx / BLOCK_REGS, idx % BLOCK_REGS, registers[i]);
-    }
-    return PLC_MQTT_WRITE_OK;
-}
-
 plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity,
                                               const uint16_t *registers)
 {
     log_info(TAG, "broker write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_BROKER_REGS) {
-        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x0E5F",
+        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2D5F",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -383,7 +357,7 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
 {
     log_debug(TAG, "will write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_WILL_REGS) {
-        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x0E7F", offset, quantity);
+        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x2D7F", offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
     for (uint16_t i = 0; i < quantity; i++) {
@@ -416,22 +390,35 @@ static bool topic_valid(const uint16_t *blk)
     return true;
 }
 
+/* Why the last validation refused: the first failure of a plc_mqtt_validate_draft() run (SPLC_MQTT_COMMIT_ERR_*). */
+static uint8_t s_last_err;
+
+static bool fail(uint8_t code)
+{
+    if (s_last_err == 0U) {
+        s_last_err = code;
+    }
+    return false;
+}
+
+uint8_t plc_mqtt_last_error(void) { return s_last_err; }
+
 static bool block_valid(const uint16_t *blk, unsigned index)
 {
     const uint16_t ctrl = blk[TB_CONTROL];
 
     if (((ctrl & SPLC_MQTT_CTRL_MODE_MASK) >> SPLC_MQTT_CTRL_MODE_SHIFT) > SPLC_MQTT_MODE_PERIODIC) {
         log_warn(TAG, "COMMIT: block %u: bad MODE", index);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     if (((ctrl & SPLC_MQTT_CTRL_QOS_MASK) >> SPLC_MQTT_CTRL_QOS_SHIFT) > SPLC_MQTT_QOS_2) {
         log_warn(TAG, "COMMIT: block %u: bad QOS", index);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     const unsigned payload = (ctrl & SPLC_MQTT_CTRL_PAYLOAD_MASK) >> SPLC_MQTT_CTRL_PAYLOAD_SHIFT;
     if (payload > SPLC_MQTT_PAYLOAD_CUSTOM) {
         log_warn(TAG, "COMMIT: block %u: bad PAYLOAD mode", index);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
 
     if ((ctrl & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U) {
@@ -441,29 +428,29 @@ static bool block_valid(const uint16_t *blk, unsigned index)
     const uint16_t tag_count = blk[TB_TAG_COUNT];
     if (tag_count < 1U || tag_count > SPLC_MQTT_MAX_TAGS_PER_BLOCK) {
         log_warn(TAG, "COMMIT: block %u: tag_count=%u (need 1..8)", index, tag_count);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     for (unsigned k = 0; k < SPLC_MQTT_MAX_TAGS_PER_BLOCK; k++) {
         const uint16_t t = blk[TB_TAGS + k];
         if (k < tag_count) {
             if (t >= MAX_TAGS) {
                 log_warn(TAG, "COMMIT: block %u: bound tag %u = %u >= MAX_TAGS", index, k, t);
-                return false;
+                return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
             }
         } else if (t != 0xFFFFU) {
             log_warn(TAG, "COMMIT: block %u: unused tag slot %u must be 0xFFFF", index, k);
-            return false;
+            return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
         }
     }
     if (blk[TB_EN_TAG] != 0xFFFFU && blk[TB_EN_TAG] >= MAX_TAGS) {
         log_warn(TAG, "COMMIT: block %u: en_tag_index=%u", index, blk[TB_EN_TAG]);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     if (((ctrl & SPLC_MQTT_CTRL_MODE_MASK) >> SPLC_MQTT_CTRL_MODE_SHIFT) == SPLC_MQTT_MODE_PERIODIC &&
         reg32(blk, TB_INTERVAL_HI) < SPLC_MQTT_MIN_INTERVAL_MS) {
         log_warn(TAG, "COMMIT: block %u: interval_ms %lu < %u", index,
                  (unsigned long)reg32(blk, TB_INTERVAL_HI), (unsigned)SPLC_MQTT_MIN_INTERVAL_MS);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
 
     /* deadband: IEEE 754 float32, High Word first. NaN, Inf and negative are rejected;
@@ -475,13 +462,13 @@ static bool block_valid(const uint16_t *blk, unsigned index)
         memcpy(&deadband, &bits, sizeof(deadband));
         if (!splc_mqtt_fmt_deadband_threshold(deadband, 0U, &threshold)) {
             log_warn(TAG, "COMMIT: block %u: deadband is NaN/Inf/negative", index);
-            return false;
+            return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
         }
     }
 
     if (!topic_valid(blk)) {
         log_warn(TAG, "COMMIT: block %u: bad topic", index);
-        return false;
+        return fail(((blk[TB_TOPIC] >> 8) == 0U) ? SPLC_MQTT_COMMIT_ERR_TOPIC_EMPTY : SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
 
     if (payload == SPLC_MQTT_PAYLOAD_CUSTOM) {
@@ -491,7 +478,7 @@ static bool block_valid(const uint16_t *blk, unsigned index)
             splc_mqtt_fmt_check_template(tmpl, TB_TMPL_CHARS, (uint8_t)tag_count, SPLC_MQTT_PAYLOAD_MAX);
         if (e != SPLC_MQTT_FMT_OK) {
             log_warn(TAG, "COMMIT: block %u: bad payload template (error %d)", index, (int)e);
-            return false;
+            return fail((e == SPLC_MQTT_FMT_ERR_TOO_LONG) ? SPLC_MQTT_COMMIT_ERR_TOO_LONG : SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX);
         }
     }
     return true;
@@ -504,22 +491,22 @@ static bool broker_valid(const uint16_t *brk)
     }
     if (brk[BK_PORT] == 0U) {
         log_warn(TAG, "COMMIT: broker port is 0");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
 #if !SPLC_MQTT_TLS_SUPPORTED
     if ((brk[BK_CONTROL] & SPLC_BROKER_CTRL_USE_TLS_BIT) != 0U && !plc_mqtt_tls_ready()) {
         log_warn(TAG, "COMMIT: broker use_tls=1 but this build has no TLS (SPLC_MQTT_TLS_SUPPORTED=0 and no host TLS functions registered)");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
 #endif
     if ((brk[BK_CONTROL] & SPLC_BROKER_CTRL_USE_MTLS_BIT) != 0U &&
         (brk[BK_CONTROL] & SPLC_BROKER_CTRL_USE_TLS_BIT) == 0U) {
         log_warn(TAG, "COMMIT: broker use_mtls=1 needs use_tls=1");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     if (((brk[BK_CONTROL] & SPLC_BROKER_CTRL_VERSION_MASK) >> SPLC_BROKER_CTRL_VERSION_SHIFT) > 1U) {
         log_warn(TAG, "COMMIT: broker protocol version is not 0 (3.1.1) or 1 (5.0)");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     return true;
 }
@@ -531,7 +518,7 @@ static bool ascii_printable(const char *str)
     for (size_t i = 0; str[i] != '\0'; i++) {
         const unsigned char c = (unsigned char)str[i];
         if (c < 0x20U || c > 0x7EU) {
-            return false;
+            return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
         }
     }
     return true;
@@ -558,7 +545,7 @@ static bool will_text_has_at_hazard(const char *str)
             return true;
         }
     }
-    return false;
+    return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
 }
 
 /* Enabled=1: QoS 0..2 (QoS 3 is forced to 1, as SPLC-SPEC-MQTT-004 section 7 says, and the image is
@@ -580,37 +567,38 @@ static bool will_valid(uint16_t *w)
     regs_to_str(&w[WL_TOPIC], WL_TOPIC_CHARS, topic);
     if (topic[0] == '\0') {
         log_warn(TAG, "COMMIT: Will: Enabled but topic is empty");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     if (!ascii_printable(topic)) {
         log_warn(TAG, "COMMIT: Will: topic has a non-printable character");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     if (will_text_has_at_hazard(topic)) {
         log_warn(TAG, "COMMIT: Will: topic must not contain '\"' or a backslash");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     for (size_t i = 0; topic[i] != '\0'; i++) {
         if (topic[i] == '+' || topic[i] == '#') {
             log_warn(TAG, "COMMIT: Will: topic must not contain wildcards (+ #)");
-            return false;
+            return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
         }
     }
     char payload[WL_PAYLOAD_CHARS + 1U];
     regs_to_str(&w[WL_PAYLOAD], WL_PAYLOAD_CHARS, payload);
     if (!ascii_printable(payload)) {
         log_warn(TAG, "COMMIT: Will: payload has a non-printable character");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     if (will_text_has_at_hazard(payload)) {
         log_warn(TAG, "COMMIT: Will: payload must not contain '\"' or a backslash");
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_BROKER_INVALID);
     }
     return true;
 }
 
 bool plc_mqtt_validate_draft(void)
 {
+    s_last_err = 0U;
     for (unsigned i = 0; i < BLOCKS; i++) {
         if ((s_draft_mask & (1U << i)) != 0U && !block_valid(s_tel_draft[i], i)) {
             return false;
@@ -696,13 +684,14 @@ void plc_mqtt_clear_all(void)
 
 /* ------------------------------------------------------------------ Flash image (step E.3) */
 
-#define IMG_TEL_BYTES    (LEGACY_BLOCKS * BLOCK_REGS * 2U)     /* blocks 0..3 only: byte-identical to phase 1 */
-#define IMG_EXT_BYTES    ((BLOCKS - LEGACY_BLOCKS) * BLOCK_REGS * 2U)
+#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 32 per block */
+#define IMG_TMPL_REGS    (BLOCK_REGS - SPLC_MQTT_PUB_HEADER_REGS)  /* 256 per block */
+#define IMG_HDR_BYTES    (BLOCKS * IMG_HDR_REGS * 2U)              /* 512 */
 #define IMG_BROKER_REGS  PLC_MQTT_BROKER_REGS     /* 96: 84 config + 12 reserved zero */
-_Static_assert(IMG_TEL_BYTES + IMG_BROKER_REGS * 2U == PLC_MQTT_FLASH_SIZE,
-               "PLC_MQTT_FLASH_SIZE must equal telemetry + broker register images");
-_Static_assert(IMG_EXT_BYTES == PLC_MQTT_EXT_FLASH_SIZE,
-               "PLC_MQTT_EXT_FLASH_SIZE must equal the register images of telemetry blocks 4..7");
+_Static_assert(IMG_HDR_BYTES + IMG_BROKER_REGS * 2U == PLC_MQTT_FLASH_SIZE,
+               "PLC_MQTT_FLASH_SIZE must equal the headers + broker register images");
+_Static_assert(BLOCKS * IMG_TMPL_REGS * 2U == PLC_MQTT_TMPL_FLASH_SIZE,
+               "PLC_MQTT_TMPL_FLASH_SIZE must equal the template register images");
 
 static void put_regs_be(uint8_t *out, const uint16_t *regs, size_t n)
 {
@@ -721,27 +710,44 @@ static void get_regs_be(const uint8_t *in, uint16_t *regs, size_t n)
 
 void plc_mqtt_export(uint8_t *out)
 {
-    put_regs_be(out, &s_tel[0][0], LEGACY_BLOCKS * BLOCK_REGS);
-    memset(out + IMG_TEL_BYTES, 0, IMG_BROKER_REGS * 2U);
-    put_regs_be(out + IMG_TEL_BYTES, s_brk, PLC_MQTT_BROKER_CFG_REGS);
+    for (unsigned b = 0; b < BLOCKS; b++) {
+        put_regs_be(out + b * IMG_HDR_REGS * 2U, s_tel[b], IMG_HDR_REGS);
+    }
+    memset(out + IMG_HDR_BYTES, 0, IMG_BROKER_REGS * 2U);
+    put_regs_be(out + IMG_HDR_BYTES, s_brk, PLC_MQTT_BROKER_CFG_REGS);
 }
 
-bool plc_mqtt_import(const uint8_t *in)
+void plc_mqtt_tmpl_export(uint8_t *out)
 {
-    /* Decode into the DRAFT arrays (free scratch space), validate everything,
-     * and only then touch the running config. Every block is checked, also
-     * the ones the image holds as disabled (block_valid() returns early). */
-    get_regs_be(in, &s_tel_draft[0][0], LEGACY_BLOCKS * BLOCK_REGS);
-    get_regs_be(in + IMG_TEL_BYTES, s_brk_draft, PLC_MQTT_BROKER_CFG_REGS);
+    for (unsigned b = 0; b < BLOCKS; b++) {
+        put_regs_be(out + b * IMG_TMPL_REGS * 2U, &s_tel[b][TB_TEMPLATE], IMG_TMPL_REGS);
+    }
+}
+
+bool plc_mqtt_import(const uint8_t *cfg, const uint8_t *tmpl)
+{
+    s_last_err = 0U;
+    /* Decode into the DRAFT arrays (free scratch space), validate everything, and only then touch the
+     * running config. Every block is checked, also the ones the image holds as disabled (block_valid()
+     * returns early for those). */
+    for (unsigned b = 0; b < BLOCKS; b++) {
+        get_regs_be(cfg + b * IMG_HDR_REGS * 2U, s_tel_draft[b], IMG_HDR_REGS);
+        if (tmpl != NULL) {
+            get_regs_be(tmpl + b * IMG_TMPL_REGS * 2U, &s_tel_draft[b][TB_TEMPLATE], IMG_TMPL_REGS);
+        } else {
+            memset(&s_tel_draft[b][TB_TEMPLATE], 0, IMG_TMPL_REGS * sizeof(uint16_t));
+        }
+    }
+    get_regs_be(cfg + IMG_HDR_BYTES, s_brk_draft, PLC_MQTT_BROKER_CFG_REGS);
 
     bool ok = true;
-    for (unsigned i = 0; i < LEGACY_BLOCKS && ok; i++) {
+    for (unsigned i = 0; i < BLOCKS && ok; i++) {
         ok = block_valid(s_tel_draft[i], i);
     }
     ok = ok && broker_valid(s_brk_draft);
     /* The 12 registers after the config are reserved and always written as 0. */
     for (size_t i = 0; ok && i < (IMG_BROKER_REGS - PLC_MQTT_BROKER_CFG_REGS) * 2U; i++) {
-        ok = (in[IMG_TEL_BYTES + PLC_MQTT_BROKER_CFG_REGS * 2U + i] == 0U);
+        ok = (cfg[IMG_HDR_BYTES + PLC_MQTT_BROKER_CFG_REGS * 2U + i] == 0U);
     }
 
     if (!ok) {
@@ -750,10 +756,8 @@ bool plc_mqtt_import(const uint8_t *in)
         return false;
     }
 
-    /* Only blocks 0..3: s_tel_draft[4..7] holds nothing validated here, and blocks 4..7 belong to
-     * plc_mqtt_ext_import(). */
-    memcpy(s_tel, s_tel_draft, LEGACY_BLOCKS * sizeof(s_tel[0]));
-    for (unsigned i = 0; i < LEGACY_BLOCKS; i++) {
+    memcpy(s_tel, s_tel_draft, sizeof(s_tel));
+    for (unsigned i = 0; i < BLOCKS; i++) {
         rt_prepare(i);
     }
     broker_apply(s_brk_draft);
@@ -761,55 +765,15 @@ bool plc_mqtt_import(const uint8_t *in)
     return true;
 }
 
-/* ---- extension blocks 4..7 (phase 2) ---- */
-
-void plc_mqtt_ext_export(uint8_t *out)
+unsigned plc_mqtt_active_count(void)
 {
-    put_regs_be(out, &s_tel[LEGACY_BLOCKS][0], (BLOCKS - LEGACY_BLOCKS) * BLOCK_REGS);
-}
-
-bool plc_mqtt_ext_is_default(void)
-{
-    for (unsigned b = LEGACY_BLOCKS; b < BLOCKS; b++) {
-        for (unsigned r = 0; r < BLOCK_REGS; r++) {
-            if (s_tel[b][r] != 0U) {
-                return false;
-            }
+    unsigned n = 0U;
+    for (unsigned i = 0; i < BLOCKS; i++) {
+        if ((s_tel[i][TB_CONTROL] & SPLC_MQTT_CTRL_ENABLED_BIT) != 0U) {
+            n++;
         }
     }
-    return true;
-}
-
-void plc_mqtt_ext_clear(void)
-{
-    memset(&s_tel[LEGACY_BLOCKS][0], 0, (BLOCKS - LEGACY_BLOCKS) * sizeof(s_tel[0]));
-    for (unsigned b = LEGACY_BLOCKS; b < BLOCKS; b++) {
-        rt_prepare(b);
-    }
-}
-
-bool plc_mqtt_ext_import(const uint8_t *in)
-{
-    /* Same order as plc_mqtt_import(): decode into the draft arrays (free scratch), validate every block,
-     * and only then touch the running config. */
-    get_regs_be(in, &s_tel_draft[LEGACY_BLOCKS][0], (BLOCKS - LEGACY_BLOCKS) * BLOCK_REGS);
-
-    bool ok = true;
-    for (unsigned i = LEGACY_BLOCKS; i < BLOCKS && ok; i++) {
-        ok = block_valid(s_tel_draft[i], i);
-    }
-    if (!ok) {
-        s_draft_mask = 0U;
-        log_warn(TAG, "Flash MQTT extension image failed validation -- blocks 4..7 left as they were");
-        return false;
-    }
-
-    memcpy(&s_tel[LEGACY_BLOCKS][0], &s_tel_draft[LEGACY_BLOCKS][0], (BLOCKS - LEGACY_BLOCKS) * sizeof(s_tel[0]));
-    for (unsigned i = LEGACY_BLOCKS; i < BLOCKS; i++) {
-        rt_prepare(i);
-    }
-    s_draft_mask = 0U;
-    return true;
+    return n;
 }
 
 void plc_mqtt_will_export(uint8_t *out)
@@ -1146,3 +1110,77 @@ void splc_mqtt_set_default_device_name(const char *name)
 }
 
 #endif /* SPLC_MQTT_ENABLE */
+/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x2DE0) */
+
+#if SPLC_MQTT_SUB_ENABLE
+#include "plc_mqtt_sub.h"
+#endif
+
+static uint16_t s_cs_status = SPLC_MQTT_COMMIT_STATUS_IDLE;
+static uint16_t s_cs_error  = SPLC_MQTT_COMMIT_ERR_NONE;
+
+void plc_mqtt_commit_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
+{
+    for (uint16_t i = 0U; i < quantity; i++) {
+        uint16_t v = 0U;
+        switch ((unsigned)offset + i) {
+        case SPLC_MQTT_COMMIT_REG_STATUS:     v = s_cs_status; break;
+        case SPLC_MQTT_COMMIT_REG_ERROR:      v = s_cs_error; break;
+        case SPLC_MQTT_COMMIT_REG_ACTIVE_PUB: v = (uint16_t)plc_mqtt_active_count(); break;
+#if SPLC_MQTT_SUB_ENABLE
+        case SPLC_MQTT_COMMIT_REG_ACTIVE_SUB: v = (uint16_t)plc_mqtt_sub_active_count(); break;
+#endif
+        default: break;                       /* +0 (write-only) and +5 (reserved) read 0 */
+        }
+        registers_out[i] = v;
+    }
+}
+
+static void commit_discard_all(void)
+{
+    plc_mqtt_discard_draft();
+#if SPLC_MQTT_SUB_ENABLE
+    plc_mqtt_sub_discard_draft();
+#endif
+}
+
+plc_mqtt_write_result_t plc_mqtt_commit_write(uint16_t offset, uint16_t quantity, const uint16_t *registers,
+                                              bool (*save)(void))
+{
+    if (offset != SPLC_MQTT_COMMIT_REG_MAGIC || quantity != 1U) {
+        return PLC_MQTT_WRITE_BAD_ADDRESS;
+    }
+    if (registers[0] != SPLC_MQTT_COMMIT_MAGIC) {
+        log_warn(TAG, "MQTT commit rejected: bad magic 0x%04X", registers[0]);
+        return PLC_MQTT_WRITE_VALUE;
+    }
+
+    s_cs_status = SPLC_MQTT_COMMIT_STATUS_VERIFYING;
+    s_cs_error  = SPLC_MQTT_COMMIT_ERR_NONE;
+
+    bool    ok  = plc_mqtt_validate_draft();
+    uint8_t err = ok ? 0U : plc_mqtt_last_error();
+#if SPLC_MQTT_SUB_ENABLE
+    if (ok && !plc_mqtt_sub_validate_draft()) {
+        ok  = false;
+        err = plc_mqtt_sub_last_error();
+    }
+#endif
+    if (!ok) {
+        commit_discard_all();
+        s_cs_status = SPLC_MQTT_COMMIT_STATUS_ERROR;
+        s_cs_error  = (err != 0U) ? err : SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
+        log_warn(TAG, "MQTT commit rejected: error %u -- nothing applied", (unsigned)s_cs_error);
+        return PLC_MQTT_WRITE_OK;
+    }
+
+    plc_mqtt_commit_draft();
+#if SPLC_MQTT_SUB_ENABLE
+    plc_mqtt_sub_commit_draft();
+#endif
+    const bool flash_ok = (save == NULL) || save();
+    s_cs_status = SPLC_MQTT_COMMIT_STATUS_SUCCESS;
+    s_cs_error  = flash_ok ? SPLC_MQTT_COMMIT_ERR_NONE : SPLC_MQTT_COMMIT_ERR_FLASH;
+    log_info(TAG, "MQTT commit done%s", flash_ok ? " (saved to Flash)" : " (RAM only: FLASH SAVE FAILED)");
+    return PLC_MQTT_WRITE_OK;
+}

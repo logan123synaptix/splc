@@ -180,6 +180,9 @@ void plc_mqtt_sub_export(uint8_t *out);
  * queues. */
 bool plc_mqtt_sub_import(const uint8_t *in);
 
+/* Why the last plc_mqtt_sub_validate_draft() refused (SPLC_MQTT_COMMIT_ERR_*, 0 = it did not). */
+uint8_t plc_mqtt_sub_last_error(void);
+
 /* Number of RUNNING blocks that are enabled (0..8): the MQTT Commit & Status register ACTIVE_SUB. */
 unsigned plc_mqtt_sub_active_count(void);
 

@@ -197,36 +197,47 @@ static bool reserved_is_zero(const uint16_t *b)
     return true;
 }
 
+/* The first failure of a validation run, as SPLC_MQTT_COMMIT_ERR_*. */
+static uint8_t s_last_err;
+
+static bool fail(uint8_t code)
+{
+    if (s_last_err == 0U) { s_last_err = code; }
+    return false;
+}
+
+uint8_t plc_mqtt_sub_last_error(void) { return s_last_err; }
+
 static bool block_valid(const uint16_t *b, unsigned idx)
 {
     if (!reserved_is_zero(b)) {            /* decision with the App team: reject, whether the block is enabled or not */
         log_warn(TAG, "block %u: a reserved register is not 0", idx);
-        return false;
+        return fail(SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO);
     }
     if (!blk_enabled(b)) {
         return true;                       /* the App writes 0 into a block it no longer uses */
     }
-    if (blk_qos(b) > 2U)                   { log_warn(TAG, "block %u: QoS %u", idx, (unsigned)blk_qos(b)); return false; }
-    if (blk_fs(b) > FS_DEFAULT)            { log_warn(TAG, "block %u: fail-safe action %u", idx, blk_fs(b)); return false; }
+    if (blk_qos(b) > 2U)                   { log_warn(TAG, "block %u: QoS %u", idx, (unsigned)blk_qos(b)); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); }
+    if (blk_fs(b) > FS_DEFAULT)            { log_warn(TAG, "block %u: fail-safe action %u", idx, blk_fs(b)); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); }
 
     char topic[PLC_MQTT_SUB_TOPIC_MAX + 1U];
     const size_t tl = regs_to_str(&b[F_TOPIC], TOPIC_REGS, topic, PLC_MQTT_SUB_TOPIC_MAX);
-    if (!filter_valid(topic, tl))          { log_warn(TAG, "block %u: topic filter not valid", idx); return false; }
+    if (!filter_valid(topic, tl))          { log_warn(TAG, "block %u: topic filter not valid", idx); return fail((tl == 0U) ? SPLC_MQTT_COMMIT_ERR_TOPIC_EMPTY : SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); }
 
     if (b[F_PIN_COUNT] < 1U || b[F_PIN_COUNT] > PLC_MQTT_SUB_MAX_PINS) {
-        log_warn(TAG, "block %u: pin count %u", idx, b[F_PIN_COUNT]); return false;
+        log_warn(TAG, "block %u: pin count %u", idx, b[F_PIN_COUNT]); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     for (uint16_t i = 0U; i < b[F_PIN_COUNT]; i++) {
         const uint16_t *p = &b[F_PINS + i * PIN_REGS];
-        if (!target_ok(p[P_TAG]))          { log_warn(TAG, "block %u pin %u: target tag %u does not exist", idx, i, p[P_TAG]); return false; }
+        if (!target_ok(p[P_TAG]))          { log_warn(TAG, "block %u pin %u: target tag %u does not exist", idx, i, p[P_TAG]); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); }
         if (p[P_TYPE] < DT_BOOL || p[P_TYPE] > DT_REAL) {
-            log_warn(TAG, "block %u pin %u: data type %u", idx, i, p[P_TYPE]); return false;
+            log_warn(TAG, "block %u pin %u: data type %u", idx, i, p[P_TYPE]); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
         }
         char key[KEY_CHARS + 1U];
         const size_t kl = regs_to_str(&p[P_KEY], KEY_REGS, key, KEY_CHARS);
         for (size_t k = 0U; k < kl; k++) {
             if ((unsigned char)key[k] < 0x20U || (unsigned char)key[k] > 0x7EU) {
-                log_warn(TAG, "block %u pin %u: key not printable", idx, i); return false;
+                log_warn(TAG, "block %u pin %u: key not printable", idx, i); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
             }
         }
     }
@@ -702,6 +713,7 @@ plc_mqtt_sub_write_result_t plc_mqtt_sub_write(uint16_t offset, uint16_t quantit
 
 bool plc_mqtt_sub_validate_draft(void)
 {
+    s_last_err = 0U;
     for (unsigned i = 0U; i < BLOCKS; i++) {
         if ((s_draft_mask & (1U << i)) != 0U && !block_valid(s_draft[i], i)) { return false; }
     }
@@ -757,6 +769,7 @@ static uint16_t img_reg(const uint8_t *in, unsigned b, unsigned r)
 
 bool plc_mqtt_sub_import(const uint8_t *in)
 {
+    s_last_err = 0U;
     uint16_t blk[REGS];                          /* 256 B on the stack: no static copy */
     for (unsigned b = 0U; b < BLOCKS; b++) {
         for (unsigned r = 0U; r < USED; r++) { blk[r] = img_reg(in, b, r); }

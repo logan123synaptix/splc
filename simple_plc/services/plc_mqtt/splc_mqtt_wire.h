@@ -99,6 +99,22 @@ extern "C" {
 #define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       4     /* read-only: valid enabled subscribe blocks, 0..8 */
 #define SPLC_MQTT_COMMIT_MAGIC                0xA5A5
 
+/* Status (+1) and error code (+2) of the MQTT commit. The numbers are the ones the App listed in its reply
+ * of 30/11/2026; they are NOT the numbers of CONFIG_STATUS at 0x9000 (2 VERIFYING, 3 READY, 4 ERROR) and the
+ * error codes are NOT SPLC_ErrorCode. The commit is synchronous, so VERIFYING is never seen by a poll. */
+#define SPLC_MQTT_COMMIT_STATUS_IDLE          0
+#define SPLC_MQTT_COMMIT_STATUS_VERIFYING     1
+#define SPLC_MQTT_COMMIT_STATUS_SUCCESS       2
+#define SPLC_MQTT_COMMIT_STATUS_ERROR         3
+#define SPLC_MQTT_COMMIT_ERR_NONE             0
+#define SPLC_MQTT_COMMIT_ERR_TOPIC_EMPTY      1     /* an enabled publish/subscribe block has no topic */
+#define SPLC_MQTT_COMMIT_ERR_BROKER_INVALID   2     /* broker or Last Will refused */
+#define SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX      3     /* publish template refused (bad token / syntax) */
+#define SPLC_MQTT_COMMIT_ERR_TOO_LONG         4     /* publish template worst case > 512 bytes */
+#define SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO 5     /* a reserved subscribe register is not 0 (not in the App's list) */
+#define SPLC_MQTT_COMMIT_ERR_INVALID_FIELD    6     /* any other field out of range (not in the App's list) */
+#define SPLC_MQTT_COMMIT_ERR_FLASH            7     /* applied and running, but the Flash save failed (status stays SUCCESS) */
+
 /* =========================================================================
  * 2. MQTT TELEMETRY BLOCK BITMASKS & ENUMS (Offset +0 in Block)
  * ========================================================================= */
