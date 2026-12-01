@@ -638,7 +638,10 @@ static bool apply_message(const uint16_t *b, const char *pl, size_t n)
     for (unsigned i = 0U; i < pc; i++) {
         const uint16_t *p = &b[F_PINS + i * PIN_REGS];
         if (p[P_TAG] == TAG_NONE_IDX) { continue; }
-        if (!read_pin(p, pl, n, &vals[i])) { return false; }
+        if (!read_pin(p, pl, n, &vals[i])) {
+            log_warn(TAG, "pin %u: no usable value in the message (key or type does not match)", i);
+            return false;
+        }
     }
     for (unsigned i = 0U; i < pc; i++) {
         const uint16_t *p = &b[F_PINS + i * PIN_REGS];
@@ -865,6 +868,9 @@ void plc_mqtt_sub_scan(uint32_t now_ms)
             const bool ok = apply_message(r, q->buf[slot], q->len[slot]);
             q->head = (uint8_t)((q->head + 1U) % DEPTH);
             q->count--;
+            log_info(TAG, "block %u: message %s (applied %lu, rejected %lu)", b, ok ? "APPLIED" : "REJECTED",
+                     (unsigned long)s_stats.applied + (ok ? 1UL : 0UL),
+                     (unsigned long)s_stats.rejected + (ok ? 0UL : 1UL));
             if (ok) {
                 s_stats.applied++;
                 rt->last_rx_ms = now_ms;
