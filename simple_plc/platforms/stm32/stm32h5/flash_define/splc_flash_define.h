@@ -279,8 +279,8 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
  *       // image (plc_fb_export(): 128 bytes, or 112 bytes in a record
  *       // written before Step 8d), covered by the same crc16.
  *       // then, only if the MQTT flag (bit 13) is set: the MQTT config
- *       // section (SPLC_RULE_FLASH_MQTT_SIZE = 708 bytes: payload_seq(4) + the
- *       // plc_mqtt_export() image, 704 bytes), covered by the same crc16.
+ *       // section (SPLC_RULE_FLASH_MQTT_SIZE = 964 bytes: payload_seq(4) + the
+ *       // plc_mqtt_export() image, 960 bytes), covered by the same crc16.
  *   };
  *
  * As with the Retain record layout above, this file intentionally does
@@ -311,13 +311,13 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
  * the MQTT=0 build byte-for-byte the same size as before.
  *
  * MQTT section (MQTT map v2) = payload_seq (4 B, big-endian) followed by the plc_mqtt_export() image
- * (704 B): the 32-register HEADER of the 8 publish blocks (8 x 64 B = 512 B: topic, tags, interval,
+ * (960 B): the 48-register HEADER of the 8 publish blocks (8 x 96 B = 768 B: topic, tags, interval,
  * ...) and the broker image (96 registers = 192 B). The publish TEMPLATES (8 x 512 B) are NOT in the
  * record: they live in the Payload sector (services/plc_payload_flash), and `payload_seq` names the
  * generation of that sector these headers belong to (0 = every template empty). */
 #define SPLC_RULE_FLASH_MQTT_FLAG         0x2000U /* bit 13 of the rule_count field: MQTT section present */
 #define SPLC_RULE_FLASH_MQTT_SEQ_SIZE     4U      /* payload_seq at the start of the MQTT section */
-#define SPLC_RULE_FLASH_MQTT_SIZE         708U    /* payload_seq 4 B + 8 publish headers x 64 B + broker 192 B; cross-checked against PLC_MQTT_FLASH_SIZE in plc_rule_flash.c */
+#define SPLC_RULE_FLASH_MQTT_SIZE         964U    /* payload_seq 4 B + 8 publish headers x 96 B + broker 192 B; cross-checked against PLC_MQTT_FLASH_SIZE in plc_rule_flash.c */
 
 /* Bit 11 of the rule_count field: a tag-type table (SPLC_RULE_FLASH_TYPES_SIZE
  * bytes, one per tag; plc_tagtype.h, decision 41) follows the MQTT section
@@ -474,7 +474,7 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
 /* The real rule count: bits 0..13 minus the flags this build owns
  * (0x3FFF; minus bit 13 with MQTT, bit 12 with MBM, bit 11 with REAL, bit 10 with MQTT SUB, bit 9 with MB_WRITE, bit 8 with Zigbee, bit 7 with MQTT = the Last Will section; with every flag owned the mask is 0x007F = 127 rules, MAX_RULES is at most 100). */
 #define SPLC_RULE_FLASH_COUNT_MASK        ((uint16_t)(0x3FFFU & ~(SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG | SPLC_RULE_FLASH_TYPES_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG | SPLC_RULE_FLASH_MBW_OWNED_FLAG | SPLC_RULE_FLASH_ZIGBEE_OWNED_FLAG | SPLC_RULE_FLASH_WILL_OWNED_FLAG)))
-#define SPLC_RULE_FLASH_RECORD_MAX_SIZE   (SPLC_RULE_FLASH_HEADER_SIZE + (uint32_t)MAX_RULES * SPLC_RULE_FLASH_RECORD_WIRE_SIZE + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE + SPLC_RULE_FLASH_MB_RESERVE + SPLC_RULE_FLASH_TYPES_RESERVE + SPLC_RULE_FLASH_SUB_RESERVE + SPLC_RULE_FLASH_MBW_RESERVE + SPLC_RULE_FLASH_ZIGBEE_RESERVE + SPLC_RULE_FLASH_WILL_RESERVE + SPLC_RULE_FLASH_EXT_RESERVE) /* 3336 bytes at MAX_RULES = 100 (+708 with SPLC_MQTT_ENABLE=1, +640 with SPLC_MBM_ENABLE=1, +128 with SPLC_REAL_ENABLE=1, +1408 with SPLC_MQTT_SUB_ENABLE=1, +512 with SPLC_MBW_ENABLE=1, +64 with SPLC_ZIGBEE_ENABLE=1, +64 with SPLC_MQTT_ENABLE=1 for the optional Last Will section, +260 for the optional EXT section with SPLC_PULSE_ENABLE=1: 4 B header + 256 PULSE; 7120 with everything on) */
+#define SPLC_RULE_FLASH_RECORD_MAX_SIZE   (SPLC_RULE_FLASH_HEADER_SIZE + (uint32_t)MAX_RULES * SPLC_RULE_FLASH_RECORD_WIRE_SIZE + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE + SPLC_RULE_FLASH_MB_RESERVE + SPLC_RULE_FLASH_TYPES_RESERVE + SPLC_RULE_FLASH_SUB_RESERVE + SPLC_RULE_FLASH_MBW_RESERVE + SPLC_RULE_FLASH_ZIGBEE_RESERVE + SPLC_RULE_FLASH_WILL_RESERVE + SPLC_RULE_FLASH_EXT_RESERVE) /* 3336 bytes at MAX_RULES = 100 (+964 with SPLC_MQTT_ENABLE=1, +640 with SPLC_MBM_ENABLE=1, +128 with SPLC_REAL_ENABLE=1, +1408 with SPLC_MQTT_SUB_ENABLE=1, +512 with SPLC_MBW_ENABLE=1, +64 with SPLC_ZIGBEE_ENABLE=1, +64 with SPLC_MQTT_ENABLE=1 for the optional Last Will section, +260 for the optional EXT section with SPLC_PULSE_ENABLE=1: 4 B header + 256 PULSE; 7376 with everything on) */
 _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
                "a rule record must fit in SPLC_FLASH_STORE_RULE_NUM sectors");
 

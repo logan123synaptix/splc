@@ -26,7 +26,7 @@
 
 static const char *TAG = "PLC_MQTT";
 
-/* ---- Publish block layout (registers inside one 288-register block, splc_mqtt_wire.h) ---- */
+/* ---- Publish block layout (registers inside one 304-register block, splc_mqtt_wire.h) ---- */
 #define TB_CONTROL      0U
 #define TB_EN_TAG       1U
 #define TB_INTERVAL_HI  2U
@@ -36,8 +36,8 @@ static const char *TAG = "PLC_MQTT";
 #define TB_TAG_COUNT    6U
 #define TB_TAGS         7U     /* 8 registers */
 #define TB_RESERVED     15U
-#define TB_TOPIC        16U    /* 16 registers = 32 chars */
-#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 32; 256 registers = 512 chars */
+#define TB_TOPIC        16U    /* 32 registers = 64 chars */
+#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 48; 256 registers = 512 chars */
 
 #define TB_TOPIC_CHARS  SPLC_MQTT_MAX_TOPIC_CHARS
 #define TB_TMPL_CHARS   SPLC_MQTT_MAX_TEMPLATE_CHARS
@@ -60,7 +60,7 @@ static const char *TAG = "PLC_MQTT";
 #define BK_ST_TXBYTE_LO 89U
 #define BK_ST_LAST_ERR  90U
 
-/* ---- Last Will layout (registers inside the 32-register area at 0x2D60; SPLC-SPEC-MQTT-004) ---- */
+/* ---- Last Will layout (registers inside the 32-register area at 0x2DE0; SPLC-SPEC-MQTT-004) ---- */
 #define WL_CONTROL      0U
 #define WL_TOPIC        1U     /* 16 registers = 32 chars */
 #define WL_PAYLOAD      17U    /* 15 registers = 30 chars */
@@ -73,11 +73,11 @@ _Static_assert(WL_PAYLOAD + (WL_PAYLOAD_CHARS / 2U) == PLC_MQTT_WILL_REGS,
                "Will layout must end exactly at register 32");
 _Static_assert(PLC_MQTT_WILL_REGS * 2U == PLC_MQTT_WILL_FLASH_SIZE, "Will Flash image is 2 bytes per register");
 
-_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 288U, "publish block layout assumes 288 registers");
-_Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 32-register header");
+_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 304U, "publish block layout assumes 304 registers");
+_Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 48-register header");
 _Static_assert(SPLC_MQTT_BROKER_CONFIG_REGS == 96U, "broker layout assumes 96 registers");
 _Static_assert(TB_TEMPLATE + (TB_TMPL_CHARS / 2U) == SPLC_MQTT_REGS_PER_BLOCK,
-               "publish block layout must end exactly at register 288");
+               "publish block layout must end exactly at register 304");
 _Static_assert(BK_PASSWORD + (SPLC_MQTT_BROKER_CRED_MAX_CHARS / 2U) == BK_STATUS,
                "password must be the last writable broker field");
 _Static_assert(PLC_MQTT_BROKER_CFG_REGS == BK_STATUS, "writable broker registers end at the status block");
@@ -98,7 +98,7 @@ static uint16_t s_draft_mask;
 #define DRAFT_WILL_BIT     (1U << (BLOCKS + 1U))      /* bit 9 with 8 telemetry blocks */
 _Static_assert(BLOCKS + 1U < 16U, "the draft mask is 16 bits: blocks + broker + Will must fit");
 
-/* Last Will: running image (what FC03 at 0x2D60 returns) and its draft. */
+/* Last Will: running image (what FC03 at 0x2DE0 returns) and its draft. */
 static uint16_t s_will[PLC_MQTT_WILL_REGS];
 static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 
@@ -106,7 +106,7 @@ static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 static bool     s_app_configured;
 static uint32_t s_generation;
 
-/* Host-reported status, reflected at 0x2D54.. */
+/* Host-reported status, reflected at 0x2DD4.. */
 static splc_mqtt_status_t s_status;
 
 /* Message / byte counters (+86..89). Updated by the publish scan (step E.4). */
@@ -310,7 +310,7 @@ plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quant
 {
     log_info(TAG, "telemetry write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_TELEMETRY_REGS) {
-        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x28FF",
+        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x297F",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -326,7 +326,7 @@ plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity
 {
     log_info(TAG, "broker write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_BROKER_REGS) {
-        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2D5F",
+        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2DDF",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -357,7 +357,7 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
 {
     log_debug(TAG, "will write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_WILL_REGS) {
-        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x2D7F", offset, quantity);
+        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x2DFF", offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
     for (uint16_t i = 0; i < quantity; i++) {
@@ -684,9 +684,9 @@ void plc_mqtt_clear_all(void)
 
 /* ------------------------------------------------------------------ Flash image (step E.3) */
 
-#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 32 per block */
+#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 48 per block */
 #define IMG_TMPL_REGS    (BLOCK_REGS - SPLC_MQTT_PUB_HEADER_REGS)  /* 256 per block */
-#define IMG_HDR_BYTES    (BLOCKS * IMG_HDR_REGS * 2U)              /* 512 */
+#define IMG_HDR_BYTES    (BLOCKS * IMG_HDR_REGS * 2U)              /* 768 */
 #define IMG_BROKER_REGS  PLC_MQTT_BROKER_REGS     /* 96: 84 config + 12 reserved zero */
 _Static_assert(IMG_HDR_BYTES + IMG_BROKER_REGS * 2U == PLC_MQTT_FLASH_SIZE,
                "PLC_MQTT_FLASH_SIZE must equal the headers + broker register images");
@@ -1110,7 +1110,7 @@ void splc_mqtt_set_default_device_name(const char *name)
 }
 
 #endif /* SPLC_MQTT_ENABLE */
-/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x2DE0) */
+/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x2E60) */
 
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
