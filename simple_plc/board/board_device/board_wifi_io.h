@@ -57,6 +57,9 @@
 #define ST67_WAKE_PORT              GPIOB
 #define ST67_WAKE_PIN               GPIO_PIN_2
 
+#define ST67_EN_GPIO_Port           ST67_32K_PORT
+#define ST67_EN_Pin                 ST67_32K_PIN
+
 #define SPI_ST67                    hspi1       /*PA5: SCK, PA6: MISO, PA7: MOSI*/
 
 /*LED INDICATORS*/
