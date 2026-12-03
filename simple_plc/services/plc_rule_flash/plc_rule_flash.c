@@ -900,6 +900,14 @@ void plc_rule_flash_load(void)
 
 bool plc_rule_flash_save(void)
 {
+    /* P3 (docs/firmware/SPLC_PAYLOAD_STORAGE_DESIGN.md section 6.3): the erase below can keep the Flash busy
+     * for a long time, and a PVD interrupt arriving meanwhile can only be written afterwards. So save the
+     * retain values first when they changed: a power loss during this save then loses only what changes
+     * DURING it. Nothing is written when the retain values are already saved. */
+    if (retain_has_unsaved_changes()) {
+        (void)retain_snapshot_write();
+    }
+
 #if SPLC_MQTT_ENABLE
     /* Templates first (see plc_payload_flash.h): the Payload sector is written ONLY when they changed,
      * and the record below carries the seq of the copy its block headers belong to. If the Payload
