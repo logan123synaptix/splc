@@ -4,17 +4,17 @@
 /*
  * plc_mqtt_tls.h - Layer 3 (PLC Application Services)
  *
- * MQTT TLS certificate block 0x2E00..0x2E46 of the MQTT map v2 (ICD SPLC-SPEC-MQTT-003 v1.0; the
- * layout inside the block is unchanged, only the base moved from 0x0F00 to 0x2E00).
+ * MQTT TLS certificate block 0x2E80..0x2EC6 of the MQTT map v2 (ICD SPLC-SPEC-MQTT-003 v1.0; the
+ * layout inside the block is unchanged, only the base moved from 0x0F00 to 0x2E80).
  *
- *   0x2E00..0x2E3F  staging buffer   64 regs  W   one SPLC_CertChunk_t (128 B)
- *   0x2E40          ACK chunk index   1 reg   R   index of the last chunk accepted (0xFFFF = none yet)
- *   0x2E41          STATUS            1 reg   R   0 OK, 1 chunk CRC, 2 overflow, 3 Flash write
- *   0x2E42          COMMIT            1 reg   W   0xA5A5 (reads 0)
- *   0x2E43          ACTIVE MASK       1 reg   R   bit0 Root CA, bit1 client cert, bit2 client key
- *   0x2E44          CRC-16 Root CA    1 reg   R   CRC-16/MODBUS of the stored file (0 = none / unknown)
- *   0x2E45          CRC-16 client cert 1 reg  R   same, client certificate
- *   0x2E46          CRC-16 client key 1 reg   R   same, client private key
+ *   0x2E80..0x2EBF  staging buffer   64 regs  W   one SPLC_CertChunk_t (128 B)
+ *   0x2EC0          ACK chunk index   1 reg   R   index of the last chunk accepted (0xFFFF = none yet)
+ *   0x2EC1          STATUS            1 reg   R   0 OK, 1 chunk CRC, 2 overflow, 3 Flash write
+ *   0x2EC2          COMMIT            1 reg   W   0xA5A5 (reads 0)
+ *   0x2EC3          ACTIVE MASK       1 reg   R   bit0 Root CA, bit1 client cert, bit2 client key
+ *   0x2EC4          CRC-16 Root CA    1 reg   R   CRC-16/MODBUS of the stored file (0 = none / unknown)
+ *   0x2EC5          CRC-16 client cert 1 reg  R   same, client certificate
+ *   0x2EC6          CRC-16 client key 1 reg   R   same, client private key
  *
  * Chunk image (registers big-endian, payload two bytes per register, high byte first):
  *   reg 0  cert_type << 8 | chunk_index          (1 Root CA, 2 Client Cert, 3 Client Key)
@@ -62,9 +62,9 @@
 #include "splc_opt.h"
 #include "splc_mqtt_wire.h"   /* the map: SPLC_MODBUS_REG_MQTT_TLS_BASE and sizes */
 
-#define PLC_MQTT_TLS_BASE             ((unsigned)SPLC_MODBUS_REG_MQTT_TLS_BASE)   /* 0x2E00 */
-#define PLC_MQTT_TLS_REGS             68U          /* 0x2E00..0x2E43: the WRITABLE/stateful part */
-#define PLC_MQTT_TLS_READ_REGS        ((unsigned)SPLC_MQTT_TLS_READ_REGS)         /* 71: 0x2E00..0x2E46, what FC03 may read */
+#define PLC_MQTT_TLS_BASE             ((unsigned)SPLC_MODBUS_REG_MQTT_TLS_BASE)   /* 0x2E80 */
+#define PLC_MQTT_TLS_REGS             68U          /* 0x2E80..0x2EC3: the WRITABLE/stateful part */
+#define PLC_MQTT_TLS_READ_REGS        ((unsigned)SPLC_MQTT_TLS_READ_REGS)         /* 71: 0x2E80..0x2EC6, what FC03 may read */
 #define PLC_MQTT_TLS_STAGING_REGS     ((unsigned)SPLC_MQTT_TLS_STAGING_REGS)      /* 64 */
 #define PLC_MQTT_TLS_REG_ACK          64U          /* offsets relative to PLC_MQTT_TLS_BASE */
 #define PLC_MQTT_TLS_REG_STATUS       65U
@@ -90,7 +90,7 @@ _Static_assert(PLC_MQTT_TLS_COMMIT_MAGIC == SPLC_MQTT_COMMIT_MAGIC, "same magic 
 #define PLC_MQTT_TLS_TYPE_CLIENT_CERT 2U
 #define PLC_MQTT_TLS_TYPE_CLIENT_KEY  3U
 
-/* STATUS (0x2E41); also the meaning of a host callback's return value. */
+/* STATUS (0x2EC1); also the meaning of a host callback's return value. */
 #define PLC_MQTT_TLS_ST_OK            0U
 #define PLC_MQTT_TLS_ST_CRC           1U
 #define PLC_MQTT_TLS_ST_OVERFLOW      2U
@@ -110,7 +110,7 @@ typedef enum {
  * optional. int-returning callbacks: 0 = done; PLC_MQTT_TLS_ST_OVERFLOW (2) = no room; any other
  * value = storage error (reported as STATUS 3).
  *
- * CRC-16 (0x2E44..0x2E46): the library computes CRC-16/MODBUS (poly 0xA001, init 0xFFFF) over
+ * CRC-16 (0x2EC4..0x2EC6): the library computes CRC-16/MODBUS (poly 0xA001, init 0xFFFF) over
  * EXACTLY the total_cert_size bytes it received (no NUL, no padding) and hands it to commit().
  * The host must store it TOGETHER with the certificate (one atomic record) or derive it from
  * the stored bytes, and return it from crc16_get(). The library keeps no copy, so the value
@@ -151,10 +151,10 @@ extern "C" {
 bool splc_mqtt_tls_register(const splc_mqtt_tls_ops_t *ops);
 void splc_mqtt_tls_unregister(void);
 
-/* FC03 of 0x2E00..0x2E46; `offset` is relative to PLC_MQTT_TLS_BASE. */
+/* FC03 of 0x2E80..0x2EC6; `offset` is relative to PLC_MQTT_TLS_BASE. */
 void plc_mqtt_tls_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 
-/* FC16/FC06 of 0x2E00..0x2E43 (see the header comment for the rules). */
+/* FC16/FC06 of 0x2E80..0x2EC3 (see the header comment for the rules). */
 plc_mqtt_tls_write_result_t plc_mqtt_tls_write(uint16_t offset, uint16_t quantity, const uint16_t *registers);
 
 /* Once per scan: abandons a transfer that was idle for PLC_MQTT_TLS_ABORT_MS. */

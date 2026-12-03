@@ -27,6 +27,8 @@ _Static_assert(PLC_MQTT_SUB_FLASH_SIZE == PLC_MQTT_SUB_BLOCKS * PLC_MQTT_SUB_USE
 #define F_FLAGS      PLC_MQTT_SUB_OFF_FLAGS
 #define F_TIMEOUT    PLC_MQTT_SUB_OFF_TIMEOUT    /* 2 regs, High Word first */
 #define F_PIN_COUNT  PLC_MQTT_SUB_OFF_PIN_COUNT
+#define F_VALID_TAG  PLC_MQTT_SUB_OFF_VALID_TAG
+#define F_ERR_TAG    PLC_MQTT_SUB_OFF_ERR_TAG
 #define F_TOPIC      PLC_MQTT_SUB_OFF_TOPIC      /* 16 regs = 32 chars */
 #define TOPIC_REGS   PLC_MQTT_SUB_TOPIC_REGS
 #define F_PINS       PLC_MQTT_SUB_OFF_PINS
@@ -190,7 +192,7 @@ static bool topic_match(const char *f, const char *t)
 /* `b` has all REGS registers (the draft, or an imported block padded with zeros). */
 static bool reserved_is_zero(const uint16_t *b)
 {
-    if (b[1] != 0U || b[5] != 0U || b[6] != 0U || b[7] != 0U) { return false; }
+    if (b[1] != 0U || b[7] != 0U) {                 /* +5 / +6 carry the VALID / ERROR tag indexes */ return false; }
     for (unsigned r = USED; r < REGS; r++) {
         if (b[r] != 0U) { return false; }
     }
@@ -216,6 +218,11 @@ static bool block_valid(const uint16_t *b, unsigned idx)
     }
     if (!blk_enabled(b)) {
         return true;                       /* the App writes 0 into a block it no longer uses */
+    }
+    if ((b[F_VALID_TAG] != TAG_NONE_IDX && b[F_VALID_TAG] >= MAX_TAGS) ||
+        (b[F_ERR_TAG]   != TAG_NONE_IDX && b[F_ERR_TAG]   >= MAX_TAGS)) {
+        log_warn(TAG, "block %u: valid_tag_index=%u error_tag_index=%u", idx, b[F_VALID_TAG], b[F_ERR_TAG]);
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     if (blk_qos(b) > 2U)                   { log_warn(TAG, "block %u: QoS %u", idx, (unsigned)blk_qos(b)); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); }
     if (blk_fs(b) > FS_DEFAULT)            { log_warn(TAG, "block %u: fail-safe action %u", idx, blk_fs(b)); return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); }
@@ -629,6 +636,26 @@ static void default_value(const uint16_t *pin, sval_t *v)
     }
 }
 
+/* VALID / ERROR pulses. plc_mqtt_sub_scan() runs BEFORE rule_scan(), so a tag it sets to 1 is read by
+ * the rules of this very cycle, exactly once; the next call (before those rules) writes it back to 0.
+ * One slot per block and event: 2*b = VALID, 2*b+1 = ERROR; a slot holds tag index + 1, 0 = none. */
+static uint16_t s_pulse_tag[2U * BLOCKS];
+
+static void pulse_clear(void)
+{
+    for (unsigned s = 0U; s < 2U * BLOCKS; s++) {
+        if (s_pulse_tag[s] != 0U) { tag_write((uint16_t)(s_pulse_tag[s] - 1U), 0); s_pulse_tag[s] = 0U; }
+    }
+}
+
+static void pulse_set(unsigned slot, uint16_t tag_index)
+{
+    if (tag_index < MAX_TAGS) {                  /* 0xFFFF = not used */
+        tag_write(tag_index, 1);
+        s_pulse_tag[slot] = (uint16_t)(tag_index + 1U);
+    }
+}
+
 /* Apply one message to a block: ATOMIC, every pin with a target needs a value. */
 static bool apply_message(const uint16_t *b, const char *pl, size_t n)
 {
@@ -676,6 +703,7 @@ static void block_reset(unsigned i)
 
 void plc_mqtt_sub_clear_all(void)
 {
+    pulse_clear();
     memset(s_run, 0, sizeof(s_run));
     memset(s_draft, 0, sizeof(s_draft));
     s_draft_mask = 0U;
@@ -851,6 +879,7 @@ bool splc_mqtt_input(const char *topic, const char *payload, size_t len, bool re
 
 void plc_mqtt_sub_scan(uint32_t now_ms)
 {
+    pulse_clear();
     for (unsigned b = 0U; b < BLOCKS; b++) {
         const uint16_t *r = s_run[b];
         block_rt_t *rt = &s_rt[b];
@@ -875,8 +904,10 @@ void plc_mqtt_sub_scan(uint32_t now_ms)
                 s_stats.applied++;
                 rt->last_rx_ms = now_ms;
                 rt->fs_fired = false;
+                pulse_set(2U * b, r[F_VALID_TAG]);
             } else {
                 s_stats.rejected++;
+                pulse_set(2U * b + 1U, r[F_ERR_TAG]);
             }
         }
 

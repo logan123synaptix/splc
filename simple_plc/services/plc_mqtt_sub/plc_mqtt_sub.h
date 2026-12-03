@@ -12,19 +12,21 @@
  *   - hands every received message to splc_mqtt_input().
  *
  * Wire (FC03 / FC06 / FC16; MQTT map v2, splc_mqtt_wire.h): 8 blocks x 128 registers = 1024
- * registers at 0x2980..0x2D7F, block i at 0x2980 + 0x80 * i. Only offsets 0..87 are used:
+ * registers at 0x2A00..0x2DFF, block i at 0x2A00 + 0x80 * i. Only offsets 0..87 are used:
  *   +0 flags      bit 0 enabled, bits 1..2 QoS, bit 3 FIFO (else latest only),
  *                 bit 4 ignore retained, bits 5..6 fail-safe action
  *                 (0 keep, 1 reset to 0, 2 default value)
  *   +1 reserved   +2..+3 fail-safe timeout ms (High Word first, 0 = off)
- *   +4 pin count (1..4)   +5..+7 reserved
+ *   +4 pin count (1..4)
+ *   +5 VALID_TAG_INDEX   tag pulsed to 1 for one scan cycle when a message was applied (0xFFFF = not used)
+ *   +6 ERROR_TAG_INDEX   same, when a message was rejected (0xFFFF = not used)   +7 reserved
  *   +8..+23 topic filter, 32 chars, two per register (first char in the high
  *           byte), NUL padded; MQTT wildcards '+' and '#' are allowed
  *   +24 + 16*i  pin i: +0 target tag (0xFFFF = none), +1 data type (1 BOOL,
  *           2 INT32, 3 REAL), +2..+3 default value (High Word first; float32
  *           bits for REAL), +4..+15 key, 24 chars (see "Payload" below)
  *   +88..+127 reserved (40 registers)
- * RESERVED registers (+1, +5..+7, +88..+127) must be 0: COMMIT rejects a block that carries any
+ * RESERVED registers (+1, +7, +88..+127) must be 0: COMMIT rejects a block that carries any
  * other value, whether the block is enabled or not (agreed with the App team; the App writes 0).
  * The source of truth for the layout is the App codec MqttSubscriptionCodec.cs
  * + simpleplc_protocol_v2_0.h; the firmware reads REGISTER by REGISTER and never
@@ -37,7 +39,7 @@
  *     plc_mqtt_sub_validate_draft() : false = reject the COMMIT, nothing changed
  *     plc_mqtt_sub_commit_draft()   : the drafted blocks become the running blocks
  *     plc_mqtt_sub_discard_draft()  : drop the draft
- * The MQTT COMMIT (0x2E60, together with the publish, broker and Will drafts) drives these three
+ * The MQTT COMMIT (0x2EE0, together with the publish, broker and Will drafts) drives these three
  * calls; the rule COMMIT 0xA000 no longer does. A Deploy that does not write a block keeps it
  * running. The 8 blocks are saved in the Rule Table record as ONE image of
  * PLC_MQTT_SUB_FLASH_SIZE bytes (the 40 reserved registers of a block are not stored).
@@ -102,9 +104,9 @@
 extern "C" {
 #endif
 
-/* One window, 8 blocks. plc_mqtt_sub_read/_write reach 0..1023 (0x2980..0x2D7F); a request that
- * runs past 0x2D7F is BAD_ADDRESS (0x2D80 is the Broker area). */
-#define PLC_MQTT_SUB_BASE          ((unsigned)SPLC_MODBUS_REG_MQTT_SUB_BASE)   /* 0x2980 */
+/* One window, 8 blocks. plc_mqtt_sub_read/_write reach 0..1023 (0x2A00..0x2DFF); a request that
+ * runs past 0x2DFF is BAD_ADDRESS (0x2E00 is the Broker area). */
+#define PLC_MQTT_SUB_BASE          ((unsigned)SPLC_MODBUS_REG_MQTT_SUB_BASE)   /* 0x2A00 */
 #define PLC_MQTT_SUB_BLOCKS        ((unsigned)SPLC_MQTT_SUB_BLOCKS)            /* 8 */
 #define PLC_MQTT_SUB_BLOCK_REGS    ((unsigned)SPLC_MQTT_SUB_BLOCK_REGS)        /* 128, stride 0x80 */
 #define PLC_MQTT_SUB_USED_REGS     ((unsigned)SPLC_MQTT_SUB_USED_REGS)         /* 88: offset 0..87 */
@@ -119,6 +121,8 @@ extern "C" {
 #define PLC_MQTT_SUB_OFF_FLAGS      0U
 #define PLC_MQTT_SUB_OFF_TIMEOUT    2U   /* 2 registers, High Word first */
 #define PLC_MQTT_SUB_OFF_PIN_COUNT  4U
+#define PLC_MQTT_SUB_OFF_VALID_TAG  5U
+#define PLC_MQTT_SUB_OFF_ERR_TAG    6U
 #define PLC_MQTT_SUB_OFF_TOPIC      8U
 #define PLC_MQTT_SUB_TOPIC_REGS     ((unsigned)SPLC_MQTT_SUB_TOPIC_REGS)       /* 16 = 32 chars */
 #define PLC_MQTT_SUB_OFF_PINS       24U
@@ -161,7 +165,7 @@ void plc_mqtt_sub_init(void);
 void plc_mqtt_sub_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 
 /* FC16 (FC06 arrives as quantity 1) into the DRAFT. A request that runs past the
- * end of the area (0x2D7F) is BAD_ADDRESS and changes nothing. Content is checked at
+ * end of the area (0x2DFF) is BAD_ADDRESS and changes nothing. Content is checked at
  * COMMIT, not here. */
 plc_mqtt_sub_write_result_t plc_mqtt_sub_write(uint16_t offset, uint16_t quantity,
                                                const uint16_t *registers);

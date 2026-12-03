@@ -26,7 +26,7 @@
 
 static const char *TAG = "PLC_MQTT";
 
-/* ---- Publish block layout (registers inside one 304-register block, splc_mqtt_wire.h) ---- */
+/* ---- Publish block layout (registers inside one 320-register block, splc_mqtt_wire.h) ---- */
 #define TB_CONTROL      0U
 #define TB_EN_TAG       1U
 #define TB_INTERVAL_HI  2U
@@ -35,9 +35,11 @@ static const char *TAG = "PLC_MQTT";
 #define TB_DEADBAND_LO  5U
 #define TB_TAG_COUNT    6U
 #define TB_TAGS         7U     /* 8 registers */
-#define TB_RESERVED     15U
-#define TB_TOPIC        16U    /* 32 registers = 64 chars */
-#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 48; 256 registers = 512 chars */
+#define TB_DONE_TAG     15U    /* tag pulsed to 1 for one scan cycle after a publish; 0xFFFF = not used */
+#define TB_ERR_TAG      16U    /* same, after a failed publish attempt; 0xFFFF = not used */
+#define TB_DECIMALS     17U    /* decimal digits of bound tag k, 2 bits each (the App writes 0); +18..+31 reserved */
+#define TB_TOPIC        32U    /* 32 registers = 64 chars */
+#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 64; 256 registers = 512 chars */
 
 #define TB_TOPIC_CHARS  SPLC_MQTT_MAX_TOPIC_CHARS
 #define TB_TMPL_CHARS   SPLC_MQTT_MAX_TEMPLATE_CHARS
@@ -60,7 +62,7 @@ static const char *TAG = "PLC_MQTT";
 #define BK_ST_TXBYTE_LO 89U
 #define BK_ST_LAST_ERR  90U
 
-/* ---- Last Will layout (registers inside the 32-register area at 0x2DE0; SPLC-SPEC-MQTT-004) ---- */
+/* ---- Last Will layout (registers inside the 32-register area at 0x2E60; SPLC-SPEC-MQTT-004) ---- */
 #define WL_CONTROL      0U
 #define WL_TOPIC        1U     /* 16 registers = 32 chars */
 #define WL_PAYLOAD      17U    /* 15 registers = 30 chars */
@@ -73,11 +75,11 @@ _Static_assert(WL_PAYLOAD + (WL_PAYLOAD_CHARS / 2U) == PLC_MQTT_WILL_REGS,
                "Will layout must end exactly at register 32");
 _Static_assert(PLC_MQTT_WILL_REGS * 2U == PLC_MQTT_WILL_FLASH_SIZE, "Will Flash image is 2 bytes per register");
 
-_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 304U, "publish block layout assumes 304 registers");
-_Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 48-register header");
+_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 320U, "publish block layout assumes 320 registers");
+_Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 64-register header");
 _Static_assert(SPLC_MQTT_BROKER_CONFIG_REGS == 96U, "broker layout assumes 96 registers");
 _Static_assert(TB_TEMPLATE + (TB_TMPL_CHARS / 2U) == SPLC_MQTT_REGS_PER_BLOCK,
-               "publish block layout must end exactly at register 304");
+               "publish block layout must end exactly at register 320");
 _Static_assert(BK_PASSWORD + (SPLC_MQTT_BROKER_CRED_MAX_CHARS / 2U) == BK_STATUS,
                "password must be the last writable broker field");
 _Static_assert(PLC_MQTT_BROKER_CFG_REGS == BK_STATUS, "writable broker registers end at the status block");
@@ -98,7 +100,7 @@ static uint16_t s_draft_mask;
 #define DRAFT_WILL_BIT     (1U << (BLOCKS + 1U))      /* bit 9 with 8 telemetry blocks */
 _Static_assert(BLOCKS + 1U < 16U, "the draft mask is 16 bits: blocks + broker + Will must fit");
 
-/* Last Will: running image (what FC03 at 0x2DE0 returns) and its draft. */
+/* Last Will: running image (what FC03 at 0x2E60 returns) and its draft. */
 static uint16_t s_will[PLC_MQTT_WILL_REGS];
 static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 
@@ -106,7 +108,7 @@ static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 static bool     s_app_configured;
 static uint32_t s_generation;
 
-/* Host-reported status, reflected at 0x2DD4.. */
+/* Host-reported status, reflected at 0x2E54.. */
 static splc_mqtt_status_t s_status;
 
 /* Message / byte counters (+86..89). Updated by the publish scan (step E.4). */
@@ -128,6 +130,7 @@ typedef struct {
     uint32_t retry_at_ms;
     bool     need_first;      /* publish once, regardless of mode (baseline value) */
     bool     was_active;      /* active at the previous scan (enable tag edge) */
+    bool     en_pending;      /* enable edge latched, first publish not done yet: it survives an EN pulse that lasts one scan */
     bool     retry_wait;      /* publish was refused: wait until retry_at_ms */
 } block_rt_t;
 
@@ -136,6 +139,27 @@ static unsigned   s_rr;                 /* block the next scan looks at first */
 static bool       s_was_ready;          /* broker was ready at the previous scan */
 static uint32_t   s_format_errors;
 static bool       s_format_warned;
+
+/* Done / Err pulses. plc_mqtt_scan() runs AFTER rule_scan() in plc_engine_scan_once(), so a tag it
+ * sets to 1 is read by the rules of the NEXT cycle, exactly once; the next plc_mqtt_scan() call
+ * (after those rules) writes it back to 0. One slot per block and event: 2*i = Done, 2*i+1 = Err.
+ * A slot holds tag index + 1; 0 = nothing held. */
+static uint16_t   s_pulse_tag[2U * BLOCKS];
+
+static void pulse_clear(void)
+{
+    for (unsigned s = 0; s < 2U * BLOCKS; s++) {
+        if (s_pulse_tag[s] != 0U) { tag_write((uint16_t)(s_pulse_tag[s] - 1U), 0); s_pulse_tag[s] = 0U; }
+    }
+}
+
+static void pulse_set(unsigned slot, uint16_t tag_index)
+{
+    if (tag_index < MAX_TAGS) {                 /* 0xFFFF = not used */
+        tag_write(tag_index, 1);
+        s_pulse_tag[slot] = (uint16_t)(tag_index + 1U);
+    }
+}
 #if SPLC_REAL_ENABLE
 static bool       s_nonfinite_warned;
 #endif
@@ -186,11 +210,11 @@ static bool broker_app_configured(const uint16_t *brk)
     return broker_enabled(brk) && !broker_host_empty(brk);
 }
 
-/* Decimal digits of bound tag k (0..7): 2 bits each in reserved_header, LSB
+/* Decimal digits of bound tag k (0..7): 2 bits each in the TB_DECIMALS register (+17), LSB
  * first (docs/plc_mqtt_design.md section 13, Q8). The App writes 0 today. */
 static uint8_t tag_dec(const uint16_t *blk, unsigned k)
 {
-    return (uint8_t)((blk[TB_RESERVED] >> (2U * k)) & 0x3U);
+    return (uint8_t)((blk[TB_DECIMALS] >> (2U * k)) & 0x3U);
 }
 
 /* Reset the publish state of block i after its running config changed (boot,
@@ -218,6 +242,7 @@ static void rt_prepare(unsigned i)
         rt->cov_thr[k] = thr;
     }
     rt->need_first = true;
+    rt->en_pending = false;                 /* a latched edge belongs to the old config */
 }
 
 static void rt_prepare_all(void)
@@ -231,6 +256,7 @@ static void rt_prepare_all(void)
 
 void plc_mqtt_init(void)
 {
+    memset(s_pulse_tag, 0, sizeof(s_pulse_tag));
     memset(s_tel, 0, sizeof(s_tel));
     memset(s_brk, 0, sizeof(s_brk));
     memset(s_tel_draft, 0, sizeof(s_tel_draft));
@@ -310,7 +336,7 @@ plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quant
 {
     log_info(TAG, "telemetry write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_TELEMETRY_REGS) {
-        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x297F",
+        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x29FF",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -326,7 +352,7 @@ plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity
 {
     log_info(TAG, "broker write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_BROKER_REGS) {
-        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2DDF",
+        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2E5F",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -357,7 +383,7 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
 {
     log_debug(TAG, "will write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_WILL_REGS) {
-        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x2DFF", offset, quantity);
+        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x2E7F", offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
     for (uint16_t i = 0; i < quantity; i++) {
@@ -441,6 +467,11 @@ static bool block_valid(const uint16_t *blk, unsigned index)
             log_warn(TAG, "COMMIT: block %u: unused tag slot %u must be 0xFFFF", index, k);
             return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
         }
+    }
+    if ((blk[TB_DONE_TAG] != 0xFFFFU && blk[TB_DONE_TAG] >= MAX_TAGS) ||
+        (blk[TB_ERR_TAG]  != 0xFFFFU && blk[TB_ERR_TAG]  >= MAX_TAGS)) {
+        log_warn(TAG, "COMMIT: block %u: done_tag_index=%u err_tag_index=%u", index, blk[TB_DONE_TAG], blk[TB_ERR_TAG]);
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     if (blk[TB_EN_TAG] != 0xFFFFU && blk[TB_EN_TAG] >= MAX_TAGS) {
         log_warn(TAG, "COMMIT: block %u: en_tag_index=%u", index, blk[TB_EN_TAG]);
@@ -672,6 +703,7 @@ void plc_mqtt_discard_draft(void)
 
 void plc_mqtt_clear_all(void)
 {
+    pulse_clear();
     static const uint16_t zero_brk[PLC_MQTT_BROKER_CFG_REGS];   /* all zero */
     static const uint16_t zero_will[PLC_MQTT_WILL_REGS];        /* all zero */
 
@@ -684,9 +716,9 @@ void plc_mqtt_clear_all(void)
 
 /* ------------------------------------------------------------------ Flash image (step E.3) */
 
-#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 48 per block */
+#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 64 per block */
 #define IMG_TMPL_REGS    (BLOCK_REGS - SPLC_MQTT_PUB_HEADER_REGS)  /* 256 per block */
-#define IMG_HDR_BYTES    (BLOCKS * IMG_HDR_REGS * 2U)              /* 768 */
+#define IMG_HDR_BYTES    (BLOCKS * IMG_HDR_REGS * 2U)              /* 1024 */
 #define IMG_BROKER_REGS  PLC_MQTT_BROKER_REGS     /* 96: 84 config + 12 reserved zero */
 _Static_assert(IMG_HDR_BYTES + IMG_BROKER_REGS * 2U == PLC_MQTT_FLASH_SIZE,
                "PLC_MQTT_FLASH_SIZE must equal the headers + broker register images");
@@ -967,6 +999,7 @@ static int block_render(unsigned i, const int32_t *cur)
 
 void plc_mqtt_scan(uint32_t now_ms)
 {
+    pulse_clear();                          /* this cycle's rules have already seen last cycle's pulses */
     if (s_publish == NULL) {
         return;
     }
@@ -984,19 +1017,29 @@ void plc_mqtt_scan(uint32_t now_ms)
         return;                             /* nothing is queued while not ready */
     }
 
+    /* Latch the enable edge of EVERY block first. The publish loop below returns after one attempt,
+     * so a block it never reaches in this scan would otherwise miss an EN that is high for just
+     * one scan cycle (the App drives EN with such a pulse). The latched edge is served later even
+     * if EN is already 0 by then. */
+    for (unsigned i = 0; i < BLOCKS; i++) {
+        block_rt_t *rt = &s_rt[i];
+        if (!block_active(s_tel[i])) {
+            rt->was_active = false;
+        } else if (!rt->was_active) {       /* enable tag went 0 -> non-zero (or block just enabled) */
+            rt->was_active = true;
+            rt->need_first = true;
+            rt->en_pending = true;
+        }
+    }
+
     for (unsigned n = 0; n < BLOCKS; n++) {
         const unsigned   i   = (s_rr + n) % BLOCKS;
         const uint16_t  *blk = s_tel[i];
         block_rt_t      *rt  = &s_rt[i];
 
-        const bool active = block_active(blk);
-        if (!active) {
-            rt->was_active = false;
-            continue;
-        }
-        if (!rt->was_active) {              /* enable tag went 0 -> non-zero (or block just enabled) */
-            rt->was_active = true;
-            rt->need_first = true;
+        if ((blk[TB_CONTROL] & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U ||
+            (!rt->was_active && !rt->en_pending)) {
+            continue;                       /* disabled, or EN low and nothing latched */
         }
         if (rt->retry_wait) {
             if ((uint32_t)(now_ms - rt->retry_at_ms) >= 0x80000000U) {
@@ -1034,6 +1077,7 @@ void plc_mqtt_scan(uint32_t now_ms)
             }
             rt->retry_wait  = true;
             rt->retry_at_ms = (uint32_t)(now_ms + SPLC_MQTT_RETRY_MS);
+            pulse_set(2U * i + 1U, blk[TB_ERR_TAG]);
             return;
         }
 
@@ -1048,11 +1092,14 @@ void plc_mqtt_scan(uint32_t now_ms)
             }
             rt->last_pub_ms = now_ms;
             rt->need_first  = false;
+            rt->en_pending  = false;
             s_tx_msgs++;
             s_tx_bytes += (uint32_t)len;
+            pulse_set(2U * i, blk[TB_DONE_TAG]);
         } else {
             rt->retry_wait  = true;         /* nothing recorded as published */
             rt->retry_at_ms = (uint32_t)(now_ms + SPLC_MQTT_RETRY_MS);
+            pulse_set(2U * i + 1U, blk[TB_ERR_TAG]);
         }
         return;
     }
@@ -1110,7 +1157,7 @@ void splc_mqtt_set_default_device_name(const char *name)
 }
 
 #endif /* SPLC_MQTT_ENABLE */
-/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x2E60) */
+/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x2EE0) */
 
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"

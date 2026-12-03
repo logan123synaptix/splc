@@ -34,36 +34,36 @@ extern "C" {
 #pragma pack(push, 1)
 
 /* =========================================================================
- * 1. MODBUS HOLDING REGISTER MAP ADDRESSES & LIMITS  (map v2.1, 0x2000..0x2E65)
+ * 1. MODBUS HOLDING REGISTER MAP ADDRESSES & LIMITS  (map v2.2, 0x2000..0x2EE5)
  *
- *   0x2000..0x297F  2432  Publish   8 blocks x 304 (header 48 + template 256), stride 0x130
- *   0x2980..0x2D7F  1024  Subscribe 8 blocks x 128 (88 used + 40 reserved, must be 0), stride 0x80
- *   0x2D80..0x2DDF    96  Broker    84 config + 12 read-only status (0x2DD4..0x2DDF)
- *   0x2DE0..0x2DFF    32  Last Will
- *   0x2E00..0x2E3F    64  TLS staging (one SPLC_CertChunk_t, 128 B)
- *   0x2E40..0x2E46     7  TLS: Ack +0, Status +1, Commit +2 (0xA5A5), ActiveMask +3, CRC Root/Cert/Key +4..+6
- *   0x2E47..0x2E5F    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
- *   0x2E60..0x2E65     6  MQTT Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
+ *   0x2000..0x29FF  2560  Publish   8 blocks x 320 (header 64 + template 256), stride 0x140
+ *   0x2A00..0x2DFF  1024  Subscribe 8 blocks x 128 (88 used + 40 reserved, must be 0), stride 0x80
+ *   0x2E00..0x2E5F    96  Broker    84 config + 12 read-only status (0x2E54..0x2E5F)
+ *   0x2E60..0x2E7F    32  Last Will
+ *   0x2E80..0x2EBF    64  TLS staging (one SPLC_CertChunk_t, 128 B)
+ *   0x2EC0..0x2EC6     7  TLS: Ack +0, Status +1, Commit +2 (0xA5A5), ActiveMask +3, CRC Root/Cert/Key +4..+6
+ *   0x2EC7..0x2EDF    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
+ *   0x2EE0..0x2EE5     6  MQTT Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
  *                         +3 active pub blocks (RO), +4 active sub blocks (RO), +5 reserved (RO, 0)
  *
  * The old windows (0x0C00..0x0FFF and 0x1800..0x1AFF) are gone: there is no compatibility with them.
  * ========================================================================= */
 #define SPLC_MQTT_MAX_TELEMETRY_BLOCKS        8
 
-/* Publish blocks. A block is the 48-register header (topic: 32 registers = 64 chars) followed by the payload template (256 registers = 512 chars). */
+/* Publish blocks. A block is the 64-register header (topic: 32 registers = 64 chars) followed by the payload template (256 registers = 512 chars). */
 #define SPLC_MODBUS_REG_MQTT_PUB_BASE         0x2000
-#define SPLC_MQTT_PUB_HEADER_REGS             48
-#define SPLC_MQTT_PUB_HEADER_BYTES            96
+#define SPLC_MQTT_PUB_HEADER_REGS             64
+#define SPLC_MQTT_PUB_HEADER_BYTES            128
 #define SPLC_MQTT_PUB_TEMPLATE_REGS           256
-#define SPLC_MQTT_REGS_PER_BLOCK              (SPLC_MQTT_PUB_HEADER_REGS + SPLC_MQTT_PUB_TEMPLATE_REGS)  /* 304 = 0x130 */
-#define SPLC_MQTT_BYTES_PER_BLOCK             (SPLC_MQTT_REGS_PER_BLOCK * 2)                             /* 608 */
-#define SPLC_MQTT_PUB_REGS                    (SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 2432 */
+#define SPLC_MQTT_REGS_PER_BLOCK              (SPLC_MQTT_PUB_HEADER_REGS + SPLC_MQTT_PUB_TEMPLATE_REGS)  /* 320 = 0x140 */
+#define SPLC_MQTT_BYTES_PER_BLOCK             (SPLC_MQTT_REGS_PER_BLOCK * 2)                             /* 640 */
+#define SPLC_MQTT_PUB_REGS                    (SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 2560 */
 #define SPLC_MQTT_MAX_TOPIC_CHARS             64
 #define SPLC_MQTT_MAX_TEMPLATE_CHARS          512   /* fills all 256 registers: NOT NUL-terminated when full */
 #define SPLC_MQTT_MAX_TAGS_PER_BLOCK          8
 
 /* Subscribe blocks. */
-#define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x2980
+#define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x2A00
 #define SPLC_MQTT_SUB_BLOCKS                  8
 #define SPLC_MQTT_SUB_BLOCK_REGS              128
 #define SPLC_MQTT_SUB_USED_REGS               88    /* offset 0..87 */
@@ -76,21 +76,21 @@ extern "C" {
 #define SPLC_MQTT_SUB_MAX_PINS                4
 
 /* Broker + Last Will. */
-#define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x2D80
+#define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x2E00
 #define SPLC_MQTT_BROKER_CONFIG_REGS          96
 #define SPLC_MQTT_BROKER_CONFIG_BYTES         192
 #define SPLC_MQTT_BROKER_HOST_MAX_CHARS       64
 #define SPLC_MQTT_BROKER_CRED_MAX_CHARS       32
-#define SPLC_MODBUS_REG_MQTT_WILL_BASE        0x2DE0
+#define SPLC_MODBUS_REG_MQTT_WILL_BASE        0x2E60
 #define SPLC_MQTT_WILL_REGS                   32
 
 /* TLS certificate transfer (ICD SPLC-SPEC-MQTT-003): offsets inside the block are unchanged. */
-#define SPLC_MODBUS_REG_MQTT_TLS_BASE         0x2E00
+#define SPLC_MODBUS_REG_MQTT_TLS_BASE         0x2E80
 #define SPLC_MQTT_TLS_STAGING_REGS            64
-#define SPLC_MQTT_TLS_READ_REGS               71    /* 0x2E00..0x2E46 */
+#define SPLC_MQTT_TLS_READ_REGS               71    /* 0x2E80..0x2EC6 */
 
 /* MQTT Commit & Status Control. */
-#define SPLC_MODBUS_REG_MQTT_COMMIT_BASE      0x2E60
+#define SPLC_MODBUS_REG_MQTT_COMMIT_BASE      0x2EE0
 #define SPLC_MQTT_COMMIT_REGS                 6
 #define SPLC_MQTT_COMMIT_REG_MAGIC            0
 #define SPLC_MQTT_COMMIT_REG_STATUS           1
@@ -159,7 +159,7 @@ typedef SPLC_MqttQos_t          splc_mqtt_qos_t;
 typedef SPLC_MqttPayloadMode_t  splc_mqtt_payload_mode_t;
 
 /* =========================================================================
- * 3. MQTT TELEMETRY BLOCK WIRE STRUCTURE (608 Bytes = 304 Holding Registers)
+ * 3. MQTT TELEMETRY BLOCK WIRE STRUCTURE (640 Bytes = 320 Holding Registers)
  * ========================================================================= */
 typedef struct SPLC_PACKED {
     /* Offset +0: Control Flags */
@@ -180,13 +180,22 @@ typedef struct SPLC_PACKED {
     /* Offset +7..14: Tag Binding List (Up to 8 Tag Indices, 0xFFFF if unused) */
     uint16_t bound_tags[SPLC_MQTT_MAX_TAGS_PER_BLOCK];
 
-    /* Offset +15: Reserved for Alignment / Telemetry Diagnostics */
-    uint16_t reserved_header;
+    /* Offset +15: DONE_TAG_INDEX. Pulsed to 1 for one scan cycle after a successful publish (0xFFFF = not used) */
+    uint16_t done_tag_index;
 
-    /* Offset +16..47: MQTT Topic (64 bytes ASCII null-padded, 2 chars/reg Big-Endian; no NUL when all 64 are used) */
+    /* Offset +16: ERR_TAG_INDEX. Pulsed to 1 for one scan cycle after a failed publish attempt (0xFFFF = not used) */
+    uint16_t err_tag_index;
+
+    /* Offset +17: Decimal digits of bound tag k, 2 bits each, LSB first (the App writes 0) */
+    uint16_t tag_decimals;
+
+    /* Offset +18..31: Reserved, must be 0 */
+    uint16_t reserved[14];
+
+    /* Offset +32..63: MQTT Topic (64 bytes ASCII null-padded, 2 chars/reg Big-Endian; no NUL when all 64 are used) */
     char     topic[SPLC_MQTT_MAX_TOPIC_CHARS];
 
-    /* Offset +48..303: Custom Payload Template (512 bytes ASCII null-padded; no NUL when all 512 are used) */
+    /* Offset +64..319: Custom Payload Template (512 bytes ASCII null-padded; no NUL when all 512 are used) */
     char     payload_template[SPLC_MQTT_MAX_TEMPLATE_CHARS];
 } SPLC_MqttTelemetryBlock_t;
 
@@ -194,7 +203,7 @@ typedef struct SPLC_PACKED {
 typedef SPLC_MqttTelemetryBlock_t splc_mqtt_telemetry_block_t;
 
 /* =========================================================================
- * 4. MQTT BROKER CONFIGURATION BITMASKS (Offset +0 at 0x2D80)
+ * 4. MQTT BROKER CONFIGURATION BITMASKS (Offset +0 at 0x2E00)
  * ========================================================================= */
 #define SPLC_BROKER_CTRL_ENABLED_BIT          0x0001
 #define SPLC_BROKER_CTRL_USE_TLS_BIT          0x0002
@@ -249,17 +258,17 @@ typedef SPLC_MqttBrokerConfig_t splc_mqtt_broker_config_t;
 
 /* Compile-time static assertions for exact memory layout */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == 608, "SPLC_MqttTelemetryBlock_t must be 608 bytes (304 regs)");
+_Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == 640, "SPLC_MqttTelemetryBlock_t must be 640 bytes (320 regs)");
 _Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == SPLC_MQTT_BYTES_PER_BLOCK, "block size out of sync with SPLC_MQTT_BYTES_PER_BLOCK");
 _Static_assert(sizeof(SPLC_MqttBrokerConfig_t)   == 192, "SPLC_MqttBrokerConfig_t must be 192 bytes (96 regs)");
 _Static_assert(SPLC_MQTT_PUB_HEADER_BYTES + SPLC_MQTT_MAX_TEMPLATE_CHARS == SPLC_MQTT_BYTES_PER_BLOCK, "header + template = block");
 _Static_assert(SPLC_MQTT_PUB_TEMPLATE_REGS * 2 == SPLC_MQTT_MAX_TEMPLATE_CHARS, "template regs vs chars");
-/* The map is contiguous from 0x2000 to 0x2DFF and every window starts where the previous one ends. */
-_Static_assert(SPLC_MODBUS_REG_MQTT_PUB_BASE + SPLC_MQTT_PUB_REGS == SPLC_MODBUS_REG_MQTT_SUB_BASE, "pub window ends at 0x297F");
-_Static_assert(SPLC_MODBUS_REG_MQTT_SUB_BASE + SPLC_MQTT_SUB_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE, "sub window ends at 0x2D7F");
-_Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS == SPLC_MODBUS_REG_MQTT_WILL_BASE, "broker ends at 0x2DDF");
-_Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x2DFF");
-_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == 0x2E47, "TLS ends at 0x2E46");
+/* The map is contiguous from 0x2000 to 0x2E7F and every window starts where the previous one ends. */
+_Static_assert(SPLC_MODBUS_REG_MQTT_PUB_BASE + SPLC_MQTT_PUB_REGS == SPLC_MODBUS_REG_MQTT_SUB_BASE, "pub window ends at 0x29FF");
+_Static_assert(SPLC_MODBUS_REG_MQTT_SUB_BASE + SPLC_MQTT_SUB_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE, "sub window ends at 0x2DFF");
+_Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS == SPLC_MODBUS_REG_MQTT_WILL_BASE, "broker ends at 0x2E5F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x2E7F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == 0x2EC7, "TLS ends at 0x2EC6");
 _Static_assert(SPLC_MQTT_SUB_USED_REGS == 8 + SPLC_MQTT_SUB_TOPIC_REGS + SPLC_MQTT_SUB_MAX_PINS * SPLC_MQTT_SUB_PIN_REGS,
                "sub block: 8 header regs + topic + 4 pins x 16 = 88");
 _Static_assert(SPLC_MQTT_SUB_PIN_REGS == 4 + SPLC_MQTT_SUB_KEY_REGS, "pin: tag, type, default x2, key");

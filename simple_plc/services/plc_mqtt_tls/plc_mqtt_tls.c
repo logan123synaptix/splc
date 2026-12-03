@@ -1,5 +1,5 @@
 /*
- * plc_mqtt_tls.c - MQTT TLS certificate block 0x2E00..0x2E46 (see plc_mqtt_tls.h for the
+ * plc_mqtt_tls.c - MQTT TLS certificate block 0x2E80..0x2EC6 (see plc_mqtt_tls.h for the
  * design and the rules; ICD SPLC-SPEC-MQTT-003).
  *
  * The library keeps NO certificate bytes: one chunk is decoded into a 120-byte stack
@@ -131,7 +131,7 @@ void plc_mqtt_tls_read(uint16_t offset, uint16_t quantity, uint16_t *registers_o
         } else if (reg == PLC_MQTT_TLS_REG_MASK && s_registered) {
             v = (uint16_t)(s_ops.active_mask(s_ops.ctx) & 0x0007U);
         } else if (reg >= PLC_MQTT_TLS_REG_CRC_ROOT && reg <= PLC_MQTT_TLS_REG_CRC_KEY && s_registered) {
-            /* 0x2E44..0x2E46: asked of the host only while the certificate is live; 0 = none / unknown,
+            /* 0x2EC4..0x2EC6: asked of the host only while the certificate is live; 0 = none / unknown,
              * which makes the App send it again (never a CRC that might not match the stored bytes). */
             const uint8_t type = (uint8_t)(PLC_MQTT_TLS_TYPE_ROOT_CA + (reg - PLC_MQTT_TLS_REG_CRC_ROOT));
             const uint16_t live = (uint16_t)(s_ops.active_mask(s_ops.ctx) & 0x0007U);
@@ -270,7 +270,7 @@ static plc_mqtt_tls_write_result_t write_commit(uint16_t value)
 plc_mqtt_tls_write_result_t plc_mqtt_tls_write(uint16_t offset, uint16_t quantity, const uint16_t *registers)
 {
     if (quantity == 0U || (uint32_t)offset + quantity > PLC_MQTT_TLS_REGS) {
-        return PLC_MQTT_TLS_WRITE_ADDR;                     /* past 0x2E43 */
+        return PLC_MQTT_TLS_WRITE_ADDR;                     /* past 0x2EC3 */
     }
     check_watchdog(sx_get_tick_ms());
 

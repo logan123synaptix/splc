@@ -219,7 +219,7 @@ static void write_u16_be(uint8_t *p, uint16_t v)
 typedef struct {
     uint16_t rule_count;
     uint32_t fb_size;     /* 0 (none), 112 (legacy) or 128 (V2) */
-    uint32_t mqtt_size;   /* 0 (none) or 964; always 0 when SPLC_MQTT_ENABLE = 0 */
+    uint32_t mqtt_size;   /* 0 (none) or 1220; always 0 when SPLC_MQTT_ENABLE = 0 */
 #if SPLC_MBM_ENABLE
     uint32_t mb_size;     /* 0 (none) or 640; the member does not exist when SPLC_MBM_ENABLE = 0 */
 #endif
@@ -461,7 +461,7 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
     rule_flash_layout_t layout = {
         .rule_count = g_rule_count.rule_count,
         .fb_size    = SPLC_RULE_FLASH_FB_SIZE,
-        .mqtt_size  = SPLC_RULE_FLASH_MQTT_RESERVE,   /* 964 with MQTT (payload_seq + 960), else 0 */
+        .mqtt_size  = SPLC_RULE_FLASH_MQTT_RESERVE,   /* 1220 with MQTT (payload_seq + 1216), else 0 */
 #if SPLC_MBM_ENABLE
         .mb_size    = SPLC_RULE_FLASH_MB_RESERVE,     /* 640 with MBM */
 #endif
