@@ -1,7 +1,7 @@
 /*
  * plc_rule_flash.c - Layer 3 (PLC Application Services)
  *
- * Implementation of the A/B mechanism declared in plc_rule_flash.h. See
+ * Implementation of the single-copy mechanism declared in plc_rule_flash.h. See
  * that file's header comment, app/splc_flash_define.h (Flash addresses/
  * size constants), and docs/handoff.md section 1 for the full design
  * this implements -- read plc_rule_flash.h first.
@@ -392,7 +392,7 @@ static void rule_flash_ext_resolve(uint32_t addr, rule_flash_layout_t *l)
  * Write stream. Bytes are put in record order; the CRC (header's crc field counted as zero, exactly
  * the old whole-buffer scope) runs over them. Offsets 0..15 stay in head[] and are programmed LAST,
  * after every other byte: a power cut while the record is being written leaves the header erased
- * (0xFF), so the record can never validate and the A/B mechanism treats it as absent. Flash H5
+ * (0xFF), so the record can never validate and it is treated as absent. Flash H5
  * programs 16-byte quad-words once each, which is why the head is a whole quad-word (header 8 B +
  * the first 8 data bytes) and the rest starts on a quad-word boundary.
  */
@@ -738,52 +738,6 @@ static bool rule_flash_read_and_validate(uint32_t addr, uint32_t *seq_num_out, r
 }
 
 /*
- * Copies a full record from `src_addr` to `dst_addr` in RULE_FLASH_BUF_SIZE chunks: reads the header to learn the
- * real size, erases the destination (all rule_num sectors), copies the body, and programs the first
- * quad-word (header) LAST, same power-cut rule as rule_wr_t. Used for both directions of the A/B
- * mechanism (A->B sync, B->A restore) -- see plc_rule_flash.h.
- *
- * Does not validate CRC before copying: A->B copies happen when A is already known-good (right
- * after a successful write+verify), and B->A copies happen precisely because B is the last-known-
- * good fallback that must always be trusted.
- */
-static void rule_flash_copy_sector(uint32_t src_addr, uint32_t dst_addr)
-{
-    rule_flash_layout_t layout;
-    rule_flash_read_header(src_addr, NULL, &layout);
-    if (layout.rule_count > MAX_RULES) {
-        layout.rule_count = MAX_RULES; /* defensive clamp: a garbage header must not size the copy */
-    }
-
-    /* Every section is copied, or that config would be lost on each A->B sync / B->A restore. */
-    uint32_t size = rule_flash_record_size(&layout);
-    if (size > SPLC_FLASH_RULE_TABLE_SIZE) {
-        size = SPLC_FLASH_RULE_TABLE_SIZE;   /* garbage header: stay inside the region */
-    }
-
-    uint8_t head[RULE_FLASH_QUAD];
-    memset(head, 0xFF, sizeof(head));
-    sx_flash_read(src_addr, head, (size < RULE_FLASH_QUAD) ? size : RULE_FLASH_QUAD);
-
-    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
-    retain_flash_op_begin();
-    sx_flash_unlock();
-    sx_flash_erase(dst_addr, SPLC_FLASH_RULE_TABLE_SIZE);
-    for (uint32_t off = RULE_FLASH_QUAD; off < size; ) {
-        uint32_t n = size - off;
-        if (n > RULE_FLASH_BUF_SIZE) {
-            n = RULE_FLASH_BUF_SIZE;
-        }
-        sx_flash_read(src_addr + off, s_rule_flash_buf, n);
-        sx_flash_write(dst_addr + off, s_rule_flash_buf, n);
-        off += n;
-    }
-    sx_flash_write(dst_addr, head, RULE_FLASH_QUAD);
-    sx_flash_lock();
-    retain_flash_op_end();
-}
-
-/*
  * Applies the record at `addr` (already CRC-validated; `l` is its layout): decodes the rules into
  * RAM-struct layout and commits them, then imports each config section. Nothing here needs the
  * whole record in RAM: the rules are read one 32-byte wire image at a time, and each section is read
@@ -828,19 +782,18 @@ static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const 
     if (l->mqtt_size == 0U) {
         log_info(TAG, "Flash %s has no MQTT section -- MQTT config left DISABLED", from);
     } else {
-        /* payload_seq + config image; the templates come from the Payload copy with that seq. `sec`
+        /* payload_seq + config image; the templates come from the Payload record with that seq. `sec`
          * lives in s_rule_flash_buf, which the Payload module never touches. */
         const uint8_t *sec = rule_flash_section(addr, &off, l->mqtt_size);
         const uint32_t pseq = read_u32_be(sec);
-        bool from_backup = false;
-        const plc_payload_load_t pl = plc_payload_flash_load(pseq, s_payload_buf, &from_backup);
+        const plc_payload_load_t pl = plc_payload_flash_load(pseq, s_payload_buf);
         if (pl == PLC_PAYLOAD_LOAD_MISSING) {
             log_warn(TAG, "Payload sector has no templates for seq=%lu (Flash %s) -- MQTT config left DISABLED",
                      (unsigned long)pseq, from);
         } else if (plc_mqtt_import(&sec[SPLC_RULE_FLASH_MQTT_SEQ_SIZE],
                                    (pl == PLC_PAYLOAD_LOAD_OK) ? s_payload_buf : NULL)) {
             log_info(TAG, "MQTT config restored from Flash %s (templates: %s)", from,
-                     (pl == PLC_PAYLOAD_LOAD_EMPTY) ? "none" : (from_backup ? "Payload backup" : "Payload"));
+                     (pl == PLC_PAYLOAD_LOAD_EMPTY) ? "none" : "Payload");
         } else {
             log_warn(TAG, "MQTT section in Flash %s failed validation -- MQTT config left DISABLED", from);
         }
@@ -929,39 +882,20 @@ void plc_rule_flash_load(void)
     uint32_t seq_num;
     rule_flash_layout_t layout;
 
-    if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_A_ADDR, &seq_num, &layout)) {
-        /* A is good: the normal, steady-state boot path. The record is in
-         * Flash; rule_flash_apply() decodes each rule's
-         * 32-byte wire image back into RAM-struct layout before calling
-         * rule_table_commit() -- see rule_wire_to_record()'s comment for
-         * why (rule_table_commit() expects native struct bytes). */
-        rule_flash_apply(SPLC_FLASH_RULE_TABLE_A_ADDR, &layout, "A");
-        log_info(TAG, "loaded %u rule(s) from Flash A (seq_num=%lu)",
-                 layout.rule_count, (unsigned long)seq_num);
+    /* ONE copy (no backup): a record that does not validate means "no rule table". rule_flash_apply()
+     * decodes each rule's 32-byte wire image back into RAM-struct layout before calling
+     * rule_table_commit() -- see rule_wire_to_record()'s comment for why. */
+    if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_ADDR, &seq_num, &layout)) {
+        rule_flash_apply(SPLC_FLASH_RULE_TABLE_ADDR, &layout, "Rule");
+        log_info(TAG, "loaded %u rule(s) from Flash (seq_num=%lu)", layout.rule_count, (unsigned long)seq_num);
         return;
     }
 
-    log_warn(TAG, "Flash A invalid or blank, trying B");
-
-    if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_B_ADDR, &seq_num, &layout)) {
-        /* B is good but A was not: restore A from B before committing to
-         * RAM, so the running/backup pair is back in sync on disk before
-         * anything else touches Flash. B is applied from Flash directly. */
-        log_warn(TAG, "Flash B valid (seq_num=%lu), restoring A from B",
-                 (unsigned long)seq_num);
-        rule_flash_copy_sector(SPLC_FLASH_RULE_TABLE_B_ADDR, SPLC_FLASH_RULE_TABLE_A_ADDR);
-
-        rule_flash_apply(SPLC_FLASH_RULE_TABLE_B_ADDR, &layout, "B");
-        log_info(TAG, "loaded %u rule(s) from Flash B (A restored)", layout.rule_count);
-        return;
-    }
-
-    /* Neither A nor B holds a valid record -- first boot ever, or both
-     * sectors blank/corrupted. Not an error: rule_table_load_from_flash()
-     * (Layer 2) already left g_rule_table[] empty, plc_fb_init() left the FB
-     * config DISABLED and plc_mqtt_init() the MQTT config, so there is
-     * nothing further to do. */
-    log_info(TAG, "no valid rule table found on Flash (A or B) -- starting with an empty rule table");
+    /* First boot ever, or the record is blank/corrupted (power cut during a save, damaged sector). Not
+     * an error here: rule_table_load_from_flash() (Layer 2) already left g_rule_table[] empty,
+     * plc_fb_init() left the FB config DISABLED and plc_mqtt_init() the MQTT config, so there is
+     * nothing further to do. The user redeploys. */
+    log_info(TAG, "no valid rule table on Flash -- starting with an empty rule table");
 }
 
 bool plc_rule_flash_save(void)
@@ -970,7 +904,9 @@ bool plc_rule_flash_save(void)
     /* Templates first (see plc_payload_flash.h): the Payload sector is written ONLY when they changed,
      * and the record below carries the seq of the copy its block headers belong to. If the Payload
      * record does not verify, nothing else is written: the Rule Table record on Flash stays as it was
-     * and the caller reports a Flash error (the next commit tries again). */
+     * and the caller reports a Flash error (the next commit tries again). There is a single Payload
+     * copy: once it is rewritten, the OLD Rule record no longer finds its templates (MQTT stays
+     * disabled at boot) -- accepted, a damaged region is reloaded by the user. */
     plc_mqtt_tmpl_export(s_payload_buf);
     uint32_t payload_seq = 0U;
     if (!plc_payload_flash_save(s_payload_buf, &payload_seq)) {
@@ -979,91 +915,29 @@ bool plc_rule_flash_save(void)
     }
     s_pending_payload_seq = payload_seq;
 #endif
-    /*
-     * Step 1: Copy A (old) -> B, per plc_rule_flash.h's mechanism.
-     * If A currently holds no valid record at all (e.g. very first save
-     * on a brand-new device, A still blank), rule_flash_read_header()
-     * would read back an all-0xFF header -- rule_count reads as 0xFFFF,
-     * caught by rule_flash_copy_sector()'s own MAX_RULES clamp, so this
-     * degrades safely to copying a (clamped, effectively garbage but
-     * bounded) buffer to B rather than reading out of bounds. B is not
-     * relied upon as authoritative in this specific case anyway: if step
-     * 3 below fails on this very first save, the B->A restore path would
-     * restore this same garbage -- but step 3 failing on a fresh write to
-     * a freshly erased sector is not expected in practice (see the
-     * comment on the final `return false` below).
-     */
-    rule_flash_copy_sector(SPLC_FLASH_RULE_TABLE_A_ADDR, SPLC_FLASH_RULE_TABLE_B_ADDR);
 
-    /* seq_num for this save: read A's OLD seq_num (already known-good,
-     * or 0 if A was never valid) and increment. Read again from B (which
-     * step 1 just made an exact copy of A) rather than re-reading A, to
-     * make the data dependency explicit: B is now guaranteed to hold
-     * whatever A held a moment ago. */
-    uint32_t old_seq_num;
-    rule_flash_read_header(SPLC_FLASH_RULE_TABLE_B_ADDR, &old_seq_num, NULL);
-    uint32_t new_seq_num = old_seq_num + 1U;
+    /* seq_num of this save: the seq_num of the record now in Flash + 1 (0 + 1 when there is none). */
+    uint32_t old_seq_num = 0U;
+    if (!rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_ADDR, &old_seq_num, NULL)) {
+        old_seq_num = 0U;
+    }
+    const uint32_t new_seq_num = old_seq_num + 1U;
 
-    /* Step 2: Clear A, write the new rule table (already committed in
-     * RAM by the caller) into A. */
-    (void)rule_flash_save_record(SPLC_FLASH_RULE_TABLE_A_ADDR, new_seq_num);
+    /* Erase the region and stream the new record in (header programmed LAST), then read it back. */
+    (void)rule_flash_save_record(SPLC_FLASH_RULE_TABLE_ADDR, new_seq_num);
 
-    /* Step 3: Read A back, check CRC AND seq_num.
-     *
-     * The seq_num check is what proves THIS save reached Flash. A CRC-valid
-     * record alone is not enough: if the erase and the program of step 2 were
-     * both ignored (Flash locked / write-protected / hardware refused), A
-     * still holds the OLD record, whose CRC is perfectly valid -- the CRC
-     * check would then report a save that never happened. The old record
-     * carries old_seq_num, never new_seq_num (= old + 1), so comparing the
-     * two tells "new record is in A" from "old record survived". */
+    /* The seq_num check is what proves THIS save reached Flash. With one copy the old record is already
+     * erased, but if the erase and the program were both refused (Flash locked / write-protected) the old
+     * record, CRC-valid, would still be there: it carries old_seq_num, never new_seq_num. */
     uint32_t written_seq_num = 0U;
-    if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_A_ADDR, &written_seq_num, NULL) &&
+    if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_ADDR, &written_seq_num, NULL) &&
         written_seq_num == new_seq_num) {
-        /* New record verified: re-sync B = A, so B is ready as the backup
-         * for the next save. */
-        rule_flash_copy_sector(SPLC_FLASH_RULE_TABLE_A_ADDR, SPLC_FLASH_RULE_TABLE_B_ADDR);
-#if SPLC_MQTT_ENABLE
-        /* The record now names the running Payload copy: bring the backup copy to the same record. */
-        if (s_pending_payload_seq != 0U && !plc_payload_flash_sync_backup()) {
-            log_warn(TAG, "Payload backup copy not refreshed (the record is saved; the next save retries)");
-        }
-#endif
-        log_info(TAG, "rule table saved to Flash A+B (seq_num=%lu)", (unsigned long)new_seq_num);
+        log_info(TAG, "rule table saved to Flash (seq_num=%lu)", (unsigned long)new_seq_num);
         return true;
     }
 
-    /* Verify failed: CRC bad (e.g. power loss mid-write) or A still holds
-     * the old record (seq_num != new_seq_num: the write did not take effect).
-     * Restore A from B, which step 1 guaranteed still holds the previous
-     * known-good table untouched. */
-    log_warn(TAG, "Flash A write verify failed (record with seq_num=%lu not found in A), restoring A from B",
-             (unsigned long)new_seq_num);
-    rule_flash_copy_sector(SPLC_FLASH_RULE_TABLE_B_ADDR, SPLC_FLASH_RULE_TABLE_A_ADDR);
-
-    /*
-     * Re-validate the restore itself: B's DATA is trusted by construction
-     * (never written to on this branch, only read from -- see
-     * rule_flash_copy_sector()'s own comment), but the WRITE this just
-     * performed to A is a fresh Flash program operation like any other
-     * and can independently fail (e.g. a genuinely failing/worn sector).
-     * Per plc_rule_flash.h's contract, this function returns true only
-     * once A is CONFIRMED to hold a valid table again -- whether that
-     * came from the direct write (above) or this restore.
-     */
-    if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_A_ADDR, NULL, NULL)) {
-        log_warn(TAG, "rule table NOT newly saved (Flash A write failed), "
-                 "but restored to previous good state (seq_num=%lu)",
-                 (unsigned long)old_seq_num);
-        return false;
-    }
-
-    /* Both the direct write to A AND the B->A restore failed to produce a
-     * valid CRC on read-back -- per plc_rule_flash.h's contract, this is
-     * the one case with no further fallback (e.g. a hardware-damaged
-     * sector). The rule table already running in RAM is unaffected
-     * either way; only its Flash persistence is in question. */
-    log_warn(TAG, "Flash A restore from B ALSO failed -- Rule Table Flash region "
-             "may be damaged; RAM-resident rule table is unaffected");
+    /* No backup to fall back on: the RAM-resident rule table keeps running, only its persistence failed. */
+    log_warn(TAG, "Flash write verify failed (record with seq_num=%lu not found) -- rule table NOT saved; "
+                  "RAM-resident rule table is unaffected", (unsigned long)new_seq_num);
     return false;
 }

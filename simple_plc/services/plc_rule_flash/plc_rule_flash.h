@@ -5,38 +5,29 @@
  * plc_rule_flash.h - Layer 3 (PLC Application Services)
  *
  * Persists the Active Rule Table (core/plc_rule/plc_rule.c's
- * g_rule_table[]) across power loss, using two whole Flash sectors (A/B)
- * -- see app/splc_flash_define.h for their addresses. Kept as its own
- * file rather than folded into plc_retain.c (different record format and
- * purpose -- see plc_retain.h's updated comment) or plc_modbus_cfg.c
+ * g_rule_table[]) across power loss, in ONE Flash region of rule_num sectors
+ * (SPLC_FLASH_RULE_TABLE_ADDR, see platforms/stm32/stm32h5/flash_define/
+ * splc_flash_define.h). Kept as its own file rather than folded into
+ * plc_retain.c (different record format and purpose) or plc_modbus_cfg.c
  * (already large; this is one self-contained state machine).
  *
- * --- A/B mechanism (decided with the user, see docs/handoff.md section 1.2) -
+ * --- Single copy (flash layout v2.1: the Rule A/B pair is gone) -----------
  *
- * Steady state: A and B hold the SAME valid rule table. A is the
- * "running" copy (the one plc_rule_flash_load() reads at boot); B is a
- * backup, always kept in sync with the last-known-good A.
+ * There is no backup: if the record is damaged the user reloads the rules.
  *
- * On plc_rule_flash_save() (called right after rule_table_commit()
- * succeeds in RAM, from plc_modbus_cfg.c's write_commit_command()):
- *   1. Copy A (old) -> B          -- guarantees B is the newest backup of
- *                                     what's currently running, in case
- *                                     step 2/3 below fails partway.
- *   2. Erase A, write the new rule table (already committed in RAM) to A.
- *   3. Read A back, check CRC and that A carries the NEW seq_num:
- *        - OK    -> re-sync B = A (erase B, copy A -> B), so B is ready
- *                    as the backup for the next save.
- *        - BAD   -> (power loss mid-write, or the write was ignored so A
- *                    still holds the old, CRC-valid record: its seq_num is
- *                    not the new one) report SPLC_ERROR_FLASH,
- *                    copy B -> A to restore A to a runnable state (B was
- *                    never touched on this branch, so it is always intact).
+ * On plc_rule_flash_save() (called right after rule_table_commit() succeeds in
+ * RAM, from plc_modbus_cfg.c's write_commit_command()):
+ *   1. (MQTT builds) write the Payload sector when the templates changed.
+ *   2. Erase the region and stream the new record into it, the 16-byte header
+ *      (seq_num/rule_count/crc16) programmed LAST.
+ *   3. Read it back: CRC valid AND seq_num == the new one, else the save is
+ *      reported as failed (the seq_num check catches a write that was ignored
+ *      while the old record survived).
+ * A power cut during step 2 leaves the header erased or the CRC wrong: "no
+ * valid record", never half-written data. At boot plc_rule_flash_load() then
+ * starts with an empty rule table. The RAM table is unaffected by a failed save.
  *
- * At every single step above, a power loss leaves at least one of A/B
- * holding a valid table -- see docs/handoff.md section 1.2's step table
- * for the full walkthrough. No third scratch region is needed.
- *
- * --- On-Flash record format (one copy, written identically to A and B) -
+ * --- On-Flash record format (ONE copy) -
  *
  *   offset 0..3   uint32_t seq_num   (see below)
  *   offset 4..5   uint16_t rule_count  bit 15 = FB section present,
@@ -68,9 +59,9 @@
  *                 Record layout: header | rules | FB | MQTT; one crc16
  *                 covers all of it.
  *   plc_rule_flash_save() writes the Payload sector FIRST (only when the
- *   templates changed), then this record carrying its seq, then refreshes
- *   the Payload backup. plc_rule_flash_load() takes the Payload copy whose
- *   seq equals payload_seq; if none does, the MQTT config stays DISABLED.
+ *   templates changed), then this record carrying its seq.
+ *   plc_rule_flash_load() reads the Payload record only when its seq equals
+ *   payload_seq; otherwise the MQTT config stays DISABLED.
  *
  * The FB section lives INSIDE the one record on purpose (Step 8b): one
  * crc16 covers rules and FB together, so after a power loss during a save
@@ -104,7 +95,7 @@
  * EXT header right after the Last Will section; a record whose EXT header has no bit, an unknown bit, or
  * whose total size does not fit this build's buffer is rejected like any record this build does not
  * understand. DOWNGRADE: firmware without phase 2 reads (0,1) as "no FB section", sizes the record wrong
- * and rejects it by CRC; if Rule A and B both hold such a record the rules are lost (a fresh Deploy is
+ * and rejects it by CRC; if the Rule record is such a record the rules are lost (a fresh Deploy is
  * needed).
  *
  * All code reading the field MUST split it first: field &
@@ -131,13 +122,9 @@
  * bytes as rule data.
  *
  * seq_num increments by 1 on every successful plc_rule_flash_save() (i.e.
- * once per successful Modbus commit), and is written identically to both
- * A and B in that same save -- so in steady state A and B always carry
- * the same seq_num. It is NOT used to pick which of A/B is authoritative
- * (that is always decided by A's own CRC, per the mechanism above): its
- * purpose is purely a monotonically increasing counter for logging/
- * diagnostics (e.g. cross-checking against ACTIVE_RULE_VERSION over
- * Modbus, or telling apart A/B by eye when inspecting Flash by hand).
+ * once per successful Modbus commit). It is a monotonically increasing
+ * counter for logging/diagnostics (e.g. cross-checking against
+ * ACTIVE_RULE_VERSION over Modbus); validity is decided by the CRC alone.
  *
  * Record size varies with rule_count (8-byte header + rule_count x 32),
  * NOT a fixed 3208 bytes (the MAX_RULES=100 upper bound) -- this file
@@ -162,8 +149,8 @@ extern "C" {
 #endif
 
 /*
- * Loads the Active Rule Table from Flash sector A (falling back to B and
- * self-healing A if A's CRC is bad -- see the A/B mechanism above), then
+ * Loads the Active Rule Table from the Rule region (no backup: an invalid
+ * record means an empty table), then
  * calls rule_table_commit() (Layer 2) with what it finds so
  * g_rule_table[]/g_rule_runtime[] end up populated exactly as if the App
  * had just staged and committed that same data over Modbus.
@@ -190,8 +177,8 @@ void plc_rule_flash_load(void);
 
 /*
  * Persists the CURRENT in-RAM Active Rule Table (g_rule_table[] /
- * g_rule_count.rule_count, core/plc_rule/plc_rule.c) to both Flash
- * sectors A and B, following the A/B mechanism above.
+ * g_rule_count.rule_count, core/plc_rule/plc_rule.c) to the Rule region,
+ * following the single-copy mechanism above.
  *
  * Called from plc_modbus_cfg.c's write_commit_command(), immediately
  * after rule_table_commit() (Layer 2) has already applied the new table

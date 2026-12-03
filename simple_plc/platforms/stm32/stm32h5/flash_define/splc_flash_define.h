@@ -25,65 +25,61 @@
  *     that Hard-Faults on STM32H5 and must NOT be used.
  *
  * ---------------------------------------------------------------------------
- * Layout (flash layout v2, docs/SPLC_Flash_Layout_Design.md)
+ * Layout (flash layout v2.1, docs/firmware/SPLC_PAYLOAD_STORAGE_DESIGN.md section 2)
  * ---------------------------------------------------------------------------
  * The product states how many sectors each region gets, in splcopts.h:
  *
- *   SPLC_FLASH_STORE_RULE_NUM     sectors of the Rule + config record (one copy)
- *   SPLC_FLASH_STORE_PAYLOAD_NUM  sectors of the MQTT/HTTP payload record (one copy)
- *   SPLC_FLASH_STORE_RETAIN_NUM   sectors of the Retain log (no backup; must be 1 for now)
+ *   SPLC_FLASH_STORE_RULE_NUM     sectors of the Rule record (ONE copy, no backup)
+ *   SPLC_FLASH_STORE_PAYLOAD_NUM  sectors of the MQTT/HTTP payload record (ONE copy, no backup)
+ *   SPLC_FLASH_STORE_RETAIN_NUM   sectors of the Retain log (must be 1 until plc_retain.c swaps roles)
+ *   SPLC_FLASH_STORE_CONFIG_NUM   sectors of the Config record (ONE copy)
  *
- * The Rule region and the Payload region each have a backup copy of the same
- * size, so  sectors = 2*rule_num + 2*payload_num + retain_num  (+ 1 cert sector).
+ * Besides those, the layout has two sectors that are not options: the Retain
+ * backup (always exactly 1 sector, whatever RETAIN_NUM is) and the cert store (1).
+ *   sectors = rule_num + payload_num + retain_num + 1 (retain backup) + 1 (cert) + config_num
  *
  * SPLC_FLASH_DATA_BASE_ADDR is the END of the data area: the address one byte
  * past the last data sector. By default it is the end of the chip's Flash
  * (SPLC_FLASH_END_ADDR); a host that owns the end of the Flash overrides it with
  * SPLC_FLASH_DATA_ADDR (config/splc_opt.h). The regions are laid out DOWNWARDS
- * from it, so the region that must never move (Rule A) is always the one at the
- * end. Each region address below is the LOWEST address of that region.
+ * from it. Each region address below is the LOWEST address of that region.
  *
  *   Order (from the end downwards)  | Size                | Address formula
- *   --------------------------------+---------------------+--------------------------
- *   Rule A    (running copy)        | rule_num sectors    | BASE - R
- *   Rule B    (backup of A)         | rule_num sectors    | BASE - 2R
- *   Payload   (running copy)        | payload_num sectors | BASE - 2R - P
- *   Payload backup                  | payload_num sectors | BASE - 2R - 2P
- *   Retain                          | retain_num sectors  | BASE - 2R - 2P - N
- *   MQTT certificate store          | 1 sector (fixed)    | BASE - 2R - 2P - N - 1
+ *   --------------------------------+---------------------+---------------------
+ *   Rule                            | rule_num sectors    | BASE - R
+ *   Payload                         | payload_num sectors | BASE - R - P
+ *   Retain                          | retain_num sectors  | BASE - R - P - N
+ *   Retain backup                   | 1 sector (fixed)    | BASE - R - P - N - S
+ *   MQTT certificate store          | 1 sector (fixed)    | BASE - R - P - N - 2S
+ *   Config                          | config_num sectors  | BASE - R - P - N - 2S - C
  *
- * (R, P, N are the three NUM values times the sector size.) Example, a 256 KB
- * chip (STM32H523CC, END = 0x08040000) with rule_num = payload_num = retain_num = 1:
+ * (R, P, N, C are the NUM values times the sector size S.) Example, a 256 KB
+ * chip (STM32H523CC, END = 0x08040000) with every NUM = 1:
  *
- *   Rule A          0x0803E000     Retain          0x08036000
- *   Rule B          0x0803C000     Cert store      0x08034000
- *   Payload         0x0803A000     (0x08032000: the former Wi-Fi store sector, unused)
- *   Payload backup  0x08038000
+ *   Rule            0x0803E000     Cert store      0x08036000
+ *   Payload         0x0803C000     Config          0x08034000
+ *   Retain          0x0803A000     Firmware        0x08000000 .. 0x08033FFF (208 KB)
+ *   Retain backup   0x08038000
  *
- * Rule A, Rule B, Retain and the cert store keep the addresses of the firmware
- * that had 2 rule sectors + 3 retain sectors; the Payload pair is new, and the
- * rest of the former Retain region (2 sectors) is now the Payload pair.
+ * MIGRATION from layout v2 (Rule A/B + Payload/backup): only the Rule region keeps
+ * its address (0x0803E000); the old Rule B, Payload, Retain and cert sectors now
+ * belong to other regions. A board holding the old layout must be erased (erase
+ * full chip) before it runs this one -- there is no migration.
  *
  * The firmware image (.text/.data) must stay below SPLC_FLASH_DATA_LOW_ADDR (the
- * cert store, the lowest region): set the linker's FLASH LENGTH to
- * SPLC_FLASH_DATA_LOW_ADDR - FLASH_BASE at most. (A host that still keeps its own
- * store below the cert store, such as splc_wifi_store.c, must also stay clear of it.)
+ * Config region, the lowest one): set the linker's FLASH LENGTH to
+ * SPLC_FLASH_DATA_LOW_ADDR - FLASH_BASE at most (208 KB on a 256 KB chip). A host
+ * that keeps its own store below it must stay clear of it.
  *
- * Rule region: see services/plc_rule_flash/plc_rule_flash.h for the A/B recovery
- * mechanism. Each copy holds one on-Flash record: an 8-byte header
- * (seq_num/rule_count/crc16) plus the rules and the optional sections (the
- * worst case, SPLC_RULE_FLASH_RECORD_MAX_SIZE, is defined further down and must
- * fit in rule_num sectors). The Rule Table only changes when the App commits a new
- * rule set (rare, human-triggered), unlike Retain which can change every scan
- * cycle; see docs/architecture.md section 2.6.2 for the commit protocol.
- * NOTE: plc_rule_flash.c writes, validates and copies a record in chunks (header
- * programmed last), so rule_num > 1 is supported. Verified on the host only
- * (test/test_plc_rule_flash_host.py, rule_num = 1 and 2); there is no board log
- * yet for rule_num > 1.
+ * Rule region: ONE copy (no backup; a damaged record is reloaded by the user).
+ * See services/plc_rule_flash/plc_rule_flash.h. The record is an 8-byte header
+ * (seq_num/rule_count/crc16) plus the rules and the optional sections (worst case
+ * SPLC_RULE_FLASH_RECORD_MAX_SIZE, defined further down, must fit in rule_num
+ * sectors). plc_rule_flash.c writes and validates a record in chunks (header
+ * programmed last), so rule_num > 1 is supported on the host test only.
  *
- * Payload region: the MQTT publish/subscribe and HTTP payload templates; layout
- * and code are phase C of the layout design (this file only reserves the
- * sectors and gives them an address).
+ * Payload region: the MQTT publish and HTTP payload templates, ONE copy.
+ * Config region: reserved here (address + size); no code uses it yet.
  *
  * Retain: ONE sector, an append-only log of 144-byte pages (see "Retain page
  * log" below). The scheme in docs/SimplePLC_RuleStruct_MCU_Spec_v0.1.md section 7
@@ -135,7 +131,7 @@ extern "C" {
 #define SPLC_FLASH_SECTOR_COUNT         (SPLC_FLASH_TOTAL_SIZE / SPLC_FLASH_SECTOR_SIZE)
 #define SPLC_FLASH_END_ADDR             (FLASH_BASE + SPLC_FLASH_TOTAL_SIZE)     /* one past the last byte */
 
-/* --- Region sizes, in sectors (the three product options) -------------- */
+/* --- Region sizes, in sectors (the product options) -------------------- */
 #ifndef SPLC_FLASH_STORE_RULE_NUM
 #error "SPLC_FLASH_STORE_RULE_NUM is not defined (default in config/splc_opt.h)"
 #endif
@@ -145,15 +141,21 @@ extern "C" {
 #ifndef SPLC_FLASH_STORE_RETAIN_NUM
 #error "SPLC_FLASH_STORE_RETAIN_NUM is not defined (default in config/splc_opt.h)"
 #endif
+#ifndef SPLC_FLASH_STORE_CONFIG_NUM
+#error "SPLC_FLASH_STORE_CONFIG_NUM is not defined (default in config/splc_opt.h)"
+#endif
 
-#define SPLC_FLASH_RULE_TABLE_SECTORS   ((uint32_t)(SPLC_FLASH_STORE_RULE_NUM))      /* sectors of ONE rule copy */
-#define SPLC_FLASH_PAYLOAD_SECTORS      ((uint32_t)(SPLC_FLASH_STORE_PAYLOAD_NUM))   /* sectors of ONE payload copy */
+#define SPLC_FLASH_RULE_TABLE_SECTORS   ((uint32_t)(SPLC_FLASH_STORE_RULE_NUM))
+#define SPLC_FLASH_PAYLOAD_SECTORS      ((uint32_t)(SPLC_FLASH_STORE_PAYLOAD_NUM))
 #define SPLC_FLASH_RETAIN_SECTORS       ((uint32_t)(SPLC_FLASH_STORE_RETAIN_NUM))
-#define SPLC_FLASH_CERT_SECTORS         1U                                           /* fixed, not an option */
+#define SPLC_FLASH_CONFIG_SECTORS       ((uint32_t)(SPLC_FLASH_STORE_CONFIG_NUM))
+#define SPLC_FLASH_RETAIN_BACKUP_SECTORS 1U   /* fixed, whatever RETAIN_NUM is */
+#define SPLC_FLASH_CERT_SECTORS         1U    /* fixed, not an option */
 
-/* Sectors of the whole data area: 2*rule_num + 2*payload_num + retain_num + 1 cert. */
-#define SPLC_FLASH_DATA_SECTORS         (2U * SPLC_FLASH_RULE_TABLE_SECTORS + 2U * SPLC_FLASH_PAYLOAD_SECTORS + \
-                                         SPLC_FLASH_RETAIN_SECTORS + SPLC_FLASH_CERT_SECTORS)
+/* Sectors of the whole data area: rule + payload + retain + 1 retain backup + 1 cert + config. */
+#define SPLC_FLASH_DATA_SECTORS         (SPLC_FLASH_RULE_TABLE_SECTORS + SPLC_FLASH_PAYLOAD_SECTORS + \
+                                         SPLC_FLASH_RETAIN_SECTORS + SPLC_FLASH_RETAIN_BACKUP_SECTORS + \
+                                         SPLC_FLASH_CERT_SECTORS + SPLC_FLASH_CONFIG_SECTORS)
 #define SPLC_FLASH_DATA_SIZE            (SPLC_FLASH_DATA_SECTORS * SPLC_FLASH_SECTOR_SIZE)
 
 /* End of the data area (one byte past its last sector). Default: the end of the
@@ -166,7 +168,7 @@ extern "C" {
 #define SPLC_FLASH_DATA_BASE_ADDR       (SPLC_FLASH_END_ADDR)
 #endif
 
-/* Lowest address of the data area (= the cert store); the firmware must end below it. */
+/* Lowest address of the data area (= the Config region); the firmware must end below it. */
 #define SPLC_FLASH_DATA_LOW_ADDR        (SPLC_FLASH_DATA_BASE_ADDR - SPLC_FLASH_DATA_SIZE)
 
 /* A bad SPLC_FLASH_SIZE_KB or region size must stop the build, not erase code at run time. */
@@ -175,10 +177,10 @@ _Static_assert((SPLC_FLASH_SIZE_KB) % 16 == 0,
                "SPLC_FLASH_SIZE_KB must be a multiple of 16 (two banks of whole 8 KB sectors)");
 _Static_assert((SPLC_FLASH_SIZE_KB) >= 128 && (SPLC_FLASH_SIZE_KB) <= 2048,
                "SPLC_FLASH_SIZE_KB outside the 128..2048 KB range of the STM32H5 family");
-_Static_assert(SPLC_FLASH_RULE_TABLE_SECTORS >= 1U && SPLC_FLASH_PAYLOAD_SECTORS >= 1U && SPLC_FLASH_RETAIN_SECTORS >= 1U,
-               "SPLC_FLASH_STORE_RULE_NUM / _PAYLOAD_NUM / _RETAIN_NUM must each be at least 1");
+_Static_assert(SPLC_FLASH_RULE_TABLE_SECTORS >= 1U && SPLC_FLASH_PAYLOAD_SECTORS >= 1U && SPLC_FLASH_RETAIN_SECTORS >= 1U && SPLC_FLASH_CONFIG_SECTORS >= 1U,
+               "SPLC_FLASH_STORE_RULE_NUM / _PAYLOAD_NUM / _RETAIN_NUM / _CONFIG_NUM must each be at least 1");
 _Static_assert(SPLC_FLASH_RETAIN_SECTORS == 1U,
-               "plc_retain.c implements the one-sector page log only: SPLC_FLASH_STORE_RETAIN_NUM must be 1");
+               "plc_retain.c implements the one-sector page log only (role swap not done yet): SPLC_FLASH_STORE_RETAIN_NUM must be 1");
 _Static_assert(SPLC_FLASH_DATA_SIZE <= SPLC_FLASH_BANK_SIZE,
                "the data sectors do not fit in bank 2 of this Flash size");
 _Static_assert(SPLC_FLASH_DATA_BASE_ADDR % SPLC_FLASH_SECTOR_SIZE == 0U,
@@ -191,21 +193,22 @@ _Static_assert(SPLC_FLASH_DATA_LOW_ADDR >= FLASH_BASE + SPLC_FLASH_BANK_SIZE,
 
 /* --- Region addresses (lowest address of each region) ------------------
  * Laid out downwards from SPLC_FLASH_DATA_BASE_ADDR, see the table at the top. */
-#define SPLC_FLASH_RULE_TABLE_A_ADDR    (SPLC_FLASH_DATA_BASE_ADDR - SPLC_FLASH_RULE_TABLE_SIZE)
-#define SPLC_FLASH_RULE_TABLE_B_ADDR    (SPLC_FLASH_RULE_TABLE_A_ADDR - SPLC_FLASH_RULE_TABLE_SIZE)
-#define SPLC_FLASH_PAYLOAD_ADDR         (SPLC_FLASH_RULE_TABLE_B_ADDR - SPLC_FLASH_PAYLOAD_SIZE)
-#define SPLC_FLASH_PAYLOAD_BACKUP_ADDR  (SPLC_FLASH_PAYLOAD_ADDR - SPLC_FLASH_PAYLOAD_SIZE)
-#define SPLC_FLASH_RETAIN_BASE_ADDR     (SPLC_FLASH_PAYLOAD_BACKUP_ADDR - SPLC_FLASH_RETAIN_TOTAL_SIZE)
-#define SPLC_FLASH_CERT_ADDR            (SPLC_FLASH_RETAIN_BASE_ADDR - SPLC_FLASH_CERT_SECTORS * SPLC_FLASH_SECTOR_SIZE)
+#define SPLC_FLASH_RULE_TABLE_ADDR      (SPLC_FLASH_DATA_BASE_ADDR - SPLC_FLASH_RULE_TABLE_SIZE)
+#define SPLC_FLASH_PAYLOAD_ADDR         (SPLC_FLASH_RULE_TABLE_ADDR - SPLC_FLASH_PAYLOAD_SIZE)
+#define SPLC_FLASH_RETAIN_BASE_ADDR     (SPLC_FLASH_PAYLOAD_ADDR - SPLC_FLASH_RETAIN_TOTAL_SIZE)
+#define SPLC_FLASH_RETAIN_BACKUP_ADDR   (SPLC_FLASH_RETAIN_BASE_ADDR - SPLC_FLASH_RETAIN_BACKUP_SECTORS * SPLC_FLASH_SECTOR_SIZE)
+#define SPLC_FLASH_CERT_ADDR            (SPLC_FLASH_RETAIN_BACKUP_ADDR - SPLC_FLASH_CERT_SECTORS * SPLC_FLASH_SECTOR_SIZE)
+#define SPLC_FLASH_CONFIG_ADDR          (SPLC_FLASH_CERT_ADDR - SPLC_FLASH_CONFIG_SIZE)
 
-/* Size in bytes of ONE copy of each region (A and B / payload and backup are the same size). */
+/* Size in bytes of each region (one copy each). */
 #define SPLC_FLASH_RULE_TABLE_SIZE      (SPLC_FLASH_RULE_TABLE_SECTORS * SPLC_FLASH_SECTOR_SIZE)
 #define SPLC_FLASH_PAYLOAD_SIZE         (SPLC_FLASH_PAYLOAD_SECTORS * SPLC_FLASH_SECTOR_SIZE)
 #define SPLC_FLASH_RETAIN_TOTAL_SIZE    (SPLC_FLASH_RETAIN_SECTORS * SPLC_FLASH_SECTOR_SIZE)
+#define SPLC_FLASH_CONFIG_SIZE          (SPLC_FLASH_CONFIG_SECTORS * SPLC_FLASH_SECTOR_SIZE)
 
 #ifndef __cplusplus
-_Static_assert(SPLC_FLASH_CERT_ADDR == SPLC_FLASH_DATA_LOW_ADDR,
-               "the cert store must be the lowest region of the data area");
+_Static_assert(SPLC_FLASH_CONFIG_ADDR == SPLC_FLASH_DATA_LOW_ADDR,
+               "the Config region must be the lowest region of the data area");
 #endif
 
 /*

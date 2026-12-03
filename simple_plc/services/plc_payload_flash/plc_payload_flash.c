@@ -138,15 +138,9 @@ bool plc_payload_flash_save(const uint8_t *image, uint32_t *seq_out)
         *seq_out = run.seq;                            /* unchanged: no erase, no wear */
         return true;
     }
-    const payload_info_t bak = payload_inspect(SPLC_FLASH_PAYLOAD_BACKUP_ADDR);
-    uint32_t next = 0U;
-    if (run.valid && run.seq > next) { next = run.seq; }
-    if (bak.valid && bak.seq > next) { next = bak.seq; }
-    next++;
+    uint32_t next = run.valid ? run.seq + 1U : 1U;     /* no valid record: nothing can point at an old seq */
     if (next == 0U) { next = 1U; }                     /* seq wrapped: 0 is reserved for "empty" */
-
     payload_write(SPLC_FLASH_PAYLOAD_ADDR, image, next);
-
     const payload_info_t chk = payload_inspect(SPLC_FLASH_PAYLOAD_ADDR);
     if (chk.valid && chk.seq == next && flash_equals_image(SPLC_FLASH_PAYLOAD_ADDR, image)) {
         *seq_out = next;
@@ -157,48 +151,16 @@ bool plc_payload_flash_save(const uint8_t *image, uint32_t *seq_out)
     return false;
 }
 
-bool plc_payload_flash_sync_backup(void)
+plc_payload_load_t plc_payload_flash_load(uint32_t want_seq, uint8_t *image_out)
 {
-    const payload_info_t run = payload_inspect(SPLC_FLASH_PAYLOAD_ADDR);
-    if (!run.valid) { return false; }
-    const payload_info_t bak = payload_inspect(SPLC_FLASH_PAYLOAD_BACKUP_ADDR);
-    if (bak.valid && bak.seq == run.seq && bak.crc == run.crc) {
-        return true;                                   /* already the same record */
+    if (want_seq == 0U) {
+        return PLC_PAYLOAD_LOAD_EMPTY;
     }
-    uint8_t head[PAYLOAD_QUAD];
-    sx_flash_read(SPLC_FLASH_PAYLOAD_ADDR, head, PAYLOAD_QUAD);
-
-    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
-    retain_flash_op_begin();
-    sx_flash_unlock();
-    sx_flash_erase(SPLC_FLASH_PAYLOAD_BACKUP_ADDR, SPLC_FLASH_PAYLOAD_SIZE);
-    for (uint32_t off = 0U; off < PLC_PAYLOAD_FLASH_IMAGE_SIZE; off += PAYLOAD_CHUNK) {
-        sx_flash_read(SPLC_FLASH_PAYLOAD_ADDR + PAYLOAD_QUAD + off, s_chunk, PAYLOAD_CHUNK);
-        sx_flash_write(SPLC_FLASH_PAYLOAD_BACKUP_ADDR + PAYLOAD_QUAD + off, s_chunk, PAYLOAD_CHUNK);
+    const payload_info_t p = payload_inspect(SPLC_FLASH_PAYLOAD_ADDR);
+    if (p.valid && p.seq == want_seq) {
+        sx_flash_read(SPLC_FLASH_PAYLOAD_ADDR + PAYLOAD_QUAD, image_out, PLC_PAYLOAD_FLASH_IMAGE_SIZE);
+        return PLC_PAYLOAD_LOAD_OK;
     }
-    sx_flash_write(SPLC_FLASH_PAYLOAD_BACKUP_ADDR, head, PAYLOAD_QUAD);
-    sx_flash_lock();
-    retain_flash_op_end();
-
-    const payload_info_t chk = payload_inspect(SPLC_FLASH_PAYLOAD_BACKUP_ADDR);
-    if (chk.valid && chk.seq == run.seq && chk.crc == run.crc) { return true; }
-    log_warn(TAG, "Payload backup copy did not verify (seq=%lu)", (unsigned long)run.seq);
-    return false;
-}
-
-plc_payload_load_t plc_payload_flash_load(uint32_t want_seq, uint8_t *image_out, bool *from_backup)
-{
-    if (from_backup != NULL) { *from_backup = false; }
-    if (want_seq == 0U) { return PLC_PAYLOAD_LOAD_EMPTY; }
-    const uint32_t addrs[2] = { SPLC_FLASH_PAYLOAD_ADDR, SPLC_FLASH_PAYLOAD_BACKUP_ADDR };
-    for (uint32_t k = 0U; k < 2U; k++) {
-        const payload_info_t p = payload_inspect(addrs[k]);
-        if (p.valid && p.seq == want_seq) {
-            sx_flash_read(addrs[k] + PAYLOAD_QUAD, image_out, PLC_PAYLOAD_FLASH_IMAGE_SIZE);
-            if (from_backup != NULL) { *from_backup = (k == 1U); }
-            return PLC_PAYLOAD_LOAD_OK;
-        }
-    }
-    log_warn(TAG, "no Payload copy with seq=%lu -- templates missing", (unsigned long)want_seq);
+    log_warn(TAG, "no Payload record with seq=%lu -- templates missing", (unsigned long)want_seq);
     return PLC_PAYLOAD_LOAD_MISSING;
 }

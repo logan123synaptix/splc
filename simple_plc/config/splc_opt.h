@@ -90,15 +90,16 @@
  * ends at 0x081F0000): #define SPLC_FLASH_DATA_ADDR 0x081F0000UL */
 /* #define SPLC_FLASH_DATA_ADDR          0x081F0000UL */
 
-/* Size of the Flash data regions, in 8 KB sectors (flash layout v2). Rule and
- * Payload each have a backup copy of the same size, so the data area is
- *     2*RULE_NUM + 2*PAYLOAD_NUM + RETAIN_NUM + 1 (certificate store) sectors.
- *   SPLC_FLASH_STORE_RULE_NUM     the Rule + config record (one copy). It must hold
- *                                 SPLC_RULE_FLASH_RECORD_MAX_SIZE (checked at compile time).
- *                                 Values above 1 are NOT supported by plc_rule_flash.c yet.
- *   SPLC_FLASH_STORE_PAYLOAD_NUM  the MQTT/HTTP payload record (one copy); not used by code yet.
+/* Size of the Flash data regions, in 8 KB sectors (flash layout v2.1). Every region
+ * has ONE copy; besides these options there is a Retain backup (always 1 sector)
+ * and the certificate store (1 sector), so the data area is
+ *     RULE_NUM + PAYLOAD_NUM + RETAIN_NUM + 1 (retain backup) + 1 (cert) + CONFIG_NUM sectors.
+ *   SPLC_FLASH_STORE_RULE_NUM     the Rule record. It must hold SPLC_RULE_FLASH_RECORD_MAX_SIZE
+ *                                 (checked at compile time). Values above 1: host-tested only.
+ *   SPLC_FLASH_STORE_PAYLOAD_NUM  the MQTT/HTTP payload record.
  *   SPLC_FLASH_STORE_RETAIN_NUM   the Retain log; plc_retain.c implements 1 sector only,
- *                                 anything else stops the build. */
+ *                                 anything else stops the build.
+ *   SPLC_FLASH_STORE_CONFIG_NUM   the Config record (region reserved; no code uses it yet). */
 #ifndef SPLC_FLASH_STORE_RULE_NUM
 #define SPLC_FLASH_STORE_RULE_NUM        1
 #endif
@@ -107,6 +108,9 @@
 #endif
 #ifndef SPLC_FLASH_STORE_RETAIN_NUM
 #define SPLC_FLASH_STORE_RETAIN_NUM      1
+#endif
+#ifndef SPLC_FLASH_STORE_CONFIG_NUM
+#define SPLC_FLASH_STORE_CONFIG_NUM      1
 #endif
 
 /* Product/board. Must agree with the board source CMake builds
