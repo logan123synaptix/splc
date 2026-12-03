@@ -27,6 +27,20 @@
  * valid record", never half-written data. At boot plc_rule_flash_load() then
  * starts with an empty rule table. The RAM table is unaffected by a failed save.
  *
+ * --- Deploy order and the Config record (flash layout v2.1) ----------------
+ *
+ * plc_rule_flash_save() is the whole Deploy: Payload (when the templates changed), then THIS record, then
+ * the Config record (plc_config_flash.h: MB_READ, MB_WRITE, tag types, Zigbee, Last Will). The Config
+ * record carries deploy_id = this record's seq_num (the header has no extra field), so the two are tied
+ * together; a false return means one of the three did not verify. New seq_num = 1 + max(this record's
+ * seq_num, the Config's deploy_id now in Flash).
+ * At boot plc_rule_flash_load() applies the Config sections only when the Config's deploy_id equals this
+ * record's seq_num. Otherwise they stay at their defaults, MQTT and the MQTT Subscribe blocks stay
+ * DISABLED, and the rules and FB run as usual. The MQTT BROKER stays in this record (plc_mqtt_export()
+ * packs it with the publish headers).
+ * Flag bits 12, 11, 9, 8 and 7 of the rule_count field belonged to the sections that moved to Config;
+ * they now count as part of rule_count, so an old record that sets one is rejected (no migration).
+ *
  * --- On-Flash record format (ONE copy) -
  *
  *   offset 0..3   uint32_t seq_num   (see below)
@@ -82,7 +96,7 @@
  * config stays DISABLED.
  *
  * EXTENSION SECTION (PULSE only; NOT run on a board yet), the very last section of the record
- * (header | rules | FB | MQTT | MB | TYPES | SUB | MBW | ZIGBEE | WILL | EXT). It has no flag bit of its
+ * (header | rules | FB | MQTT | SUB | EXT). It has no flag bit of its
  * own (none is left); it is announced by (bit 15, bit 14) = (0, 1) of the field, which before phase 2
  * was never written and was read as "no FB section":
  *     (1,0) FB legacy 112 B | (1,1) FB V2 128 B, no EXT (the 0xC000 every old record has)
@@ -92,7 +106,7 @@
  * now unknown bits: such a record is rejected). The same crc16 covers it. It is written ONLY when the PULSE
  * block has content (not all registers 0), so a device that does not use it keeps writing records
  * byte-identical to the old ones. Reading: the record size is the old size plus the EXT size, which is found by reading the 4-byte
- * EXT header right after the Last Will section; a record whose EXT header has no bit, an unknown bit, or
+ * EXT header right after the SUB section; a record whose EXT header has no bit, an unknown bit, or
  * whose total size does not fit this build's buffer is rejected like any record this build does not
  * understand. DOWNGRADE: firmware without phase 2 reads (0,1) as "no FB section", sizes the record wrong
  * and rejects it by CRC; if the Rule record is such a record the rules are lost (a fresh Deploy is

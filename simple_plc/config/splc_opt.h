@@ -99,7 +99,8 @@
  *   SPLC_FLASH_STORE_PAYLOAD_NUM  the MQTT/HTTP payload record.
  *   SPLC_FLASH_STORE_RETAIN_NUM   the Retain log; plc_retain.c implements 1 sector only,
  *                                 anything else stops the build.
- *   SPLC_FLASH_STORE_CONFIG_NUM   the Config record (region reserved; no code uses it yet). */
+ *   SPLC_FLASH_STORE_CONFIG_NUM   the Config record (MB_READ, MB_WRITE, tag types, Zigbee, Last Will;
+ *                                 services/plc_config_flash). */
 #ifndef SPLC_FLASH_STORE_RULE_NUM
 #define SPLC_FLASH_STORE_RULE_NUM        1
 #endif

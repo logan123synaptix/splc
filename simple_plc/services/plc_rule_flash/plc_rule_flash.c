@@ -20,24 +20,13 @@
 #include "plc_mqtt.h"       /* plc_mqtt_export()/plc_mqtt_import(): MQTT config image (step E.3) */
 #include "plc_payload_flash.h" /* the Payload sector: the 8 publish templates, named by payload_seq */
 #endif
-#if SPLC_MBM_ENABLE
-#include "plc_mbm.h"        /* plc_mbm_export()/plc_mbm_import(): MB_READ blocks (decision 41) */
-#endif
-#if SPLC_REAL_ENABLE
-#include "plc_tagtype.h"    /* plc_tagtype_export()/plc_tagtype_import(): tag-type table (decision 41) */
-#endif
-#if SPLC_MBW_ENABLE
-#include "plc_mbw.h"        /* plc_mbw_export()/plc_mbw_import(): MB_WRITE blocks (decision 48) */
-#endif
 #if SPLC_PULSE_ENABLE
 #include "plc_pulse.h"      /* plc_pulse_export()/plc_pulse_import(): PULSE_OUT config, phase 2 EXT section */
 #endif
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"   /* plc_mqtt_sub_export()/plc_mqtt_sub_import(): MQTT Subscribe blocks (decision 47) */
 #endif
-#if SPLC_ZIGBEE_ENABLE
-#include "plc_zigbee.h"     /* plc_zigbee_export()/plc_zigbee_import(): Zigbee port config (decision 98) */
-#endif
+#include "plc_config_flash.h" /* the Config record: tied to this record by deploy_id = seq_num */
 #include "plc_retain.h"     /* retain_flash_op_begin()/end(): keeps the PVD write off the Flash during this one */
 #include "splc_log.h"
 #include "plc_wdt.h"        /* plc_wdt_grace(): erase+write of the rule sector is slow */
@@ -49,15 +38,9 @@ static const char *TAG = "PLC_RULE_FLASH";
  * drifting if either formula is edited. */
 _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE ==
                (SPLC_RULE_FLASH_HEADER_SIZE + (uint32_t)MAX_RULES * SPLC_RULE_FLASH_RECORD_WIRE_SIZE +
-                SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE + SPLC_RULE_FLASH_MB_RESERVE +
-                SPLC_RULE_FLASH_TYPES_RESERVE + SPLC_RULE_FLASH_SUB_RESERVE + SPLC_RULE_FLASH_MBW_RESERVE +
-                SPLC_RULE_FLASH_ZIGBEE_RESERVE + SPLC_RULE_FLASH_WILL_RESERVE + SPLC_RULE_FLASH_EXT_RESERVE),
-               "SPLC_RULE_FLASH_RECORD_MAX_SIZE out of sync with MAX_RULES / FB / MQTT / MB / TYPES / SUB / MBW / ZIGBEE / WILL / EXT size");
-
-#if SPLC_ZIGBEE_ENABLE
-_Static_assert(SPLC_RULE_FLASH_ZIGBEE_SIZE == PLC_ZIGBEE_FLASH_SIZE,
-               "SPLC_RULE_FLASH_ZIGBEE_SIZE out of sync with PLC_ZIGBEE_FLASH_SIZE");
-#endif
+                SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE + SPLC_RULE_FLASH_SUB_RESERVE +
+                SPLC_RULE_FLASH_EXT_RESERVE),
+               "SPLC_RULE_FLASH_RECORD_MAX_SIZE out of sync with MAX_RULES / FB / MQTT / SUB / EXT size");
 
 /* Same literal-duplication story for the FB image sizes. */
 _Static_assert(SPLC_RULE_FLASH_FB_SIZE == PLC_FB_FLASH_SIZE,
@@ -73,20 +56,6 @@ _Static_assert(SPLC_RULE_FLASH_MQTT_SIZE == SPLC_RULE_FLASH_MQTT_SEQ_SIZE + PLC_
                "SPLC_RULE_FLASH_MQTT_SIZE out of sync with payload_seq + PLC_MQTT_FLASH_SIZE");
 _Static_assert(PLC_PAYLOAD_FLASH_IMAGE_SIZE == PLC_MQTT_TMPL_FLASH_SIZE,
                "the Payload sector image is out of sync with PLC_MQTT_TMPL_FLASH_SIZE");
-_Static_assert(SPLC_RULE_FLASH_WILL_SIZE == PLC_MQTT_WILL_FLASH_SIZE,
-               "SPLC_RULE_FLASH_WILL_SIZE out of sync with PLC_MQTT_WILL_FLASH_SIZE");
-#endif
-#if SPLC_MBM_ENABLE
-_Static_assert(SPLC_RULE_FLASH_MB_SIZE == PLC_MBM_FLASH_SIZE,
-               "SPLC_RULE_FLASH_MB_SIZE out of sync with PLC_MBM_FLASH_SIZE");
-#endif
-#if SPLC_REAL_ENABLE
-_Static_assert(SPLC_RULE_FLASH_TYPES_SIZE == PLC_TAGTYPE_FLASH_SIZE,
-               "SPLC_RULE_FLASH_TYPES_SIZE out of sync with PLC_TAGTYPE_FLASH_SIZE");
-#endif
-#if SPLC_MBW_ENABLE
-_Static_assert(SPLC_RULE_FLASH_MBW_SIZE == PLC_MBW_FLASH_SIZE,
-               "SPLC_RULE_FLASH_MBW_SIZE out of sync with PLC_MBW_FLASH_SIZE");
 #endif
 #if SPLC_MQTT_SUB_ENABLE
 _Static_assert(SPLC_RULE_FLASH_SUB_SIZE == PLC_MQTT_SUB_FLASH_SIZE,
@@ -104,46 +73,15 @@ _Static_assert(SPLC_RULE_FLASH_EXT_FLAG_VALUE == SPLC_RULE_FLASH_FB_V2_FLAG &&
 _Static_assert((SPLC_RULE_FLASH_EXT_HDR_SIZE + SPLC_RULE_FLASH_EXT_PULSE_SIZE) == 260U,
                "EXT worst case is 4 + 256 = 260 bytes");
 #define RULE_FLASH_FLAGS_OWNED (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG | \
-                                SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG | \
-                                SPLC_RULE_FLASH_TYPES_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG | \
-                                SPLC_RULE_FLASH_MBW_OWNED_FLAG | SPLC_RULE_FLASH_ZIGBEE_OWNED_FLAG | \
-                                SPLC_RULE_FLASH_WILL_OWNED_FLAG)
-/* The Last Will flag is a new bit: it must not collide with any other owned flag, and the rule count
- * (at most MAX_RULES = 100) must still fit in what is left of the field (0x007F with every flag owned). */
-_Static_assert((SPLC_RULE_FLASH_WILL_OWNED_FLAG & (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG |
-                                                   SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG |
-                                                   SPLC_RULE_FLASH_TYPES_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG |
-                                                   SPLC_RULE_FLASH_MBW_OWNED_FLAG | SPLC_RULE_FLASH_ZIGBEE_OWNED_FLAG)) == 0U,
-               "the Last Will flag overlaps another flag");
+                                SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG)
 _Static_assert((uint32_t)MAX_RULES <= (uint32_t)SPLC_RULE_FLASH_COUNT_MASK,
                "MAX_RULES does not fit in the rule_count bits left after the flags");
-/* The Zigbee flag is a new bit: it must not collide with any other owned flag. */
-_Static_assert((SPLC_RULE_FLASH_ZIGBEE_OWNED_FLAG & (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG |
-                                                     SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG |
-                                                     SPLC_RULE_FLASH_TYPES_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG |
-                                                     SPLC_RULE_FLASH_MBW_OWNED_FLAG)) == 0U,
-               "the Zigbee flag overlaps another flag");
-/* The MBW flag is a new bit: it must not collide with any other owned flag. */
-_Static_assert((SPLC_RULE_FLASH_MBW_OWNED_FLAG & (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG |
-                                                  SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG |
-                                                  SPLC_RULE_FLASH_TYPES_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG)) == 0U,
-               "the MB_WRITE flag overlaps another flag");
-/* The SUB flag is a new bit: it must not collide with any other owned flag. */
-_Static_assert((SPLC_RULE_FLASH_SUB_OWNED_FLAG & (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG |
-                                                  SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_MB_OWNED_FLAG |
-                                                  SPLC_RULE_FLASH_TYPES_OWNED_FLAG)) == 0U,
-               "the MQTT SUB flag overlaps another flag");
 _Static_assert((SPLC_RULE_FLASH_FB_FLAG & SPLC_RULE_FLASH_FB_V2_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_FB_FLAG & SPLC_RULE_FLASH_MQTT_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_FB_FLAG & SPLC_RULE_FLASH_TYPES_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_FB_V2_FLAG & SPLC_RULE_FLASH_MQTT_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_FB_V2_FLAG & SPLC_RULE_FLASH_TYPES_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_MQTT_OWNED_FLAG & SPLC_RULE_FLASH_TYPES_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_MB_OWNED_FLAG & SPLC_RULE_FLASH_MQTT_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_MB_OWNED_FLAG & SPLC_RULE_FLASH_TYPES_OWNED_FLAG) == 0U &&
-               (SPLC_RULE_FLASH_MB_OWNED_FLAG & (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG)) == 0U &&
+               (SPLC_RULE_FLASH_FB_FLAG & (SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG)) == 0U &&
+               (SPLC_RULE_FLASH_FB_V2_FLAG & (SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG)) == 0U &&
+               (SPLC_RULE_FLASH_MQTT_OWNED_FLAG & SPLC_RULE_FLASH_SUB_OWNED_FLAG) == 0U &&
                (RULE_FLASH_FLAGS_OWNED & SPLC_RULE_FLASH_COUNT_MASK) == 0U,
-               "FB / FB V2 / MQTT / TYPES flags and the count mask must not overlap");
+               "FB / FB V2 / MQTT / SUB flags and the count mask must not overlap");
 /* Every bit outside the flags this build owns is part of the count mask. */
 _Static_assert((RULE_FLASH_FLAGS_OWNED | SPLC_RULE_FLASH_COUNT_MASK) == 0xFFFFU,
                "the owned flags and the count mask must cover the whole rule_count field");
@@ -170,12 +108,7 @@ _Static_assert(RULE_FLASH_BUF_SIZE % RULE_FLASH_QUAD == 0U && RULE_FLASH_CHUNK %
                "the scratch buffer and the write chunk must be whole 16-byte quad-words");
 _Static_assert(SPLC_RULE_FLASH_FB_SIZE <= RULE_FLASH_BUF_SIZE &&
                SPLC_RULE_FLASH_MQTT_RESERVE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_MB_RESERVE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_TYPES_RESERVE <= RULE_FLASH_BUF_SIZE &&
                SPLC_RULE_FLASH_SUB_RESERVE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_MBW_RESERVE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_ZIGBEE_RESERVE <= RULE_FLASH_BUF_SIZE &&
-               SPLC_RULE_FLASH_WILL_RESERVE <= RULE_FLASH_BUF_SIZE &&
                SPLC_RULE_FLASH_EXT_PULSE_SIZE <= RULE_FLASH_BUF_SIZE,
                "every config section must fit the 2 KB scratch buffer (raise RULE_FLASH_BUF_SIZE)");
 static uint8_t s_rule_flash_buf[RULE_FLASH_BUF_SIZE];
@@ -220,23 +153,8 @@ typedef struct {
     uint16_t rule_count;
     uint32_t fb_size;     /* 0 (none), 112 (legacy) or 128 (V2) */
     uint32_t mqtt_size;   /* 0 (none) or 1220; always 0 when SPLC_MQTT_ENABLE = 0 */
-#if SPLC_MBM_ENABLE
-    uint32_t mb_size;     /* 0 (none) or 640; the member does not exist when SPLC_MBM_ENABLE = 0 */
-#endif
-#if SPLC_REAL_ENABLE
-    uint32_t types_size;  /* 0 (none) or 128; the member does not exist when SPLC_REAL_ENABLE = 0 (keeps that build byte-identical) */
-#endif
 #if SPLC_MQTT_SUB_ENABLE
     uint32_t sub_size;    /* 0 (none) or 1408; the member does not exist when SPLC_MQTT_SUB_ENABLE = 0 */
-#endif
-#if SPLC_MBW_ENABLE
-    uint32_t mbw_size;    /* 0 (none) or 512; the member does not exist when SPLC_MBW_ENABLE = 0 */
-#endif
-#if SPLC_ZIGBEE_ENABLE
-    uint32_t zigbee_size; /* 0 (none) or 64; the member does not exist when SPLC_ZIGBEE_ENABLE = 0 */
-#endif
-#if SPLC_MQTT_ENABLE
-    uint32_t will_size;   /* 0 (none) or 64; the member does not exist when SPLC_MQTT_ENABLE = 0 */
 #endif
     /* EXT section. Present in EVERY build: a record is sized the same way whatever features this
      * build has, so a build without a feature can still step over that feature's segment. */
@@ -287,57 +205,25 @@ static void rule_flash_split_field(uint16_t field, rule_flash_layout_t *l)
 #else
     l->mqtt_size = 0U;
 #endif
-#if SPLC_MBM_ENABLE
-    l->mb_size = ((field & SPLC_RULE_FLASH_MB_FLAG) != 0U) ? SPLC_RULE_FLASH_MB_SIZE : 0U;
-#endif
-#if SPLC_REAL_ENABLE
-    l->types_size = ((field & SPLC_RULE_FLASH_TYPES_FLAG) != 0U) ? SPLC_RULE_FLASH_TYPES_SIZE : 0U;
-#endif
 #if SPLC_MQTT_SUB_ENABLE
     l->sub_size = ((field & SPLC_RULE_FLASH_SUB_FLAG) != 0U) ? SPLC_RULE_FLASH_SUB_SIZE : 0U;
 #endif
-#if SPLC_MBW_ENABLE
-    l->mbw_size = ((field & SPLC_RULE_FLASH_MBW_FLAG) != 0U) ? SPLC_RULE_FLASH_MBW_SIZE : 0U;
-#endif
-#if SPLC_ZIGBEE_ENABLE
-    l->zigbee_size = ((field & SPLC_RULE_FLASH_ZIGBEE_FLAG) != 0U) ? SPLC_RULE_FLASH_ZIGBEE_SIZE : 0U;
-#endif
-#if SPLC_MQTT_ENABLE
-    l->will_size = ((field & SPLC_RULE_FLASH_WILL_FLAG) != 0U) ? SPLC_RULE_FLASH_WILL_SIZE : 0U;
-#endif
 }
 
-/* Total bytes of a record: header + rules [+ FB section] [+ MQTT section] [+ TYPES].
- * Layout: header | rules | FB | MQTT | TYPES (decision 41), so the MQTT section starts at
- * RULE_FLASH_DATA_OFFSET + rule_count * 32 + fb_size, MB at that + mqtt_size and
- * TYPES at that + mb_size. */
+/* Total bytes of the record up to the SUB section: header + rules [+ FB section] [+ MQTT section] [+ SUB].
+ * Layout: header | rules | FB | MQTT | SUB | EXT. */
 static uint32_t rule_flash_base_size(const rule_flash_layout_t *l)
 {
     uint32_t size = RULE_FLASH_DATA_OFFSET +
                     (uint32_t)l->rule_count * SPLC_RULE_FLASH_RECORD_WIRE_SIZE +
                     l->fb_size + l->mqtt_size;
-#if SPLC_MBM_ENABLE
-    size += l->mb_size;
-#endif
-#if SPLC_REAL_ENABLE
-    size += l->types_size;
-#endif
 #if SPLC_MQTT_SUB_ENABLE
     size += l->sub_size;
-#endif
-#if SPLC_MBW_ENABLE
-    size += l->mbw_size;
-#endif
-#if SPLC_ZIGBEE_ENABLE
-    size += l->zigbee_size;
-#endif
-#if SPLC_MQTT_ENABLE
-    size += l->will_size;
 #endif
     return size;
 }
 
-/* Total bytes of a record = everything up to and including the Last Will section (the "base") plus the
+/* Total bytes of a record = everything up to and including the SUB section (the "base") plus the
  * phase 2 EXT section when there is one. The CRC and every read/write use this size. */
 static uint32_t rule_flash_record_size(const rule_flash_layout_t *l)
 {
@@ -462,25 +348,8 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
         .rule_count = g_rule_count.rule_count,
         .fb_size    = SPLC_RULE_FLASH_FB_SIZE,
         .mqtt_size  = SPLC_RULE_FLASH_MQTT_RESERVE,   /* 1220 with MQTT (payload_seq + 1216), else 0 */
-#if SPLC_MBM_ENABLE
-        .mb_size    = SPLC_RULE_FLASH_MB_RESERVE,     /* 640 with MBM */
-#endif
-#if SPLC_REAL_ENABLE
-        .types_size = SPLC_RULE_FLASH_TYPES_RESERVE,  /* 128 with REAL */
-#endif
 #if SPLC_MQTT_SUB_ENABLE
         .sub_size   = SPLC_RULE_FLASH_SUB_RESERVE,    /* 1408 with MQTT SUB */
-#endif
-#if SPLC_MBW_ENABLE
-        .mbw_size   = SPLC_RULE_FLASH_MBW_RESERVE,    /* 512 with MB_WRITE */
-#endif
-#if SPLC_ZIGBEE_ENABLE
-        .zigbee_size = SPLC_RULE_FLASH_ZIGBEE_RESERVE,/* 64 with Zigbee */
-#endif
-#if SPLC_MQTT_ENABLE
-        /* The Last Will section is written only when a Will is configured (not all-zero), so a device
-         * that never uses it keeps writing the same records as before this section existed. */
-        .will_size   = plc_mqtt_will_is_default() ? 0U : SPLC_RULE_FLASH_WILL_SIZE,
 #endif
     };
     /* EXT section (PULSE only): written only when the block has content ("empty" = every
@@ -504,25 +373,8 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
 #if SPLC_MQTT_ENABLE
     field |= SPLC_RULE_FLASH_MQTT_FLAG;   /* every save of an MQTT build carries the MQTT section */
 #endif
-#if SPLC_MBM_ENABLE
-    field |= SPLC_RULE_FLASH_MB_FLAG;     /* every save of an MBM build carries the MB_READ section */
-#endif
-#if SPLC_REAL_ENABLE
-    field |= SPLC_RULE_FLASH_TYPES_FLAG;  /* every save of a REAL build carries the tag-type section */
-#endif
 #if SPLC_MQTT_SUB_ENABLE
     field |= SPLC_RULE_FLASH_SUB_FLAG;    /* every save of an MQTT SUB build carries the Subscribe section */
-#endif
-#if SPLC_MBW_ENABLE
-    field |= SPLC_RULE_FLASH_MBW_FLAG;    /* every save of an MB_WRITE build carries the MB_WRITE section */
-#endif
-#if SPLC_ZIGBEE_ENABLE
-    field |= SPLC_RULE_FLASH_ZIGBEE_FLAG; /* every save of a Zigbee build carries the Zigbee section */
-#endif
-#if SPLC_MQTT_ENABLE
-    if (layout.will_size != 0U) {
-        field |= SPLC_RULE_FLASH_WILL_FLAG;   /* only a save with a configured Last Will carries its section */
-    }
 #endif
 
 
@@ -552,31 +404,9 @@ static uint32_t rule_flash_stream_record(uint32_t dst_addr, uint32_t seq_num)
         rule_wr_put(w, s_rule_flash_buf, PLC_MQTT_FLASH_SIZE);
     }
 #endif
-#if SPLC_MBM_ENABLE
-    plc_mbm_export(s_rule_flash_buf);
-    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_MB_RESERVE);
-#endif
-#if SPLC_REAL_ENABLE
-    plc_tagtype_export(s_rule_flash_buf);
-    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_TYPES_RESERVE);
-#endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_export(s_rule_flash_buf);
     rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_SUB_RESERVE);
-#endif
-#if SPLC_MBW_ENABLE
-    plc_mbw_export(s_rule_flash_buf);
-    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_MBW_RESERVE);
-#endif
-#if SPLC_ZIGBEE_ENABLE
-    plc_zigbee_export(s_rule_flash_buf);
-    rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_ZIGBEE_RESERVE);
-#endif
-#if SPLC_MQTT_ENABLE
-    if (layout.will_size != 0U) {
-        plc_mqtt_will_export(s_rule_flash_buf);
-        rule_wr_put(w, s_rule_flash_buf, SPLC_RULE_FLASH_WILL_SIZE);
-    }
 #endif
 
     if (layout.ext_present) {
@@ -753,8 +583,9 @@ static const uint8_t *rule_flash_section(uint32_t addr, uint32_t *off, uint32_t 
     return s_rule_flash_buf;
 }
 
-static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const char *from)
+static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const char *from, bool config_ok)
 {
+    (void)config_ok;   /* only the MQTT / MQTT SUB sections look at it */
     const uint16_t rule_count = l->rule_count;
     for (uint16_t i = 0; i < rule_count; i++) {
         uint8_t wire[SPLC_RULE_FLASH_RECORD_WIRE_SIZE];
@@ -781,6 +612,10 @@ static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const 
 #if SPLC_MQTT_ENABLE
     if (l->mqtt_size == 0U) {
         log_info(TAG, "Flash %s has no MQTT section -- MQTT config left DISABLED", from);
+    } else if (!config_ok) {
+        /* Config record absent / deploy_id differs: MQTT stays DISABLED (design doc section 5.2). */
+        off += l->mqtt_size;
+        log_warn(TAG, "Config does not belong to this Rule record -- MQTT config left DISABLED");
     } else {
         /* payload_seq + config image; the templates come from the Payload record with that seq. `sec`
          * lives in s_rule_flash_buf, which the Payload module never touches. */
@@ -799,58 +634,16 @@ static void rule_flash_apply(uint32_t addr, const rule_flash_layout_t *l, const 
         }
     }
 #endif
-#if SPLC_MBM_ENABLE
-    if (l->mb_size == 0U) {
-        log_info(TAG, "Flash %s has no MB_READ section -- every block left DISABLED", from);
-    } else if (plc_mbm_import(rule_flash_section(addr, &off, l->mb_size))) {
-        log_info(TAG, "MB_READ blocks restored from Flash %s", from);
-    } else {
-        log_warn(TAG, "MB_READ section in Flash %s failed validation -- every block left DISABLED", from);
-    }
-#endif
-#if SPLC_REAL_ENABLE
-    if (l->types_size == 0U) {
-        log_info(TAG, "Flash %s has no tag-type section -- every tag left undeclared (INT32)", from);
-    } else if (plc_tagtype_import(rule_flash_section(addr, &off, l->types_size))) {
-        log_info(TAG, "tag types restored from Flash %s", from);
-    } else {
-        log_warn(TAG, "tag-type section in Flash %s failed validation -- every tag left undeclared (INT32)", from);
-    }
-#endif
 #if SPLC_MQTT_SUB_ENABLE
     if (l->sub_size == 0U) {
         log_info(TAG, "Flash %s has no MQTT Subscribe section -- every block left DISABLED", from);
+    } else if (!config_ok) {
+        off += l->sub_size;   /* the Subscribe blocks share the MQTT connection: disabled with it */
+        log_warn(TAG, "Config does not belong to this Rule record -- MQTT Subscribe left DISABLED");
     } else if (plc_mqtt_sub_import(rule_flash_section(addr, &off, l->sub_size))) {
         log_info(TAG, "MQTT Subscribe blocks restored from Flash %s", from);
     } else {
         log_warn(TAG, "MQTT Subscribe section in Flash %s failed validation -- every block left DISABLED", from);
-    }
-#endif
-#if SPLC_MBW_ENABLE
-    if (l->mbw_size == 0U) {
-        log_info(TAG, "Flash %s has no MB_WRITE section -- every block left DISABLED", from);
-    } else if (plc_mbw_import(rule_flash_section(addr, &off, l->mbw_size))) {
-        log_info(TAG, "MB_WRITE blocks restored from Flash %s", from);
-    } else {
-        log_warn(TAG, "MB_WRITE section in Flash %s failed validation -- every block left DISABLED", from);
-    }
-#endif
-#if SPLC_ZIGBEE_ENABLE
-    if (l->zigbee_size == 0U) {
-        log_info(TAG, "Flash %s has no Zigbee section -- Zigbee left DISABLED", from);
-    } else if (plc_zigbee_import(rule_flash_section(addr, &off, l->zigbee_size))) {
-        log_info(TAG, "Zigbee config restored from Flash %s", from);
-    } else {
-        log_warn(TAG, "Zigbee section in Flash %s failed validation -- Zigbee left DISABLED", from);
-    }
-#endif
-#if SPLC_MQTT_ENABLE
-    if (l->will_size == 0U) {
-        log_debug(TAG, "Flash %s has no Last Will section -- Last Will left DISABLED", from);
-    } else if (plc_mqtt_will_import(rule_flash_section(addr, &off, l->will_size))) {
-        log_info(TAG, "Last Will restored from Flash %s", from);
-    } else {
-        log_warn(TAG, "Last Will section in Flash %s failed validation -- Last Will left DISABLED", from);
     }
 #endif
 
@@ -882,19 +675,32 @@ void plc_rule_flash_load(void)
     uint32_t seq_num;
     rule_flash_layout_t layout;
 
-    /* ONE copy (no backup): a record that does not validate means "no rule table". rule_flash_apply()
-     * decodes each rule's 32-byte wire image back into RAM-struct layout before calling
-     * rule_table_commit() -- see rule_wire_to_record()'s comment for why. */
+    /* ONE copy (no backup): a record that does not validate means "no rule table" (and then no Config is
+     * applied either: it has no Rule record to belong to). rule_flash_apply() decodes each rule's 32-byte
+     * wire image back into RAM-struct layout before calling rule_table_commit() -- see
+     * rule_wire_to_record()'s comment for why. */
     if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_ADDR, &seq_num, &layout)) {
-        rule_flash_apply(SPLC_FLASH_RULE_TABLE_ADDR, &layout, "Rule");
+        /* The Config record belongs to this Rule record when its deploy_id equals the Rule's seq_num
+         * (design doc section 5.2). Otherwise NONE of its sections is applied, and MQTT (with its Subscribe
+         * blocks) stays disabled; the rule logic runs. */
+        const plc_config_status_t cs = plc_config_flash_check(seq_num, NULL);
+        const bool config_ok = (cs == PLC_CONFIG_OK);
+        rule_flash_apply(SPLC_FLASH_RULE_TABLE_ADDR, &layout, "Rule", config_ok);
+        if (config_ok) {
+            plc_config_flash_apply();
+        } else {
+            log_warn(TAG, "Config record %s (Rule seq_num=%lu) -- MB_READ / MB_WRITE / tag types / Zigbee / Last Will "
+                          "left at their defaults, MQTT disabled",
+                     (cs == PLC_CONFIG_MISMATCH) ? "belongs to another Deploy" : "is blank or damaged",
+                     (unsigned long)seq_num);
+        }
         log_info(TAG, "loaded %u rule(s) from Flash (seq_num=%lu)", layout.rule_count, (unsigned long)seq_num);
         return;
     }
 
     /* First boot ever, or the record is blank/corrupted (power cut during a save, damaged sector). Not
-     * an error here: rule_table_load_from_flash() (Layer 2) already left g_rule_table[] empty,
-     * plc_fb_init() left the FB config DISABLED and plc_mqtt_init() the MQTT config, so there is
-     * nothing further to do. The user redeploys. */
+     * an error here: rule_table_load_from_flash() (Layer 2) already left g_rule_table[] empty and every
+     * config module is at its init default, so there is nothing further to do. The user redeploys. */
     log_info(TAG, "no valid rule table on Flash -- starting with an empty rule table");
 }
 
@@ -924,12 +730,23 @@ bool plc_rule_flash_save(void)
     s_pending_payload_seq = payload_seq;
 #endif
 
-    /* seq_num of this save: the seq_num of the record now in Flash + 1 (0 + 1 when there is none). */
+    /* seq_num of this save (= the deploy_id of the Config record written after it): one more than the
+     * larger of the Rule record's seq_num and the Config record's deploy_id now in Flash (0 when absent).
+     * Taking the Config's too keeps a Config left by an older Deploy from ever matching a new Rule record
+     * whose seq_num restarted after the Rule record was lost. */
     uint32_t old_seq_num = 0U;
     if (!rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_ADDR, &old_seq_num, NULL)) {
         old_seq_num = 0U;
     }
-    const uint32_t new_seq_num = old_seq_num + 1U;
+    uint32_t old_deploy_id = 0U;
+    (void)plc_config_flash_check(0U, &old_deploy_id);
+    if (old_deploy_id > old_seq_num) {
+        old_seq_num = old_deploy_id;
+    }
+    uint32_t new_seq_num = old_seq_num + 1U;
+    if (new_seq_num == 0U) {
+        new_seq_num = 1U;   /* seq wrapped: 0 is reserved ("no deploy") */
+    }
 
     /* Erase the region and stream the new record in (header programmed LAST), then read it back. */
     (void)rule_flash_save_record(SPLC_FLASH_RULE_TABLE_ADDR, new_seq_num);
@@ -941,6 +758,13 @@ bool plc_rule_flash_save(void)
     if (rule_flash_read_and_validate(SPLC_FLASH_RULE_TABLE_ADDR, &written_seq_num, NULL) &&
         written_seq_num == new_seq_num) {
         log_info(TAG, "rule table saved to Flash (seq_num=%lu)", (unsigned long)new_seq_num);
+        /* Config LAST (the Deploy's closing record): same deploy_id as this Rule record. If it fails the
+         * Deploy is reported as failed, and at boot the lagging deploy_id disables MQTT and defaults the
+         * Config sections until the next successful Deploy. */
+        if (!plc_config_flash_save(new_seq_num)) {
+            log_warn(TAG, "Config record NOT saved (deploy_id=%lu)", (unsigned long)new_seq_num);
+            return false;
+        }
         return true;
     }
 
