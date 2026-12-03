@@ -31,7 +31,7 @@
  *
  *   SPLC_FLASH_STORE_RULE_NUM     sectors of the Rule record (ONE copy, no backup)
  *   SPLC_FLASH_STORE_PAYLOAD_NUM  sectors of the MQTT/HTTP payload record (ONE copy, no backup)
- *   SPLC_FLASH_STORE_RETAIN_NUM   sectors of the Retain log (must be 1 until plc_retain.c swaps roles)
+ *   SPLC_FLASH_STORE_RETAIN_NUM   sectors of the Retain log (must be 1: plc_retain.c swaps two one-sector sides)
  *   SPLC_FLASH_STORE_CONFIG_NUM   sectors of the Config record (ONE copy)
  *
  * Besides those, the layout has two sectors that are not options: the Retain
@@ -180,7 +180,7 @@ _Static_assert((SPLC_FLASH_SIZE_KB) >= 128 && (SPLC_FLASH_SIZE_KB) <= 2048,
 _Static_assert(SPLC_FLASH_RULE_TABLE_SECTORS >= 1U && SPLC_FLASH_PAYLOAD_SECTORS >= 1U && SPLC_FLASH_RETAIN_SECTORS >= 1U && SPLC_FLASH_CONFIG_SECTORS >= 1U,
                "SPLC_FLASH_STORE_RULE_NUM / _PAYLOAD_NUM / _RETAIN_NUM / _CONFIG_NUM must each be at least 1");
 _Static_assert(SPLC_FLASH_RETAIN_SECTORS == 1U,
-               "plc_retain.c implements the one-sector page log only (role swap not done yet): SPLC_FLASH_STORE_RETAIN_NUM must be 1");
+               "plc_retain.c implements the one-sector page log only (two one-sector sides swap roles): SPLC_FLASH_STORE_RETAIN_NUM must be 1");
 _Static_assert(SPLC_FLASH_DATA_SIZE <= SPLC_FLASH_BANK_SIZE,
                "the data sectors do not fit in bank 2 of this Flash size");
 _Static_assert(SPLC_FLASH_DATA_BASE_ADDR % SPLC_FLASH_SECTOR_SIZE == 0U,

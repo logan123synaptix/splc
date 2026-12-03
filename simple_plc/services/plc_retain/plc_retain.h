@@ -12,18 +12,17 @@
  * range (see splc_flash_define.h, which already fixes every size/
  * address constant this file needs).
  *
- * STORAGE FORMAT v1: the retain region is ONE sector, used as an append-only
- * log of 144-byte pages (one full snapshot of the 32 tags per page, see
- * plc_retain.c). Format v1 ran on a board; flash layout v2 (where the sector
- * lives, docs/SPLC_Flash_Layout_Design.md) has NOT been built or run yet.
+ * STORAGE FORMAT v1: an append-only log of 144-byte pages (one full snapshot of
+ * the 32 tags per page, see plc_retain.c) in TWO one-sector sides (Retain and
+ * Retain backup) that swap roles when the active side is full. Format v1 ran on
+ * a board; the role swap (flash layout v2.1) is host-tested only.
  * There is no migration from the former 208-byte, 3-sector format: erase the
  * chip before running this firmware. The public API is unchanged.
  *
  * ONLY for TAG_VREG_RETAIN tags -- NOT shared with the Rule Table, which
- * has its own separate two-sector (A/B) Flash region and its own load
- * path (services/plc_rule_flash/plc_rule_flash.c's plc_rule_flash_load(),
- * see that file for the A/B recovery mechanism) with no wear-leveling
- * within either sector, since rule commits are rare and human-triggered
+ * has its own separate one-copy Flash region and its own load
+ * path (services/plc_rule_flash/plc_rule_flash.c's plc_rule_flash_load())
+ * with no wear-leveling, since rule commits are rare and human-triggered
  * while retain snapshots are periodic and automatic. See
  * docs/architecture.md section 3.2.
  *
@@ -53,8 +52,8 @@ extern "C" {
 #include "splc_opt.h"
 
 /*
- * Scans the retain sector (splc_flash_define.h's SPLC_FLASH_RETAIN_BASE_ADDR)
- * for the page with the highest seq_num and a valid CRC-16/MODBUS, and loads
+ * Scans both retain sides (splc_flash_define.h's SPLC_FLASH_RETAIN_BASE_ADDR and
+ * SPLC_FLASH_RETAIN_BACKUP_ADDR) for the page with the highest seq_num and a valid CRC-16/MODBUS, and loads
  * its values into the retain tags via tag_write(): value i goes to the i-th
  * TAG_VREG_RETAIN tag (position based, no tag_index stored).
  *
@@ -101,12 +100,11 @@ void retain_service(void);
  *
  * Uses a monotonically increasing seq_num so retain_store_restore() can
  * always identify the most recent page. The main loop uses pages 0..53 of the
- * sector; when none is left it COMPACTS: erases the sector and writes the
- * current values to page 0 (about once per 54 saves). There is no pre-erase of
- * another sector any more. Pages 54..55 are kept for the PVD write. A page that
- * is not blank (earlier interrupted write) is skipped. Known limit: a power
- * loss between the start of that erase and the end of the page-0 write loses
- * the stored values.
+ * active side; when none is left it SWAPS: writes the current values to page 0
+ * of the other side, verifies them, and only then erases the old side (about
+ * once per 54 saves). There is never a moment without a valid page. Pages 54..55
+ * of each side are kept for the PVD write. A page that is not blank (earlier
+ * interrupted write) is skipped.
  */
 bool retain_snapshot_write(void);
 

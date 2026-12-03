@@ -6,14 +6,18 @@
  * section "Retain page log") and docs/handoff.md.
  *
  * Format v1 ("page log") ran on a board before (docs/handoff.md section 102).
- * The flash layout v2 (docs/SPLC_Flash_Layout_Design.md) has NOT been built
- * with the real toolchain and NOT run on a board yet.
+ * The role swap below (flash layout v2.1, docs/firmware/SPLC_PAYLOAD_STORAGE_DESIGN.md
+ * section 6) has been tested on the host only: NOT built with the real toolchain,
+ * NOT run on a board.
  *
  * ---------------------------------------------------------------------------
- * Format v1 ("page log"): ONE sector, append-only, 144-byte pages.
+ * Format v1 ("page log") on TWO sectors that swap roles.
  * ---------------------------------------------------------------------------
- * The retain region (SPLC_FLASH_RETAIN_BASE_ADDR) is exactly one sector
- * (SPLC_FLASH_STORE_RETAIN_NUM == 1, checked in splc_flash_define.h).
+ * Two sides, one sector each: side 0 = Retain (SPLC_FLASH_RETAIN_BASE_ADDR), side 1 =
+ * Retain backup (SPLC_FLASH_RETAIN_BACKUP_ADDR). SPLC_FLASH_STORE_RETAIN_NUM must be 1
+ * (checked in splc_flash_define.h); the backup is always one sector. The role of a
+ * side is NOT stored: the side that holds the valid page with the highest seq_num is
+ * the active side.
  *
  * Page layout (big-endian), SPLC_RETAIN_PAGE_SIZE = 144 bytes:
  *   offset 0..3     uint32_t seq_num   newer page = larger number
@@ -25,29 +29,43 @@
  *                                      (tag_vreg_retain_base_index() + i)
  *   offset 136..143 padding, written as 0
  *
- * Page use inside the sector (56 pages):
+ * Page use inside each side (56 pages):
  *   pages 0..53   (SPLC_RETAIN_MAIN_PAGES)        main loop
- *   pages 54..55  (SPLC_RETAIN_PVD_RESERVE_PAGES) PVD interrupt only
- * Pages are programmed in increasing order and each exactly once. When the
- * main loop needs a page and only the reserve is left it COMPACTS: erases the
- * sector and writes the current RAM values to page 0. The PVD interrupt never
- * erases: if no blank page is left it returns false and the main loop retries.
+ *   pages 54..55  (SPLC_RETAIN_PVD_RESERVE_PAGES) PVD interrupt only (the main loop
+ *                                                 never uses them, so a side that is
+ *                                                 active as the BACKUP has its own)
+ * Pages are programmed in increasing order and each exactly once.
  *
- * Known limit of a one-sector design: from the start of the erase until page 0
- * is fully programmed (2 erase steps + 9 quad-words) the sector holds no valid
- * page, so a power loss exactly there loses the stored values (the RAM values
- * are written right after the erase). Compaction is therefore lazy: only when
- * a write is really needed and no main page is left (about once per 54 saves),
- * or at boot when not even one blank page is left.
+ * Swap (main loop only). When the main loop needs a page and only the reserve is
+ * left, or the PVD interrupt has used the reserve (fewer than
+ * SPLC_RETAIN_PVD_RESERVE_PAGES blank pages left, checked in retain_service() and
+ * at boot), it:
+ *   1. makes sure the OTHER side is blank (erases it if not),
+ *   2. programs the current values to page 0 of the other side, with the next seq_num,
+ *   3. reads that page back and checks CRC + seq_num,
+ *   4. only then makes the other side the active one and erases the old side.
+ * There is therefore no moment without a valid page: the old side is erased only when
+ * the new one holds a verified snapshot. If power is lost after 3 and before the erase
+ * finishes, both sides hold valid pages and the higher seq_num wins. If the write in
+ * 2/3 fails, the old side stays active and the other side is erased on the next try.
+ * Each sector, backup included, is erased exactly once per full cycle.
+ *
+ * The PVD interrupt never erases and never starts a swap: it programs the first blank
+ * page of the active side (reserve pages included); with no blank page it returns false
+ * and the main loop retries.
  *
  * ---------------------------------------------------------------------------
  * Boot
  * ---------------------------------------------------------------------------
- *   1. A valid page exists: use the newest one (highest seq_num).
- *   2. No valid page: first boot, every retain tag stays 0; the sector is
- *      erased only if it holds garbage.
- * There is no migration from the former 208-byte, 3-sector format: a board
- * that holds it must be erased (erase full chip) before it runs this firmware.
+ *   1. Scan BOTH sides: the valid page with the highest seq_num wins; its side is
+ *      active. A non-blank other side (interrupted swap, or a failed write) is erased:
+ *      the active side holds the newest valid data.
+ *   2. No valid page anywhere: first boot, every retain tag stays 0; any non-blank
+ *      side is erased (garbage); side 0 is active.
+ *   3. If the active side has fewer blank pages than the PVD reserve, swap now
+ *      (retain_store_restore()).
+ * There is no migration from the former 208-byte, 3-sector format: a board that holds
+ * it must be erased (erase full chip) before it runs this firmware.
  */
 
 #include "plc_retain.h"
@@ -72,8 +90,8 @@ static const char *TAG = "PLC_RETAIN";
 #define RETAIN_PAGE_VALUES_OFFSET SPLC_RETAIN_PAGE_HEADER_SIZE
 
 #ifndef __cplusplus
-_Static_assert(SPLC_FLASH_RETAIN_SECTORS == 1U,
-               "plc_retain.c implements the one-sector page log only");
+_Static_assert(SPLC_FLASH_RETAIN_SECTORS == 1U && SPLC_FLASH_RETAIN_BACKUP_SECTORS == 1U,
+               "plc_retain.c swaps two one-sector sides: RETAIN_NUM must be 1 (the backup is always 1)");
 _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLASH_SECTOR_SIZE,
                "the retain pages must fit in one sector");
 _Static_assert(SPLC_RETAIN_MAIN_PAGES >= 1U,
@@ -81,7 +99,8 @@ _Static_assert(SPLC_RETAIN_MAIN_PAGES >= 1U,
 #endif
 
 static uint32_t s_next_seq_num      = 0;     /* seq_num for the NEXT page */
-static uint32_t s_write_page        = 0;     /* page index for the NEXT write (0..SPLC_RETAIN_PAGES_PER_SECTOR) */
+static uint32_t s_active_side       = 0;     /* 0 = Retain sector, 1 = Retain backup sector; holds the newest page */
+static uint32_t s_write_page        = 0;     /* page index on the active side for the NEXT write (0..SPLC_RETAIN_PAGES_PER_SECTOR) */
 static bool     s_write_pos_known   = false; /* true once boot has established where to write next */
 
 static uint32_t s_last_snapshot_tick_ms = 0;
@@ -196,15 +215,16 @@ static uint16_t retain_crc(uint8_t *raw, uint32_t len)
     return crc;
 }
 
-static uint32_t retain_sector_addr(uint32_t sector_idx)
+/* side 0 = Retain sector, side 1 = Retain backup sector (RETAIN_NUM == 1) */
+static uint32_t retain_sector_addr(uint32_t side)
 {
-    return SPLC_FLASH_RETAIN_BASE_ADDR + sector_idx * SPLC_FLASH_SECTOR_SIZE;
+    return (side == 0U) ? SPLC_FLASH_RETAIN_BASE_ADDR : SPLC_FLASH_RETAIN_BACKUP_ADDR;
 }
 
-/* page `page` of the retain sector */
-static uint32_t retain_page_addr(uint32_t page)
+/* page `page` of the sector of `side` */
+static uint32_t retain_page_addr(uint32_t side, uint32_t page)
 {
-    return retain_sector_addr(0U) + page * SPLC_RETAIN_PAGE_SIZE;
+    return retain_sector_addr(side) + page * SPLC_RETAIN_PAGE_SIZE;
 }
 
 /* True if [addr, addr+len) reads as erased (all 0xFF). Reads through
@@ -225,24 +245,24 @@ static bool retain_range_is_blank(uint32_t addr, uint32_t len)
     return true;
 }
 
-static bool retain_page_is_blank(uint32_t page)
+static bool retain_page_is_blank(uint32_t side, uint32_t page)
 {
-    return retain_range_is_blank(retain_page_addr(page), SPLC_RETAIN_PAGE_SIZE);
+    return retain_range_is_blank(retain_page_addr(side, page), SPLC_RETAIN_PAGE_SIZE);
 }
 
-static bool retain_sector_is_blank(uint32_t sector_idx)
+static bool retain_sector_is_blank(uint32_t side)
 {
-    return retain_range_is_blank(retain_sector_addr(sector_idx), SPLC_FLASH_SECTOR_SIZE);
+    return retain_range_is_blank(retain_sector_addr(side), SPLC_FLASH_SECTOR_SIZE);
 }
 
-/* Erases one retain sector. Flash must be unlocked for an erase exactly as
+/* Erases the sector of `side`. Flash must be unlocked for an erase exactly as
  * for a program (plc_rule_flash.c does unlock -> erase -> write -> lock).
  * Main loop only. */
-static void retain_erase_sector(uint32_t sector_idx)
+static void retain_erase_sector(uint32_t side)
 {
     plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
     sx_flash_unlock();
-    sx_flash_erase(retain_sector_addr(sector_idx), SPLC_FLASH_SECTOR_SIZE);
+    sx_flash_erase(retain_sector_addr(side), SPLC_FLASH_SECTOR_SIZE);
     sx_flash_lock();
 }
 
@@ -264,10 +284,10 @@ void retain_flash_op_end(void)
  * Reads and validates page `page`: matching CRC, format byte 0xA5 and a value
  * count that fits. Blank flash (0xFF) and partly programmed pages fail.
  */
-static bool retain_page_is_valid(uint32_t page, uint32_t *seq_out, uint8_t *count_out)
+static bool retain_page_is_valid(uint32_t side, uint32_t page, uint32_t *seq_out, uint8_t *count_out)
 {
     uint8_t raw[SPLC_RETAIN_PAGE_SIZE];
-    sx_flash_read(retain_page_addr(page), raw, SPLC_RETAIN_PAGE_SIZE);
+    sx_flash_read(retain_page_addr(side, page), raw, SPLC_RETAIN_PAGE_SIZE);
 
     if (raw[RETAIN_PAGE_FMTCNT_OFFSET] != SPLC_RETAIN_PAGE_FMT) {
         return false;
@@ -301,41 +321,58 @@ static void retain_build_page(uint8_t *raw, uint32_t seq, const int32_t *vals)
 }
 
 /* Programs one page (the page must be blank). in_isr: quiet write, no log. */
-static void retain_program_page(uint32_t page, uint32_t seq, const int32_t *vals, bool in_isr)
+static void retain_program_page(uint32_t side, uint32_t page, uint32_t seq, const int32_t *vals, bool in_isr)
 {
     uint8_t raw[SPLC_RETAIN_PAGE_SIZE];
     retain_build_page(raw, seq, vals);
 
     sx_flash_unlock();
     if (in_isr) {
-        (void)sx_flash_write_quiet(retain_page_addr(page), raw, SPLC_RETAIN_PAGE_SIZE);
+        (void)sx_flash_write_quiet(retain_page_addr(side, page), raw, SPLC_RETAIN_PAGE_SIZE);
     } else {
-        sx_flash_write(retain_page_addr(page), raw, SPLC_RETAIN_PAGE_SIZE);
+        sx_flash_write(retain_page_addr(side, page), raw, SPLC_RETAIN_PAGE_SIZE);
     }
     sx_flash_lock();
 }
 
-/* Newest valid page of sector 0 (highest seq_num). */
-static bool retain_scan_pages(uint32_t *seq_out, uint32_t *page_out)
+/* Newest valid page of BOTH sides (highest seq_num). */
+static bool retain_scan_pages(uint32_t *seq_out, uint32_t *side_out, uint32_t *page_out)
 {
     bool     found = false;
     uint32_t best_seq = 0U;
+    uint32_t best_side = 0U;
     uint32_t best_page = 0U;
 
-    for (uint32_t page = 0; page < SPLC_RETAIN_PAGES_PER_SECTOR; page++) {
-        uint32_t seq;
-        if (!retain_page_is_valid(page, &seq, NULL)) {
-            continue;
-        }
-        if (!found || seq > best_seq) {
-            found = true;
-            best_seq = seq;
-            best_page = page;
+    for (uint32_t side = 0; side < 2U; side++) {
+        for (uint32_t page = 0; page < SPLC_RETAIN_PAGES_PER_SECTOR; page++) {
+            uint32_t seq;
+            if (!retain_page_is_valid(side, page, &seq, NULL)) {
+                continue;
+            }
+            if (!found || seq > best_seq) {
+                found = true;
+                best_seq = seq;
+                best_side = side;
+                best_page = page;
+            }
         }
     }
     *seq_out = best_seq;
+    *side_out = best_side;
     *page_out = best_page;
     return found;
+}
+
+/* Blank pages left on the active side. The PVD interrupt needs at least
+ * SPLC_RETAIN_PVD_RESERVE_PAGES of them, without having to erase. */
+static uint32_t retain_free_pages(void)
+{
+    return (s_write_page >= SPLC_RETAIN_PAGES_PER_SECTOR) ? 0U : (SPLC_RETAIN_PAGES_PER_SECTOR - s_write_page);
+}
+
+static bool retain_reserve_low(void)
+{
+    return s_write_pos_known && retain_free_pages() < SPLC_RETAIN_PVD_RESERVE_PAGES;
 }
 
 /* ------------------------------------------------------ change detection */
@@ -378,12 +415,12 @@ static void retain_boot_init(void)
     retain_tag_indices_init();
     retain_flash_op_begin();
 
-    uint32_t seq = 0U, page = 0U;
+    uint32_t seq = 0U, side = 0U, page = 0U;
 
-    if (retain_scan_pages(&seq, &page)) {
-        /* v1 pages present: newest one wins. */
+    if (retain_scan_pages(&seq, &side, &page)) {
+        /* Pages present: the newest one (either side) wins. */
         uint8_t raw[SPLC_RETAIN_PAGE_SIZE];
-        sx_flash_read(retain_page_addr(page), raw, SPLC_RETAIN_PAGE_SIZE);
+        sx_flash_read(retain_page_addr(side, page), raw, SPLC_RETAIN_PAGE_SIZE);
 
         uint32_t count = raw[RETAIN_PAGE_FMTCNT_OFFSET + 1U];
         int32_t  page_vals[SPLC_RETAIN_TAG_COUNT];
@@ -400,23 +437,35 @@ static void retain_boot_init(void)
         }
         retain_saved_from_tags();
 
+        s_active_side       = side;
         s_next_seq_num      = seq + 1U;
         s_write_page        = page + 1U;
         s_write_pos_known   = true;
 
         /* A partly programmed page (power lost mid-write) is not blank: skip. */
-        while (s_write_page < SPLC_RETAIN_PAGES_PER_SECTOR && !retain_page_is_blank(s_write_page)) {
+        while (s_write_page < SPLC_RETAIN_PAGES_PER_SECTOR && !retain_page_is_blank(side, s_write_page)) {
             s_write_page++;
         }
-        log_info(TAG, "restored: page %lu seq=%lu next page %lu",
-                 (unsigned long)page, (unsigned long)seq, (unsigned long)s_write_page);
+        log_info(TAG, "restored: side %lu page %lu seq=%lu next page %lu",
+                 (unsigned long)side, (unsigned long)page, (unsigned long)seq, (unsigned long)s_write_page);
+
+        /* The other side is stale when it is not blank (a swap was interrupted before the old side
+         * was erased, or a write to it did not verify). The active side holds the newest valid page,
+         * so erasing it loses nothing. */
+        if (!retain_sector_is_blank(1U - side)) {
+            log_info(TAG, "erasing the stale retain side %lu", (unsigned long)(1U - side));
+            retain_erase_sector(1U - side);
+        }
     } else {
         /* First boot, or nothing readable. Tags keep their power-on value (0). */
-        if (!retain_sector_is_blank(0U)) {
-            log_info(TAG, "no valid retain data, erasing the unreadable retain sector");
-            retain_erase_sector(0U);
+        for (uint32_t sd = 0; sd < 2U; sd++) {
+            if (!retain_sector_is_blank(sd)) {
+                log_info(TAG, "no valid retain data, erasing the unreadable retain side %lu", (unsigned long)sd);
+                retain_erase_sector(sd);
+            }
         }
         retain_saved_from_tags();
+        s_active_side     = 0U;
         s_next_seq_num    = 0U;
         s_write_page      = 0U;
         s_write_pos_known = true;
@@ -429,20 +478,62 @@ static void retain_boot_init(void)
 /* --------------------------------------------------------------- writing */
 
 /*
+ * Swap to the other side (main loop only, inside retain_flash_op_begin()/end()): programs `snap` as
+ * page 0 of the other side, verifies it, and only then makes that side the active one and erases the
+ * old side. See the header comment. Returns true only if the new page verified.
+ */
+static bool retain_swap_sides(const int32_t *snap)
+{
+    const uint32_t from = s_active_side;
+    const uint32_t to   = 1U - from;
+
+    log_info(TAG, "swap: side %lu -> %lu (active side has %lu blank page(s) left)",
+             (unsigned long)from, (unsigned long)to, (unsigned long)retain_free_pages());
+
+    if (!retain_sector_is_blank(to)) {
+        retain_erase_sector(to);
+        if (!retain_sector_is_blank(to)) {
+            log_error(TAG, "swap: side %lu is not blank after erase", (unsigned long)to);
+            return false;                          /* the old side stays active, nothing was lost */
+        }
+    }
+
+    const uint32_t seq = s_next_seq_num;
+    retain_program_page(to, 0U, seq, snap, false);
+    s_next_seq_num++;                              /* the seq is consumed even if the write failed */
+
+    uint32_t seq_back = 0U;
+    if (!(retain_page_is_valid(to, 0U, &seq_back, NULL) && seq_back == seq)) {
+        log_error(TAG, "swap: page 0 of side %lu seq=%lu did not verify -- old side stays active",
+                  (unsigned long)to, (unsigned long)seq);
+        return false;                              /* `to` is not blank: it is erased on the next swap or boot */
+    }
+
+    s_active_side = to;
+    s_write_page  = 1U;
+    retain_erase_sector(from);                     /* the new side holds a verified snapshot: safe */
+    if (!retain_sector_is_blank(from)) {
+        log_warn(TAG, "swap: old side %lu not blank after erase (erased again at the next boot)",
+                 (unsigned long)from);
+    }
+    return true;
+}
+
+/*
  * Writes one page with the current retain tag values. Shared by the
  * main-loop paths (in_isr == false) and the PVD interrupt (in_isr == true);
  * the caller has already made sure no other Flash operation is running
  * (retain_flash_op_begin(), or depth 0 for the interrupt).
  *
- * Main loop: uses pages 0..SPLC_RETAIN_MAIN_PAGES-1; with none left it
- * compacts (erase the sector, write page 0).
- * Interrupt: may also use the reserve pages; never erases, never logs; with
+ * Main loop: uses pages 0..SPLC_RETAIN_MAIN_PAGES-1 of the active side; with none left, or with
+ * force_swap, it swaps to the other side (see retain_swap_sides()).
+ * Interrupt: may also use the reserve pages; never erases, never swaps, never logs; with
  * no blank page it returns false and the caller defers to the main loop.
  *
  * Returns true only if the page was read back with a valid CRC and the
  * expected seq_num.
  */
-static bool retain_write_record(bool in_isr)
+static bool retain_write_record(bool in_isr, bool force_swap)
 {
     if (!s_write_pos_known) {
         /* Defensive: boot must run first (plc_engine_init() guarantees this).
@@ -456,22 +547,8 @@ static bool retain_write_record(bool in_isr)
     const uint32_t limit = in_isr ? SPLC_RETAIN_PAGES_PER_SECTOR : SPLC_RETAIN_MAIN_PAGES;
 
     /* Skip pages that are not blank (earlier failed or interrupted write). */
-    while (s_write_page < limit && !retain_page_is_blank(s_write_page)) {
+    while (s_write_page < limit && !retain_page_is_blank(s_active_side, s_write_page)) {
         s_write_page++;
-    }
-
-    if (s_write_page >= limit) {
-        if (in_isr) {
-            return false;
-        }
-        log_info(TAG, "compaction: sector full at page %lu, erasing and restarting at page 0",
-                 (unsigned long)s_write_page);
-        retain_erase_sector(0U);
-        s_write_page = 0U;
-        if (!retain_sector_is_blank(0U)) {
-            log_error(TAG, "compaction: sector 0 is not blank after erase");
-            return false;
-        }
     }
 
     int32_t snap[SPLC_RETAIN_TAG_COUNT];
@@ -479,33 +556,42 @@ static bool retain_write_record(bool in_isr)
         snap[i] = tag_read(s_retain_tag_indices[i]);
     }
 
-    const uint32_t written_seq  = s_next_seq_num;
-    const uint32_t written_page = s_write_page;
+    bool verified;
 
-    retain_program_page(written_page, written_seq, snap, in_isr);
+    if (!in_isr && (force_swap || s_write_page >= limit)) {
+        verified = retain_swap_sides(snap);
+    } else if (s_write_page >= limit) {
+        return false;                              /* interrupt: no blank page, the main loop swaps */
+    } else {
+        const uint32_t written_seq  = s_next_seq_num;
+        const uint32_t written_page = s_write_page;
 
-    /* The page is consumed even if the write failed: a partly programmed
-     * page cannot be reused. */
-    s_next_seq_num++;
-    s_write_page++;
+        retain_program_page(s_active_side, written_page, written_seq, snap, in_isr);
 
-    /* Read back and verify (Wire Contract section 7, step 3). */
-    uint32_t seq_back = 0U;
-    bool verified = retain_page_is_valid(written_page, &seq_back, NULL) &&
-                    (seq_back == written_seq);
+        /* The page is consumed even if the write failed: a partly programmed
+         * page cannot be reused. */
+        s_next_seq_num++;
+        s_write_page++;
+
+        /* Read back and verify (Wire Contract section 7, step 3). */
+        uint32_t seq_back = 0U;
+        verified = retain_page_is_valid(s_active_side, written_page, &seq_back, NULL) &&
+                   (seq_back == written_seq);
+        if (verified) {
+            if (!in_isr) {
+                log_debug(TAG, "page %lu seq=%lu written",
+                          (unsigned long)written_page, (unsigned long)written_seq);
+            }
+        } else if (!in_isr) {
+            log_error(TAG, "page %lu seq=%lu did not verify",
+                      (unsigned long)written_page, (unsigned long)written_seq);
+        }
+    }
 
     if (verified) {
         memcpy(s_saved_values, snap, sizeof(s_saved_values));
         s_saved_valid = true;
-        if (!in_isr) {
-            log_debug(TAG, "page %lu seq=%lu written",
-                      (unsigned long)written_page, (unsigned long)written_seq);
-        }
-    } else if (!in_isr) {
-        log_error(TAG, "page %lu seq=%lu did not verify",
-                  (unsigned long)written_page, (unsigned long)written_seq);
     }
-
     return verified;
 }
 
@@ -519,13 +605,14 @@ void retain_store_restore(void)
 
     retain_boot_init();
 
-    /* No blank page is left at all (the PVD reserve is used up too): compact
-     * now (main loop), otherwise a PVD write could not save anything. While
-     * at least one reserve page is blank nothing is erased here: compaction
-     * is lazy and happens at the next write that is really needed, so a boot
-     * with unchanged values never erases (smaller power-loss window). */
-    if (s_write_pos_known && s_write_page >= SPLC_RETAIN_PAGES_PER_SECTOR) {
-        (void)retain_snapshot_write();
+    /* Fewer blank pages than the PVD reserve: swap now (main loop), so the interrupt always has
+     * room to write without an erase. Safe: a swap never leaves the Flash without a valid page.
+     * With enough blank pages nothing is written or erased here (the swap is lazy), so a boot with
+     * unchanged values stays quiet. */
+    if (retain_reserve_low()) {
+        retain_flash_op_begin();
+        (void)retain_write_record(false, true);
+        retain_flash_op_end();
     }
 
     s_last_snapshot_tick_ms = sx_get_tick_ms();
@@ -534,7 +621,7 @@ void retain_store_restore(void)
 bool retain_snapshot_write(void)
 {
     retain_flash_op_begin();
-    bool ok = retain_write_record(false);
+    bool ok = retain_write_record(false, false);
     retain_flash_op_end();
     return ok;
 }
@@ -568,7 +655,7 @@ void retain_emergency_snapshot(void)
     }
 
     s_flash_op_depth++;
-    bool ok = retain_write_record(true);
+    bool ok = retain_write_record(true, false);
     s_flash_op_depth--;
 
     s_emergency_seen         = true;
@@ -591,6 +678,15 @@ void retain_service(void)
             (void)retain_snapshot_write();
             s_last_snapshot_tick_ms = now;
         }
+    }
+
+    /* P1: the PVD interrupt used up the reserve pages (fewer blank pages than the reserve left):
+     * swap now rather than at the next write, so the next power loss still finds blank pages. */
+    if (s_flash_op_depth == 0U && retain_reserve_low()) {
+        retain_flash_op_begin();
+        (void)retain_write_record(false, true);
+        retain_flash_op_end();
+        s_last_snapshot_tick_ms = now;
     }
 
     /* Unsigned subtraction handles tick wraparound correctly as long as
