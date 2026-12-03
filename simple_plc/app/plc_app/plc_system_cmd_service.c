@@ -102,9 +102,14 @@ void plc_system_cmd_service(void)
              * sectors -- see plc_system_clear.h for why (power loss safe).
              *
              * Runs synchronously here (same as the rule COMMIT, which also
-             * saves to Flash inside one scan cycle). Does NOT reboot: RAM
-             * and Flash agree after the call, the App can send REBOOT
-             * itself if it wants one.
+             * saves to Flash inside one scan cycle). CLEAR_RULES and
+             * CLEAR_RETAIN do NOT reboot (RAM and Flash agree after the call).
+             * FACTORY_RESET erases the Rule, Config, Payload, Retain and Retain
+             * backup sectors and then DOES reset the MCU, with the same grace
+             * period as REBOOT so the App still receives the answer. The retain
+             * snapshot REBOOT takes is skipped on purpose (the store is frozen).
+             * On failure there is no reset: the result is ERROR and the App can
+             * repeat the command.
              *
              * write_system_command() already ran the Step 5 baseline reset
              * (tags the Host wrote in diag go back to 0) before queueing
@@ -121,6 +126,10 @@ void plc_system_cmd_service(void)
 
             if (ok) {
                 plc_modbus_cfg_set_system_command_result(SPLC_CMD_STATUS_DONE, SPLC_ERROR_NONE);
+                if (cmd == SPLC_SYSTEM_CMD_FACTORY_RESET) {
+                    s_reboot_pending  = true;
+                    s_reboot_due_tick = sx_get_tick_ms() + PLC_REBOOT_DELAY_MS;
+                }
             } else {
                 plc_modbus_cfg_set_system_command_result(SPLC_CMD_STATUS_ERROR, SPLC_ERROR_FLASH);
             }

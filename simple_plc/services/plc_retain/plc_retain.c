@@ -102,6 +102,7 @@ static uint32_t s_next_seq_num      = 0;     /* seq_num for the NEXT page */
 static uint32_t s_active_side       = 0;     /* 0 = Retain sector, 1 = Retain backup sector; holds the newest page */
 static uint32_t s_write_page        = 0;     /* page index on the active side for the NEXT write (0..SPLC_RETAIN_PAGES_PER_SECTOR) */
 static bool     s_write_pos_known   = false; /* true once boot has established where to write next */
+static volatile bool s_frozen       = false; /* retain_erase_all() ran: no further write until the next reset */
 
 static uint32_t s_last_snapshot_tick_ms = 0;
 
@@ -535,6 +536,9 @@ static bool retain_swap_sides(const int32_t *snap)
  */
 static bool retain_write_record(bool in_isr, bool force_swap)
 {
+    if (s_frozen) {
+        return false;   /* FACTORY_RESET erased the store: nothing may be written until the reset */
+    }
     if (!s_write_pos_known) {
         /* Defensive: boot must run first (plc_engine_init() guarantees this).
          * Refusing to write with an unknown position avoids clobbering data
@@ -630,7 +634,7 @@ void retain_emergency_snapshot(void)
 {
     /* Interrupt context. No logging, no erase, no blocking beyond the
      * quad-word programming of one page. */
-    if (!s_write_pos_known) {
+    if (s_frozen || !s_write_pos_known) {
         return;
     }
 
@@ -670,6 +674,9 @@ void retain_emergency_snapshot(void)
 
 void retain_service(void)
 {
+    if (s_frozen) {
+        return;
+    }
     uint32_t now = sx_get_tick_ms();
 
     if (s_emergency_pending && s_flash_op_depth == 0U) {
@@ -700,4 +707,24 @@ void retain_service(void)
         }
         s_last_snapshot_tick_ms = now;
     }
+}
+
+bool retain_erase_all(void)
+{
+    /* Frozen FIRST: from here on neither the main loop nor the PVD interrupt may write a page. */
+    s_frozen            = true;
+    s_write_pos_known   = false;
+    s_emergency_pending = false;
+    s_saved_valid       = false;
+
+    retain_flash_op_begin();
+    retain_erase_sector(0U);   /* Retain sector       (each call extends the watchdog first) */
+    retain_erase_sector(1U);   /* Retain backup sector */
+    retain_flash_op_end();
+
+    const bool ok = retain_sector_is_blank(0U) && retain_sector_is_blank(1U);
+    if (!ok) {
+        log_warn(TAG, "retain erase: a sector is not blank after the erase");
+    }
+    return ok;
 }

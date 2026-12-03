@@ -773,3 +773,26 @@ bool plc_rule_flash_save(void)
                   "RAM-resident rule table is unaffected", (unsigned long)new_seq_num);
     return false;
 }
+
+/* FACTORY_RESET: erases the whole Rule region and checks that it reads blank. Main loop only. */
+bool plc_rule_flash_erase(void)
+{
+    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
+    retain_flash_op_begin();
+    sx_flash_unlock();
+    sx_flash_erase(SPLC_FLASH_RULE_TABLE_ADDR, SPLC_FLASH_RULE_TABLE_SIZE);
+    sx_flash_lock();
+    retain_flash_op_end();
+
+    uint8_t blk[16];
+    for (uint32_t off = 0U; off < SPLC_FLASH_RULE_TABLE_SIZE; off += (uint32_t)sizeof(blk)) {
+        sx_flash_read(SPLC_FLASH_RULE_TABLE_ADDR + off, blk, (uint32_t)sizeof(blk));
+        for (uint32_t i = 0U; i < (uint32_t)sizeof(blk); i++) {
+            if (blk[i] != 0xFFU) {
+                log_warn(TAG, "Rule region not blank after the erase (0x%08lX)", (unsigned long)(SPLC_FLASH_RULE_TABLE_ADDR + off + i));
+                return false;
+            }
+        }
+    }
+    return true;
+}

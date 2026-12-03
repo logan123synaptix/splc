@@ -61,6 +61,11 @@ bool plc_payload_flash_save(const uint8_t *image, uint32_t *seq_out);
 /* Reads the templates of generation `want_seq` into `image_out` (PLC_PAYLOAD_FLASH_IMAGE_SIZE bytes). */
 plc_payload_load_t plc_payload_flash_load(uint32_t want_seq, uint8_t *image_out);
 
+/* FACTORY_RESET: erases the whole Payload region (every record in it is gone) and returns true only when
+ * the region reads blank afterwards. Bracketed by retain_flash_op_begin()/end() and plc_wdt_grace() like
+ * every other Flash write of this module. Main loop only. */
+bool plc_payload_flash_erase(void);
+
 #ifdef __cplusplus
 }
 #endif

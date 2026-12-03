@@ -146,6 +146,14 @@ void retain_flash_op_end(void);
  */
 bool retain_has_unsaved_changes(void);
 
+/*
+ * FACTORY_RESET: erases the Retain sector AND the Retain backup sector and FREEZES the retain store until the
+ * next reset: afterwards retain_snapshot_write(), retain_service() and the PVD interrupt write nothing (a
+ * snapshot taken after the erase would bring the old values back). Returns true only when both sectors read
+ * blank. Main loop only; the caller resets the MCU afterwards (plc_system_cmd_service.c).
+ */
+bool retain_erase_all(void);
+
 #ifdef __cplusplus
 }
 #endif

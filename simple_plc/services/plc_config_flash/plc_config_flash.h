@@ -66,6 +66,11 @@ void plc_config_flash_apply(void);
  * configuration is unaffected by a false return. */
 bool plc_config_flash_save(uint32_t deploy_id);
 
+/* FACTORY_RESET: erases the whole Config region (every record in it is gone) and returns true only when
+ * the region reads blank afterwards. Bracketed by retain_flash_op_begin()/end() and plc_wdt_grace() like
+ * every other Flash write of this module. Main loop only. */
+bool plc_config_flash_erase(void);
+
 #ifdef __cplusplus
 }
 #endif

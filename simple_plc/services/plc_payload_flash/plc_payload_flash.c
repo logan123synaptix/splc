@@ -164,3 +164,26 @@ plc_payload_load_t plc_payload_flash_load(uint32_t want_seq, uint8_t *image_out)
     log_warn(TAG, "no Payload record with seq=%lu -- templates missing", (unsigned long)want_seq);
     return PLC_PAYLOAD_LOAD_MISSING;
 }
+
+/* FACTORY_RESET: erases the whole Payload region and checks that it reads blank. Main loop only. */
+bool plc_payload_flash_erase(void)
+{
+    plc_wdt_grace(PLC_WDT_CH_PLC, SPLC_WDG_FLASH_GRACE_MS);
+    retain_flash_op_begin();
+    sx_flash_unlock();
+    sx_flash_erase(SPLC_FLASH_PAYLOAD_ADDR, SPLC_FLASH_PAYLOAD_SIZE);
+    sx_flash_lock();
+    retain_flash_op_end();
+
+    uint8_t blk[16];
+    for (uint32_t off = 0U; off < SPLC_FLASH_PAYLOAD_SIZE; off += (uint32_t)sizeof(blk)) {
+        sx_flash_read(SPLC_FLASH_PAYLOAD_ADDR + off, blk, (uint32_t)sizeof(blk));
+        for (uint32_t i = 0U; i < (uint32_t)sizeof(blk); i++) {
+            if (blk[i] != 0xFFU) {
+                log_warn(TAG, "Payload region not blank after the erase (0x%08lX)", (unsigned long)(SPLC_FLASH_PAYLOAD_ADDR + off + i));
+                return false;
+            }
+        }
+    }
+    return true;
+}

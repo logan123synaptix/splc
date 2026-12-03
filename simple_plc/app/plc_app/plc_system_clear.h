@@ -11,10 +11,11 @@
  * (plc_rule.h, plc_tag.h, plc_rule_flash.h, plc_retain.h), so it can be
  * compiled and tested on a plain PC with stub Flash functions.
  *
- * Scope (decided with the project owner, handoff 2.3 step 6): the Flash of
- * this board holds exactly two things -- the Active Rule Table (sectors
- * A/B) and the Retain store. FACTORY_RESET = CLEAR_RETAIN + CLEAR_RULES.
- * Nothing else is touched (no tag layout, no device identity).
+ * Scope: CLEAR_RULES = empty Active Rule Table (and the config that goes with it), CLEAR_RETAIN = all retain
+ * tags to 0. FACTORY_RESET (changed): erases the Rule, Config, Payload, Retain and Retain backup sectors,
+ * resets the RAM configuration and the tags and, in plc_system_cmd_service.c, resets the MCU, so the device
+ * comes up as if no rule had ever been loaded. The Cert sector is not erased here (the TLS certificates go
+ * through the host's clear() callback, as before).
  *
  * Mechanism: NOT a raw Flash sector erase. Both stores are cleared by
  * writing a NEW, valid, empty record through the existing, verified
@@ -61,9 +62,10 @@ bool plc_clear_rules(void);
 bool plc_clear_retain(void);
 
 /*
- * CLEAR_RETAIN then CLEAR_RULES. Both are always attempted, even if the
- * first one fails, so one bad Flash region does not block clearing the
- * other. Returns true only if BOTH succeeded.
+ * Erases the Retain + Retain backup sectors (retain store frozen until the reset), resets RAM and tags,
+ * erases the Rule, Config and Payload sectors (no empty record is written: the sectors are blank), clears
+ * the Wi-Fi credentials and TLS certificates. Every step is attempted even if one fails. Returns true only
+ * if every erase read back blank. The caller resets the MCU after a true return.
  */
 bool plc_factory_reset(void);
 

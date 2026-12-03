@@ -7,6 +7,10 @@
 #include "plc_tag.h"
 #include "plc_rule.h"
 #include "plc_rule_flash.h"
+#include "plc_config_flash.h"
+#if SPLC_MQTT_ENABLE
+#include "plc_payload_flash.h"
+#endif
 #include "plc_retain.h"
 #include "plc_fb.h"
 #include "splc_opt.h"
@@ -215,30 +219,78 @@ bool plc_clear_retain(void)
 
 bool plc_factory_reset(void)
 {
-    /* Both are always attempted (no early return) so one failing Flash
-     * region does not prevent clearing the other. */
-    const bool retain_ok = plc_clear_retain();
-#if SPLC_ZIGBEE_ENABLE
-    /* Wiped BEFORE plc_clear_rules() so its Flash save writes the empty Zigbee block too
-     * (key included). If that save fails the old image is put back, so RAM matches the
-     * Flash a reboot would restore. */
-    uint8_t zb_backup[PLC_ZIGBEE_FLASH_SIZE];
-    plc_zigbee_export(zb_backup);
-    plc_zigbee_factory_reset();
+    /*
+     * FACTORY_RESET = the device as it was before any rule was loaded: only the firmware stays. The caller
+     * (plc_system_cmd_service.c) resets the MCU right after this returns true.
+     *
+     * 1. Retain sector + Retain backup are erased FIRST and the retain store is frozen, so nothing written
+     *    below (tag values set to 0, a PVD interrupt) can put a retain page back before the reset.
+     * 2. RAM: rule table, FB, MQTT, MB_READ/MB_WRITE, tag types, Subscribe, PULSE, Zigbee back to their
+     *    defaults and the tags a rule or the host can set back to 0, so the I/O is idle until the reset.
+     * 3. Rule, Config and Payload regions are erased. No empty record is written: the regions are blank.
+     * 4. Wi-Fi credentials and TLS certificates (host callbacks) as before.
+     * Every step is attempted even if an earlier one failed; the result is true only if all erases verified
+     * blank. A power cut in the middle leaves a partly reset device: send FACTORY_RESET again.
+     */
+    const bool retain_ok = retain_erase_all();
+
+    (void)rule_table_commit((const uint8_t *)g_rule_table, 0U);   /* empty table, rule runtime state reset */
+    plc_fb_clear_all();
+#if SPLC_MQTT_ENABLE
+    plc_mqtt_clear_all();
 #endif
-    const bool rules_ok  = plc_clear_rules();
-#if SPLC_ZIGBEE_ENABLE
-    if (!rules_ok) { (void)plc_zigbee_import(zb_backup); }
-    memset(zb_backup, 0, sizeof(zb_backup));    /* it holds the network key */
+#if SPLC_MBM_ENABLE
+    plc_mbm_clear_all();
 #endif
-    plc_wifi_factory_reset();   /* stored Wi-Fi credentials only; CLEAR_RULES alone never touches them */
+#if SPLC_MBW_ENABLE
+    plc_mbw_clear_all();
+#endif
+#if SPLC_REAL_ENABLE
+    plc_tagtype_clear_all();
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+    plc_mqtt_sub_clear_all();
+#endif
+#if SPLC_PULSE_ENABLE
+    plc_pulse_clear_all();
+#endif
+#if SPLC_ZIGBEE_ENABLE
+    plc_zigbee_factory_reset();   /* configuration and network key */
+#endif
+    /* Tag values back to 0. Only kinds this firmware itself owns: DI/AI are rewritten by the input scan, and
+     * MB_COIL/MB_HOLDING are not written here because a write could start a Modbus write to a remote device. */
+    for (uint16_t idx = 0U; idx < MAX_TAGS; idx++) {
+        switch (tag_get_kind(idx)) {
+            case TAG_DO:
+            case TAG_VFLAG:
+            case TAG_VREG:
+            case TAG_VREG_RETAIN:
+            case TAG_COUNTER:
+                tag_write(idx, 0);
+                break;
+            default:
+                break;
+        }
+    }
+
+    const bool rule_ok    = plc_rule_flash_erase();
+    const bool config_ok  = plc_config_flash_erase();
+#if SPLC_MQTT_ENABLE
+    const bool payload_ok = plc_payload_flash_erase();
+#else
+    const bool payload_ok = true;
+#endif
+
+    plc_wifi_factory_reset();    /* stored Wi-Fi credentials only; CLEAR_RULES alone never touches them */
     plc_mqtt_tls_factory_reset();/* stored TLS certificates (host clear()); CLEAR_RULES alone never touches them */
 
-    if (retain_ok && rules_ok) {
-        log_info(TAG, "FACTORY_RESET done: retain and rules cleared");
+    const bool all_ok = retain_ok && rule_ok && config_ok && payload_ok;
+    if (all_ok) {
+        log_info(TAG, "FACTORY_RESET done: Retain, Retain backup, Rule, Config and Payload erased");
     } else {
-        log_error(TAG, "FACTORY_RESET incomplete: retain=%s rules=%s",
-                  retain_ok ? "ok" : "FAILED", rules_ok ? "ok" : "FAILED");
+        log_error(TAG, "FACTORY_RESET incomplete: retain=%s rule=%s config=%s payload=%s",
+                  retain_ok ? "ok" : "FAILED", rule_ok ? "ok" : "FAILED",
+                  config_ok ? "ok" : "FAILED", payload_ok ? "ok" : "FAILED");
     }
-    return retain_ok && rules_ok;
+    return all_ok;
 }
