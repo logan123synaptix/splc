@@ -334,7 +334,7 @@ static void tel_draft_set(unsigned blk, unsigned reg, uint16_t value)
 plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quantity,
                                                  const uint16_t *registers)
 {
-    log_info(TAG, "telemetry write: offset=%u quantity=%u", offset, quantity);
+    log_debug(TAG, "telemetry write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_TELEMETRY_REGS) {
         log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x29FF",
                  offset, quantity);
@@ -350,7 +350,7 @@ plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quant
 plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity,
                                               const uint16_t *registers)
 {
-    log_info(TAG, "broker write: offset=%u quantity=%u", offset, quantity);
+    log_debug(TAG, "broker write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_BROKER_REGS) {
         log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2E5F",
                  offset, quantity);
