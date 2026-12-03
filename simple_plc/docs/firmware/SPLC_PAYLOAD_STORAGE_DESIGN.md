@@ -1,7 +1,7 @@
 # SPLC – Flash Layout v2 & Phương pháp lưu Payload MQTT/HTTP
 
 Trạng thái: **bản nháp thiết kế, chưa có code.**
-Căn cứ: `splc` HEAD `93f77a9`, `mesh_wf` HEAD `a95de0c`, chip STM32H5 (flash 256 KB, sector 8 KB, 2 bank × 128 KB).
+Căn cứ: `splc` HEAD `a78304a`, `mesh_wf` HEAD `2bc99ae`, `paa_bot` HEAD `e6c2b92` (đối chiếu lại ở bản này; bản trước dựa `93f77a9`/`a95de0c`), chip STM32H5 (flash 256 KB, sector 8 KB, 2 bank × 128 KB).
 Thay thế một phần: `SPLC_Flash_Layout_Design.md` (v1, có backup A/B cho Rule/Payload).
 
 Quy ước đánh dấu: **[ĐO]** = lấy từ `#define`/code; **[ƯỚC]** = ước lượng; **[CHƯA XÁC MINH]** = chưa đối chiếu với code hay datasheet.
@@ -18,7 +18,7 @@ Quy ước đánh dấu: **[ĐO]** = lấy từ `#define`/code; **[ƯỚC]** = �
 6. Tối đa **16 khối** dùng chung cho MQTT publish và HTTP: x + y ≤ 16.
 7. App giới hạn template **512 B**. Sector Payload chỉ chứa template.
 8. Mã nguồn phải kế thừa được: số sector mỗi vùng là macro.
-9. **Ưu tiên cao nhất cho Retain: ghi PVD phải phản ứng ngay khi mất nguồn**, như thời còn dùng 3 sector xoay vòng. Thiết kế §6 lấy yêu cầu này làm gốc.
+9. **Ưu tiên cao nhất cho Retain: PVD hiện hoạt động đúng (rút nguồn vẫn lưu được); thiết kế đổi vai mới không được làm yếu điều đó.** Mọi thay đổi ở §6 được đánh giá theo tiêu chí này.
 
 ## 2. Layout v2
 
@@ -81,13 +81,13 @@ Mọi sector dữ liệu nằm trong bank 2. Firmware 208 KB vượt 128 KB củ
 | Mục | Byte | Nguồn |
 |---|---|---|
 | Header bản ghi (seq, rule_count, crc16) | 8 | [ĐO] |
-| 100 rule × 32 B | 3200 | `MAX_RULES = 100` [ĐO]; 32 B/rule [CHƯA XÁC MINH] |
+| 100 rule × 32 B | 3200 | `MAX_RULES = 100`, `SPLC_RULE_FLASH_RECORD_WIRE_SIZE = 32` [ĐO] |
 | FB | 128 | [ĐO] |
 | SUB (8 × 88 thanh ghi × 2 B) | 1408 | [ĐO] |
 | PULSE (EXT) | 260 | [ĐO] |
-| Header 16 khối (16 × 96 B) | 1536 | [ĐO] cấu trúc wire |
+| Header 16 khối (16 × 128 B) | 2048 | [ĐO] `SPLC_MQTT_PUB_HEADER_BYTES = 128` ở `a78304a` (xem §8 mục 9) |
 | CRC-32 payload + `deploy_id` | 8 | đề xuất |
-| **Tổng** | **≈ 6548 (≈ 80%)** | còn dư ≈ 1,6 KB |
+| **Tổng** | **≈ 7060 (≈ 86%)** | còn dư ≈ 1,1 KB. Nếu chốt header 96 B thì 6548 B (80%) |
 
 **Config (8192 B)**
 
@@ -96,13 +96,13 @@ Mọi sector dữ liệu nằm trong bank 2. Firmware 208 KB vượt 128 KB củ
 | MB_READ (kèm RS-485) | 640 | [ĐO] |
 | MB_WRITE | 512 | [ĐO] |
 | TYPES (1 B/tag × 128) | 128 | [ĐO] |
-| Zigbee | ≈ 64 | [CHƯA XÁC MINH] suy từ comment `0x1700..0x171F` |
+| Zigbee | 64 | [ĐO] `SPLC_RULE_FLASH_ZIGBEE_SIZE` |
 | Broker | 192 | [ĐO] |
-| Last Will | ≈ 64 | [CHƯA XÁC MINH] theo ICD |
+| Last Will | 64 | [ĐO] section Last Will trong `splc_flash_define.h` |
 | Wi-Fi (ssid, pass, IP, cờ) | 128 | [ĐO] (slot hiện tại 160 B) |
 | HTTP chung | ≈ 1500 | [ƯỚC] của người dùng; chưa có định nghĩa |
 | Header bản ghi (magic, ver, `deploy_id`, crc) | ≈ 16 | đề xuất |
-| **Tổng** | **≈ 3244** | còn dư > 4 KB |
+| **Tổng** | **≈ 3244** | còn dư > 4 KB (HTTP vẫn là [ƯỚC]) |
 
 Tính theo ước lượng thô của người dùng (MB 1,2 KB, Types 0,3 KB, MQTT 1,5 KB, Zigbee 0,5 KB, 485 0,5 KB, Wi-Fi 0,18 KB, HTTP 1,5 KB) thì Config tối đa ≈ 5,7 KB, vẫn vừa. Bảng RS-485 128 B đã nằm trong MB_READ, nên "485 0,5 KB" có thể bị tính hai lần.
 
@@ -124,7 +124,8 @@ Tính theo ước lượng thô của người dùng (MB 1,2 KB, Types 0,3 KB, M
 | `tmpl_len` | 2 B | độ dài thật của template, 0..512 (cần vì template đủ 512 B không còn chỗ cho NUL) |
 | `enable` | 1 bit | bit trong `control_flags` đã có |
 
-Header pub hiện là 96 B (`SPLC_MqttTelemetryBlock_t`, có `reserved_header` 2 B). **[CHƯA XÁC MINH]** còn đủ chỗ cho 3 B trên hay không; nếu thiếu thì mở rộng header và tính lại dung lượng Rule ở §3.1. Cấu trúc khối HTTP **chưa có** trong code; giả định header HTTP cũng ≈ 96 B và body/template nằm trong slot (xem §8).
+Header pub ở `splc` HEAD `a78304a` là **128 B (64 thanh ghi)**: các trường dùng thật nằm ở +0..+17, `reserved[14]` ở +18..+31 (28 B, "must be 0"), topic 64 B ở +32..+63, template 512 B ở +64..+319. **[ĐO]** Vậy `type` (1 B) + `tmpl_len` (2 B) **vừa trong vùng reserved**, không phải mở rộng header (đóng điểm mở cũ). Cần đặt chúng ở offset cố định trong `reserved` và đổi chú thích "must be 0".
+Lưu ý: `reserved` hiện phải bằng 0 trên wire; thêm trường là đổi ICD, cần App ghi đúng. Cấu trúc khối HTTP **chưa có** trong code; giả định header HTTP cũng 128 B và body/template nằm trong slot (xem §8).
 
 ### 4.3 Phân loại MQTT/HTTP
 
@@ -155,27 +156,21 @@ Không ghi lại cùng một ô flash hai lần mà chưa xoá (H5 có ECC theo 
 
 Payload không có header riêng, nên liên kết với Rule chỉ qua CRC-32 lưu trong Rule.
 
-## 6. Retain / Retain backup (đổi vai, backup luôn 1 sector) – ưu tiên PVD
+## 6. Retain / Retain backup (đổi vai, backup luôn 1 sector) – giữ nguyên hành vi PVD
 
 Gọi N = `RETAIN_NUM`. Vùng Retain có N sector, Retain backup có 1 sector.
 
-### 6.1 Vì sao PVD hiện chưa phản ứng ngay (đọc từ code `plc_retain.c`, HEAD `93f77a9`)
+### 6.1 Hiện trạng PVD (đọc từ `plc_retain.c`, `stm32h5_pwd.c`, HEAD `a78304a`)
 
-Hiện tượng "rút nguồn mà PVD không ghi ngay" do người dùng báo; các nguyên nhân dưới đây **suy ra từ việc đọc code, chưa kiểm chứng trên phần cứng**.
+**Người dùng xác nhận: PVD hiện hoạt động đúng, rút nguồn vẫn lưu được.** (Một nghi vấn lỗi PVD trước đó hóa ra do rule lập trình sai, không phải do firmware; mục này vì thế mô tả cơ chế, không phải danh sách lỗi.)
 
-Thiết kế 1 sector hiện tại không còn sector pre-erase như bản 3 sector cũ (comment trong `plc_retain.h`: "no pre-erase of another sector any more"). Ngắt PVD chỉ được ghi vào 2 trang dự phòng cuối sector (trang 54–55), không bao giờ xoá. Hàm `retain_emergency_snapshot()` **trì hoãn** (đặt cờ `s_emergency_pending`, chờ vòng lặp chính) trong các trường hợp:
+Cơ chế hiện tại (1 sector, 56 trang, 54 trang chính + 2 trang dự phòng PVD): ISR PVD ghi snapshot vào trang trống đầu tiên, kể cả 2 trang dự phòng, không bao giờ xoá, không log. Cấu hình: `PWR_PVDLEVEL_4`, ngắt cả hai cạnh, ưu tiên NVIC 0, ghi qua `sx_flash_write_quiet` rồi đọc lại kiểm CRC + `seq_num`.
 
-| # | Điều kiện | Hậu quả khi đang mất nguồn |
-|---|---|---|
-| 1 | Hết trang trống (cần xoá sector) | Không ghi được. Xảy ra khi 2 trang dự phòng đã dùng hết mà chưa gom (compaction là "lười": chỉ làm ở lần ghi chính kế tiếp, hoặc ở boot khi không còn trang trống nào) |
-| 2 | Vòng lặp chính đang trong thao tác Flash (`s_flash_op_depth != 0`) | ISR không đụng Flash, chỉ đặt cờ. Thao tác dài nhất là xoá sector khi gom, và xoá/ghi Rule |
-| 3 | Ghi PVD kế tiếp trong vòng `RETAIN_EMERGENCY_MIN_INTERVAL_MS` (5000 ms) | Bỏ qua (chống dội, có chủ đích) |
-| 4 | Ghi xong nhưng đọc lại không khớp | Đặt cờ chờ vòng lặp chính |
-| 5 | `retain_values_changed()` = false | Không ghi (đúng, không có gì mới) |
+Các giới hạn **có thể xảy ra trong tình huống hiếm**, suy từ code (chưa gặp trên phần cứng): `retain_emergency_snapshot()` đẩy việc sang vòng lặp chính khi (1) hết trang trống, (2) vòng lặp chính đang trong thao tác Flash (`s_flash_op_depth != 0`), (4) ghi xong nhưng đọc lại không khớp. Khi đó thay đổi sau lần ghi cuối có thể mất nếu nguồn sụt hết. Các trường hợp 3 (chống dội 5000 ms) và 5 (không có thay đổi) là chủ đích.
 
-Các trường hợp 1, 2, 4 đẩy việc sang vòng lặp chính, nhưng khi nguồn đang sụt thì vòng lặp chính gần như không còn thời gian. Nên coi chúng là **mất dữ liệu thay đổi sau lần ghi cuối**.
+Mọi nơi ghi Flash thật hiện có (`plc_rule_flash.c`, `plc_payload_flash.c`) đã bọc `retain_flash_op_begin/end`. **Vùng Config và Cert mới phải bọc tương tự**, nếu không ISR có thể chen vào lúc đang ghi.
 
-Thêm một điểm yếu có sẵn trong thiết kế 1 sector (ghi trong comment của code): từ lúc bắt đầu xoá cho đến khi ghi xong trang 0, sector không có trang hợp lệ nào, nên mất điện đúng lúc đó mất toàn bộ giá trị đã lưu.
+Điểm yếu có sẵn của thiết kế 1 sector (ghi trong comment code): từ lúc bắt đầu xoá đến khi ghi xong trang 0, sector không có trang hợp lệ; mất điện đúng lúc đó mất giá trị đã lưu. Đây là lý do chính để đổi vai (§6.2), không phải vì PVD hỏng.
 
 ### 6.2 Cơ chế đổi vai
 
@@ -187,7 +182,7 @@ Thêm một điểm yếu có sẵn trong thiết kế 1 sector (ghi trong comme
 - **Không còn khoảng "không có trang hợp lệ"**: phía cũ chỉ bị xoá khi phía mới đã có snapshot đã xác nhận. Đây là điểm cải thiện so với thiết kế 1 sector.
 - Mài mòn: trong một chu kỳ (Retain đầy, rồi backup đầy), mỗi sector, kể cả backup, bị xoá đúng 1 lần.
 
-### 6.3 Nguyên tắc ưu tiên PVD
+### 6.3 Nguyên tắc giữ hành vi PVD (không thoái lùi)
 
 **P1 – Luôn có trang trống cho PVD, không cần xoá.**
 Bất biến: số trang trống trong sector hoạt động ≥ `SPLC_RETAIN_PVD_RESERVE_PAGES` tại mọi thời điểm, trừ khi ISR vừa dùng. Để giữ bất biến:
@@ -205,28 +200,16 @@ Bất biến: số trang trống trong sector hoạt động ≥ `SPLC_RETAIN_PV
 
 **P5 – Kích thước dự phòng là tham số, không phải hằng ngầm định.** `SPLC_RETAIN_PVD_RESERVE_PAGES` hiện bằng 2 (đủ cho 2 sự kiện PVD liên tiếp, mỗi sự kiện dùng 1 trang). Cần chốt giá trị cuối sau khi xem nguồn có dội hay không; `_Static_assert` giữ nguyên: dự phòng ≥ 1 và nhỏ hơn số trang mỗi sector.
 
-### 6.4 Quan sát thực tế, cách xác nhận và kiểm thử
+### 6.4 Kiểm thử cho thiết kế mới
 
-**Quan sát từ người dùng (chưa tìm ra nguyên nhân):** một rule đếm bằng counter, ghi vào `vreg0_retain`; bấm đến 8 rồi rút nguồn đột ngột, cắm lại thì giá trị về **0** (bản 3 sector lưu kịp 8). Cấu hình mesh_wf: `PLC_PVD_EMERGENCY_SAVE_ENABLE = 1`, `RETAIN_SNAPSHOT_PERIOD_MS` = 10 phút; mã `plc_retain.c`, `plc_retain.h`, `stm32h5_pwd.c` giống `splc`. Vì chu kỳ định kỳ là 10 phút, trong phép thử chỉ có ngắt PVD mới lưu được giá trị 8.
-
-Hai nhóm nguyên nhân cần phân biệt trước khi sửa:
-1. PVD không ghi được (ngắt không kịp chạy, không có trang trống, hoặc bị trì hoãn như §6.1).
-2. PVD đã ghi nhưng giá trị bị mất sau khởi động: `retain_boot_init()` nạp lại giá trị, rồi rule counter (bộ đếm trong RAM về 0 sau reset) ghi đè `vreg0_retain`. **[CHƯA XÁC MINH]**
-
-Phép thử đề xuất, theo thứ tự:
-- **A.** Tắt rule; ghi tay 8 vào `vreg0_retain` bằng App/Modbus; rút nguồn; đọc lại ngay sau khởi động. Ra 8 thì lỗi ở rule đè giá trị; ra 0 thì lỗi ở lưu/nạp.
-- **B.** Đọc log boot: `restored: page X seq=Y next page Z` (có trang hợp lệ) hay `no valid retain data` (không có). So `seq` giữa hai lần khởi động để biết PVD có ghi thêm trang không.
-- **C.** Nếu vẫn chưa rõ: đưa một chân GPIO ra khi vào/ra ngắt PVD để biết ngắt có chạy và chạy bao lâu.
-
-Cách xác nhận từng nguyên nhân ở bảng §6.1 bằng cách quan sát `s_emergency_pending`, `s_flash_op_depth` và trang đang ghi lúc rút nguồn. Các kịch bản cần thử sau khi sửa:
-
-Trước khi sửa code, xác nhận từng nguyên nhân ở bảng §6.1 bằng cách quan sát `s_emergency_pending`, `s_flash_op_depth` và trang đang ghi lúc rút nguồn (ví dụ đưa ra một chân GPIO khi vào/ra ISR). Các kịch bản cần thử sau khi sửa:
+PVD hiện đã đúng, nên bộ test dưới đây là **kiểm hồi quy**: thiết kế đổi vai phải cho kết quả không kém hiện tại.
 1. Rút nguồn khi chạy bình thường (còn nhiều trang trống).
 2. Rút nguồn khi phía hoạt động chỉ còn trang dự phòng.
 3. Rút nguồn đúng lúc đang chuyển vai (ghi snapshot, và lúc xoá phía cũ).
-4. Rút nguồn đúng lúc đang Deploy.
+4. Rút nguồn đúng lúc đang Deploy (Rule/Payload/Config).
 5. Nguồn chập chờn nhiều lần liên tiếp.
-Cần đo: năng lượng/thời gian hold-up so với thời gian ghi một trang (9 quad-word) và thời gian xoá một sector.
+
+Cần đo: năng lượng/thời gian hold-up so với thời gian ghi một trang (9 quad-word) và thời gian xoá một sector. Nên xuất một chân GPIO khi vào/ra ISR để có số đo thật.
 
 ### 6.5 Chưa xác minh
 
@@ -241,20 +224,23 @@ Cần đo: năng lượng/thời gian hold-up so với thời gian ghi một tra
 
 ## 8. Điểm mở / cần chốt
 
-1. **Khối HTTP** chưa có định nghĩa: URL, method, header HTTP và body có vừa "96 B header + 512 B template" không? Nếu cần hơn, mô hình slot phải xem lại.
-2. `deploy_id` Rule ≠ Config thì Rule có chạy không? (Hiện đề xuất: không chạy MQTT/HTTP; Rule logic chờ quyết định.)
-3. Header pub còn đủ chỗ cho `type` + `tmpl_len` không (§4.2)?
-4. Khối subscribe giữ 8 khối × 176 B, hay thuộc 16 khối chung? Hiện giả định nằm riêng trong Rule.
-5. Số byte mỗi rule (32 B), kích thước Zigbee và Last Will cần đối chiếu trực tiếp với `#define`.
-6. Thời gian xoá sector và ảnh hưởng của firmware chạy trong bank 2 chưa đo.
-7. Khi `RETAIN_NUM > 1`: xoá lười từng sector (đề xuất ở §6.3 P3) hay xoá hết ngay sau khi chuyển vai?
-9. Kích thước khối pub (**đã chốt theo thỏa thuận App/Firmware: 304 thanh ghi = 0x130, header 48 thanh ghi = 96 B, template 256 thanh ghi = 512 B**; PUB `0x2000–0x297F`, SUB `0x2980`, Broker `0x2D80`, Will `0x2DE0`, TLS `0x2E00–0x2E46`, Commit `0x2E60`). `splc` HEAD `93f77a9` khớp đúng. Hai nơi còn lệch cần đồng bộ: `mesh_wf/SynaptixSDK/libs/simple_plc` (header 64 thanh ghi = 128 B, khối 320 = 0x140, SUB `0x2A00`, Commit `0x2EE0`) và `paa_bot` (khối 288). Dự toán Rule ở §3.1 tính theo 96 B nên giữ nguyên (≈ 6548 B).
-8. Giá trị cuối của `SPLC_RETAIN_PVD_RESERVE_PAGES` (hiện 2) và ngưỡng để chuyển vai sớm (P1).
+Đã đóng ở bản này: (a) header pub đủ chỗ cho `type` + `tmpl_len` (§4.2); (b) 32 B/rule, Zigbee 64 B, Last Will 64 B đã [ĐO] (§3.1).
+
+1. **Khối HTTP** chưa có định nghĩa: URL, method, header HTTP và body có vừa "128 B header + 512 B template" không? Nếu cần hơn, mô hình slot phải xem lại.
+2. `deploy_id` Rule ≠ Config thì Rule có chạy không? (Đề xuất: không chạy MQTT/HTTP; Rule logic chờ quyết định.)
+3. Khối subscribe giữ 8 khối × 176 B, hay thuộc 16 khối chung? Hiện giả định nằm riêng trong Rule. Nếu topic SUB mở lên 64 ký tự, mỗi khối +32 B (8 khối +256 B); vị trí các trường pin sau topic sẽ dịch, cần chốt layout trước.
+4. Thời gian xoá sector và ảnh hưởng của firmware chạy trong bank 2 chưa đo.
+5. Khi `RETAIN_NUM > 1`: xoá lười từng sector (đề xuất ở §6.3 P3) hay xoá hết ngay sau khi chuyển vai?
+6. Giá trị cuối của `SPLC_RETAIN_PVD_RESERVE_PAGES` (hiện 2) và ngưỡng để chuyển vai sớm (P1).
+7. (Đã đóng) Hiện tượng PVD "về 0" do rule lập trình sai, không phải lỗi firmware.
+8. Dự toán Rule 7060 B (86%) giả định 16 header × 128 B; nếu mở thêm trường hoặc khối HTTP có header lớn hơn thì biên dư chỉ còn ≈ 1,1 KB.
+9. **Kích thước header pub: App/Firmware thống nhất khác với code splc hiện tại.** Thỏa thuận ghi nhận: 304 thanh ghi/khối (header 48 = 96 B + template 256), PUB `0x2000–0x297F`, SUB `0x2980`, Broker `0x2D80`, Will `0x2DE0`, TLS `0x2E00–0x2E46`, Commit `0x2E60`. `splc` `93f77a9` khớp đúng, nhưng **`splc` HEAD `a78304a` đã đổi sang 320 thanh ghi/khối (header 64 = 128 B)**: PUB `0x2000–0x29FF`, SUB `0x2A00`, Broker `0x2E00`, Will `0x2E60`, TLS `0x2E80`, Commit `0x2EE0` (trùng với bản `mesh_wf`). `paa_bot` còn ở 288. Cần chủ repo xác nhận bản nào là đúng rồi báo App; tài liệu này tính theo 128 B (theo code hiện tại).
 
 ## 9. Công việc kéo theo (chưa làm)
 
-- Sửa `splc_flash_define.h`: bỏ A/B Rule/Payload, thêm Config và Retain backup, thêm macro ở §2.2.
+- Sửa `splc_flash_define.h`: bỏ A/B Rule/Payload, thêm Config và Retain backup, thêm macro ở §2.2. Hiện còn `_Static_assert(SPLC_FLASH_RETAIN_SECTORS == 1U)` và công thức `2 × RULE + 2 × PAYLOAD` ở `SPLC_FLASH_DATA_SECTORS` cần gỡ/sửa; các địa chỉ `RULE_TABLE_A/B`, `PAYLOAD_BACKUP` phải bỏ.
 - Sửa `plc_retain.c`: đổi vai N + 1 sector, chuyển vai sớm theo P1, ghi snapshot trước thao tác Flash dài (P3), quét N + 1 sector ở khởi động.
+- Mọi đường ghi Flash mới (Config, Cert) phải bọc `retain_flash_op_begin/end` (§6.1).
 - Mở rộng header bản ghi Rule (`deploy_id`, CRC-32 payload) và định nghĩa bản ghi Config.
 - Cập nhật ICD MQTT/HTTP và bản đồ Modbus: 16 khối × (header + template 512 B).
 - App (`paa_bot`): giới hạn 16 khối dùng chung; chọn `type` khi tạo khối; hiển thị lỗi commit.

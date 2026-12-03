@@ -51,15 +51,14 @@
 #define ST67_RDY_PORT               GPIOB
 #define ST67_RDY_PIN                GPIO_PIN_0
 
-#define ST67_32K_PORT               GPIOB
-#define ST67_32K_PIN                GPIO_PIN_1
+// #define ST67_32K_PORT               GPIOB
+// #define ST67_32K_PIN                GPIO_PIN_1
 
 #define ST67_WAKE_PORT              GPIOB
 #define ST67_WAKE_PIN               GPIO_PIN_2
 
-#define ST67_EN_GPIO_Port           ST67_32K_PORT
-#define ST67_EN_Pin                 ST67_32K_PIN
-
+#define ST67_EN_PORT                GPIOB 
+#define ST67_EN_PIN                 GPIO_PIN_1 
 #define SPI_ST67                    hspi1       /*PA5: SCK, PA6: MISO, PA7: MOSI*/
 
 /*LED INDICATORS*/
