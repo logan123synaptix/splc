@@ -71,6 +71,10 @@ bool plc_config_flash_save(uint32_t deploy_id);
  * every other Flash write of this module. Main loop only. */
 bool plc_config_flash_erase(void);
 
+/* FACTORY_RESET: erases the Cert sector (SPLC_FLASH_CERT_ADDR, TLS certificates owned by the host) and
+ * returns true only when it reads blank afterwards. Same bracket as plc_config_flash_erase(). Main loop only. */
+bool plc_cert_flash_erase(void);
+
 #ifdef __cplusplus
 }
 #endif

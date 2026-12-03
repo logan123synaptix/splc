@@ -228,7 +228,7 @@ bool plc_factory_reset(void)
      * 2. RAM: rule table, FB, MQTT, MB_READ/MB_WRITE, tag types, Subscribe, PULSE, Zigbee back to their
      *    defaults and the tags a rule or the host can set back to 0, so the I/O is idle until the reset.
      * 3. Rule, Config and Payload regions are erased. No empty record is written: the regions are blank.
-     * 4. Wi-Fi credentials and TLS certificates (host callbacks) as before.
+     * 4. Cert sector erased directly (blank, verified); Wi-Fi credentials and the host's TLS clear() callback as before.
      * Every step is attempted even if an earlier one failed; the result is true only if all erases verified
      * blank. A power cut in the middle leaves a partly reset device: send FACTORY_RESET again.
      */
@@ -282,15 +282,16 @@ bool plc_factory_reset(void)
 #endif
 
     plc_wifi_factory_reset();    /* stored Wi-Fi credentials only; CLEAR_RULES alone never touches them */
-    plc_mqtt_tls_factory_reset();/* stored TLS certificates (host clear()); CLEAR_RULES alone never touches them */
+    plc_mqtt_tls_factory_reset();/* host clear() callback (RAM/host state); CLEAR_RULES alone never touches it */
+    const bool cert_ok = plc_cert_flash_erase();   /* the Cert sector itself, whatever the host callback did */
 
-    const bool all_ok = retain_ok && rule_ok && config_ok && payload_ok;
+    const bool all_ok = retain_ok && rule_ok && config_ok && payload_ok && cert_ok;
     if (all_ok) {
-        log_info(TAG, "FACTORY_RESET done: Retain, Retain backup, Rule, Config and Payload erased");
+        log_info(TAG, "FACTORY_RESET done: Retain, Retain backup, Rule, Config, Payload and Cert erased");
     } else {
-        log_error(TAG, "FACTORY_RESET incomplete: retain=%s rule=%s config=%s payload=%s",
+        log_error(TAG, "FACTORY_RESET incomplete: retain=%s rule=%s config=%s payload=%s cert=%s",
                   retain_ok ? "ok" : "FAILED", rule_ok ? "ok" : "FAILED",
-                  config_ok ? "ok" : "FAILED", payload_ok ? "ok" : "FAILED");
+                  config_ok ? "ok" : "FAILED", payload_ok ? "ok" : "FAILED", cert_ok ? "ok" : "FAILED");
     }
     return all_ok;
 }
