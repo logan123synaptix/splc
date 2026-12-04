@@ -27,6 +27,9 @@
 #if SPLC_ZIGBEE_ENABLE
 #include "plc_zigbee.h"
 #endif
+#if SPLC_WIFI_ENABLE
+#include "plc_wifi.h"        /* plc_wifi_export()/_import(), PLC_WIFI_FLASH_SIZE */
+#endif
 #include "plc_retain.h"       /* retain_flash_op_begin()/end(): keeps the PVD write off the Flash during this one */
 #include "splc_log.h"
 #include "plc_wdt.h"          /* plc_wdt_grace(): the erase + write of a sector is slow */
@@ -59,6 +62,9 @@ _Static_assert(SPLC_CONFIG_FLASH_ZIGBEE_SIZE == PLC_ZIGBEE_FLASH_SIZE, "SPLC_CON
 #if SPLC_MQTT_ENABLE
 _Static_assert(SPLC_CONFIG_FLASH_WILL_SIZE == PLC_MQTT_WILL_FLASH_SIZE, "SPLC_CONFIG_FLASH_WILL_SIZE out of sync with PLC_MQTT_WILL_FLASH_SIZE");
 #endif
+#if SPLC_WIFI_ENABLE
+_Static_assert(SPLC_CONFIG_FLASH_WIFI_SIZE == PLC_WIFI_FLASH_SIZE, "SPLC_CONFIG_FLASH_WIFI_SIZE out of sync with PLC_WIFI_FLASH_SIZE");
+#endif
 _Static_assert(SPLC_CONFIG_FLASH_HEADER_SIZE == CFG_QUAD, "the header is one Flash quad-word, programmed last");
 _Static_assert(CFG_CHUNK % CFG_QUAD == 0U, "the write chunk must be whole 16-byte quad-words");
 _Static_assert(SPLC_CONFIG_FLASH_RECORD_MAX_SIZE <= 0xFFFFU + SPLC_CONFIG_FLASH_HEADER_SIZE,
@@ -68,7 +74,7 @@ _Static_assert(SPLC_CONFIG_FLASH_RECORD_MAX_SIZE <= 0xFFFFU + SPLC_CONFIG_FLASH_
 #define CFG_SCRATCH_SIZE 640U
 _Static_assert(SPLC_CONFIG_FLASH_MB_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_MBW_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_TYPES_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_ZIGBEE_SIZE <= CFG_SCRATCH_SIZE &&
-               SPLC_CONFIG_FLASH_WILL_SIZE <= CFG_SCRATCH_SIZE, "every config section must fit the scratch buffer");
+               SPLC_CONFIG_FLASH_WILL_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_WIFI_SIZE <= CFG_SCRATCH_SIZE, "every config section must fit the scratch buffer");
 static uint8_t s_scratch[CFG_SCRATCH_SIZE];
 
 static uint16_t be16(const uint8_t *p) { return (uint16_t)(((uint16_t)p[0] << 8) | p[1]); }
@@ -92,6 +98,7 @@ static uint32_t cfg_body_size(uint16_t flags)
     if ((flags & SPLC_CONFIG_FLASH_BIT_TYPES) != 0U)  { n += SPLC_CONFIG_FLASH_TYPES_SIZE; }
     if ((flags & SPLC_CONFIG_FLASH_BIT_ZIGBEE) != 0U) { n += SPLC_CONFIG_FLASH_ZIGBEE_SIZE; }
     if ((flags & SPLC_CONFIG_FLASH_BIT_WILL) != 0U)   { n += SPLC_CONFIG_FLASH_WILL_SIZE; }
+    if ((flags & SPLC_CONFIG_FLASH_BIT_WIFI) != 0U)   { n += SPLC_CONFIG_FLASH_WIFI_SIZE; }
     return n;
 }
 
@@ -265,6 +272,23 @@ void plc_config_flash_apply(void)
         log_debug(TAG, "Config has no Last Will section -- Last Will left DISABLED");
     }
 #endif
+
+    if ((c.flags & SPLC_CONFIG_FLASH_BIT_WIFI) != 0U) {
+#if SPLC_WIFI_ENABLE
+        if (plc_wifi_import(cfg_section(&off, SPLC_CONFIG_FLASH_WIFI_SIZE))) {
+            log_info(TAG, "Wi-Fi config restored from Config");
+        } else {
+            log_warn(TAG, "Wi-Fi section failed validation -- Wi-Fi left at the empty default");
+        }
+#else
+        off += SPLC_CONFIG_FLASH_WIFI_SIZE;
+#endif
+    }
+#if SPLC_WIFI_ENABLE
+    else {
+        log_info(TAG, "Config has no Wi-Fi section -- Wi-Fi left at the empty default");
+    }
+#endif
     (void)off;
 }
 
@@ -313,7 +337,8 @@ static void wr_put(cfg_wr_t *w, const uint8_t *d, uint32_t n)
     }
 }
 
-/* Which sections THIS save carries. The Last Will only when one is configured. */
+/* Which sections THIS save carries. The Last Will only when one is configured; Wi-Fi ALWAYS (there is no
+ * default Wi-Fi: the App's configuration, even with Enable = 0, is what must come back after a reboot). */
 static uint16_t cfg_save_flags(void)
 {
     uint16_t f = 0U;
@@ -333,6 +358,9 @@ static uint16_t cfg_save_flags(void)
     if (!plc_mqtt_will_is_default()) {
         f |= SPLC_CONFIG_FLASH_BIT_WILL;
     }
+#endif
+#if SPLC_WIFI_ENABLE
+    f |= SPLC_CONFIG_FLASH_BIT_WIFI;
 #endif
     return f;
 }
@@ -378,6 +406,10 @@ static void cfg_stream(uint32_t deploy_id, uint16_t flags)
         plc_mqtt_will_export(s_scratch);
         wr_put(w, s_scratch, SPLC_CONFIG_FLASH_WILL_SIZE);
     }
+#endif
+#if SPLC_WIFI_ENABLE
+    plc_wifi_export(s_scratch);
+    wr_put(w, s_scratch, SPLC_CONFIG_FLASH_WIFI_SIZE);
 #endif
 
     /* Tail, then the header LAST with the CRC patched in. */

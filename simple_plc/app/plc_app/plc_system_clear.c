@@ -228,7 +228,7 @@ bool plc_factory_reset(void)
      * 2. RAM: rule table, FB, MQTT, MB_READ/MB_WRITE, tag types, Subscribe, PULSE, Zigbee back to their
      *    defaults and the tags a rule or the host can set back to 0, so the I/O is idle until the reset.
      * 3. Rule, Config and Payload regions are erased. No empty record is written: the regions are blank.
-     * 4. Cert sector erased directly (blank, verified); Wi-Fi credentials and the host's TLS clear() callback as before.
+     * 4. Cert sector erased directly (blank, verified); the Wi-Fi image is gone with the Config region (step 2) and plc_wifi_factory_reset() only clears its RAM copy; the host's TLS clear() callback as before.
      * Every step is attempted even if an earlier one failed; the result is true only if all erases verified
      * blank. A power cut in the middle leaves a partly reset device: send FACTORY_RESET again.
      */
@@ -281,7 +281,7 @@ bool plc_factory_reset(void)
     const bool payload_ok = true;
 #endif
 
-    plc_wifi_factory_reset();    /* stored Wi-Fi credentials only; CLEAR_RULES alone never touches them */
+    plc_wifi_factory_reset();    /* RAM copy only (the Flash image went with the Config region); CLEAR_RULES alone never touches it */
     plc_mqtt_tls_factory_reset();/* host clear() callback (RAM/host state); CLEAR_RULES alone never touches it */
     const bool cert_ok = plc_cert_flash_erase();   /* the Cert sector itself, whatever the host callback did */
 

@@ -28,7 +28,6 @@
 #if SPLC_WIFI_ENABLE
 
 #include <string.h>
-#include "sx_time.h"
 #include "splc_log.h"
 
 static const char *TAG = "PLC_WIFI";
@@ -54,12 +53,12 @@ static const char *TAG = "PLC_WIFI";
 #define OFF_TABLE           80U
 #define AP_REGS             22U
 
-#define SAVE_PENDING_MS     60000U    /* give up waiting for GOT_IP after this long */
-#define STATUS_POLL_MS      100U
 #define BOOT_RETRY_MS       2000U
 #define BOOT_MAX_TRIES      30U       /* ~60 s for the host's Wi-Fi to come up */
 
-typedef enum { BOOT_LOAD = 0, BOOT_CONNECT, BOOT_DONE } boot_state_t;
+_Static_assert(PLC_WIFI_FLASH_SIZE == CFG_RW_REGS * 2U, "PLC_WIFI_FLASH_SIZE must be the 57 R/W registers");
+
+typedef enum { BOOT_DONE = 0, BOOT_CONNECT } boot_state_t;
 
 static splc_wifi_ops_t s_ops;
 static bool            s_registered;
@@ -68,24 +67,8 @@ static uint16_t        s_cmd_error;
 static boot_state_t    s_boot;
 static uint8_t         s_boot_tries;
 static uint32_t        s_boot_next_ms;
-static bool            s_save_pending;
-static uint32_t        s_save_deadline_ms;
-static uint32_t        s_poll_next_ms;
 
 /* ---- packing helpers ------------------------------------------------------ */
-
-static void pack_ascii(const char *text, uint16_t *regs, uint16_t nregs)
-{
-    const uint16_t max = (uint16_t)(nregs * 2U);
-    uint16_t len = 0U;
-    while (len < max && text[len] != '\0') { len++; }
-    for (uint16_t r = 0U; r < nregs; r++) {
-        const uint16_t i = (uint16_t)(r * 2U);
-        const uint8_t hi = (i < len)      ? (uint8_t)text[i]     : 0U;
-        const uint8_t lo = (i + 1U < len) ? (uint8_t)text[i + 1] : 0U;
-        regs[r] = (uint16_t)(((uint16_t)hi << 8) | lo);
-    }
-}
 
 /* out must hold nregs*2 + 1 bytes; the text ends at the first NUL (or the field end). */
 static void unpack_ascii(const uint16_t *regs, uint16_t nregs, char *out)
@@ -103,11 +86,6 @@ static void unpack_ascii(const uint16_t *regs, uint16_t nregs, char *out)
 }
 
 static uint32_t reg_u32(const uint16_t *regs) { return ((uint32_t)regs[0] << 16) | regs[1]; }
-static void put_u32(uint16_t *regs, uint32_t v)
-{
-    regs[0] = (uint16_t)(v >> 16);
-    regs[1] = (uint16_t)(v & 0xFFFFU);
-}
 
 static void regs_to_config(splc_wifi_config_t *c)
 {
@@ -121,18 +99,6 @@ static void regs_to_config(splc_wifi_config_t *c)
     c->static_dns     = reg_u32(&s_cfg[OFF_DNS]);
 }
 
-static void config_to_regs(const splc_wifi_config_t *c)
-{
-    memset(s_cfg, 0, sizeof(s_cfg));
-    s_cfg[OFF_CTRL] = c->control_flags;
-    pack_ascii(c->ssid, &s_cfg[OFF_SSID], SSID_REGS);
-    pack_ascii(c->password, &s_cfg[OFF_PASS], PASS_REGS);
-    put_u32(&s_cfg[OFF_IP], c->static_ip);
-    put_u32(&s_cfg[OFF_SUBNET], c->static_subnet);
-    put_u32(&s_cfg[OFF_GATEWAY], c->static_gateway);
-    put_u32(&s_cfg[OFF_DNS], c->static_dns);
-}
-
 static uint16_t sanitize_err(int err)
 {
     if (err == PLC_WIFI_ERR_NONE) { return 0U; }
@@ -142,6 +108,21 @@ static uint16_t sanitize_err(int err)
 
 /* ---- registration --------------------------------------------------------- */
 
+/* Arms the boot auto-connect from the RAM config: only when registered, Enable and Auto-reconnect are
+ * set and the SSID is not empty (its first character is the high byte of its first register). */
+static void boot_arm(void)
+{
+    const uint16_t f = s_cfg[OFF_CTRL];
+    s_boot_tries   = 0U;
+    s_boot_next_ms = 0U;
+    if (s_registered && (f & PLC_WIFI_CTRL_ENABLE) != 0U && (f & PLC_WIFI_CTRL_AUTO_RECONNECT) != 0U &&
+        (s_cfg[OFF_SSID] >> 8) != 0U) {
+        s_boot = BOOT_CONNECT;
+    } else {
+        s_boot = BOOT_DONE;
+    }
+}
+
 bool splc_wifi_register(const splc_wifi_ops_t *ops)
 {
     if (ops == NULL || ops->connect == NULL || ops->disconnect == NULL || ops->status == NULL) {
@@ -149,20 +130,12 @@ bool splc_wifi_register(const splc_wifi_ops_t *ops)
         return false;
     }
     s_ops = *ops;
-    memset(s_cfg, 0, sizeof(s_cfg));
-    s_cmd_error    = 0U;
-    s_boot         = BOOT_LOAD;
-    s_boot_tries   = 0U;
-    s_boot_next_ms = 0U;
-    s_save_pending = false;
-    s_poll_next_ms = 0U;
-    s_registered   = true;
-    if (s_ops.save == NULL || s_ops.load == NULL) {
-        log_warn(TAG, "no load/save callback: the Wi-Fi credentials will NOT survive a power cycle");
-    }
-    log_info(TAG, "registered (scan=%s load=%s save=%s erase=%s)",
-             (s_ops.scan_start && s_ops.scan_ap) ? "yes" : "no",
-             s_ops.load ? "yes" : "no", s_ops.save ? "yes" : "no", s_ops.erase ? "yes" : "no");
+    /* s_cfg is NOT cleared: plc_engine_init() may already have imported the Config record's Wi-Fi section. */
+    s_cmd_error  = 0U;
+    s_registered = true;
+    boot_arm();
+    log_info(TAG, "registered (scan=%s, boot auto-connect %s)",
+             (s_ops.scan_start && s_ops.scan_ap) ? "yes" : "no", (s_boot == BOOT_CONNECT) ? "armed" : "off");
     return true;
 }
 
@@ -170,8 +143,29 @@ void splc_wifi_unregister(void)
 {
     s_registered = false;
     memset(&s_ops, 0, sizeof(s_ops));
-    memset(s_cfg, 0, sizeof(s_cfg));
-    s_save_pending = false;
+    memset(s_cfg, 0, sizeof(s_cfg));      /* full teardown (host tests): the RAM config goes too */
+    s_boot = BOOT_DONE;
+}
+
+/* ---- persisted image (the Wi-Fi section of the Config record) --------------- */
+
+void plc_wifi_export(uint8_t *out)
+{
+    for (uint16_t i = 0U; i < CFG_RW_REGS; i++) {
+        out[2U * i]      = (uint8_t)(s_cfg[i] >> 8);
+        out[2U * i + 1U] = (uint8_t)(s_cfg[i] & 0xFFU);
+    }
+}
+
+bool plc_wifi_import(const uint8_t *in)
+{
+    if (in == NULL) { return false; }
+    for (uint16_t i = 0U; i < CFG_RW_REGS; i++) {
+        s_cfg[i] = (uint16_t)(((uint16_t)in[2U * i] << 8) | in[2U * i + 1U]);
+    }
+    log_info(TAG, "config restored from the Config record (flags=0x%04X)", (unsigned)s_cfg[OFF_CTRL]);
+    boot_arm();                               /* a no-op until the host registers: register arms it then */
+    return true;
 }
 
 uint32_t plc_wifi_capabilities(void) { return s_registered ? PLC_WIFI_CAP_WIFI : 0UL; }
@@ -289,25 +283,20 @@ static void run_command(uint16_t cmd)
         } else {
             err = s_ops.connect(s_ops.ctx, &c);
             log_info(TAG, "command CONNECT ssid_len=%u -> %d", (unsigned)strlen(c.ssid), err);
-            if (err == PLC_WIFI_ERR_NONE) {
-                s_save_pending     = true;       /* save once GOT_IP proves the credentials */
-                s_save_deadline_ms = sx_get_tick_ms() + SAVE_PENDING_MS;
-            }
         }
         memset(&c, 0, sizeof(c));                /* the password does not stay on the stack */
         break;
     }
     case PLC_WIFI_CMD_DISCONNECT:
         err = s_ops.disconnect(s_ops.ctx);
-        s_save_pending = false;
         log_info(TAG, "command DISCONNECT -> %d", err);
         break;
     case PLC_WIFI_CMD_FORGET:
         (void)s_ops.disconnect(s_ops.ctx);
-        if (s_ops.erase != NULL) { s_ops.erase(s_ops.ctx); }
         memset(s_cfg, 0, sizeof(s_cfg));
-        s_save_pending = false;
-        log_info(TAG, "command FORGET: stored credentials erased, config cleared");
+        s_boot = BOOT_DONE;
+        /* RAM only: the Flash record changes at the next Deploy. The App does not use FORGET. */
+        log_info(TAG, "command FORGET: RAM config cleared");
         break;
     default:
         return;
@@ -335,88 +324,48 @@ plc_wifi_write_result_t plc_wifi_write(uint16_t offset, uint16_t quantity, const
     return PLC_WIFI_WRITE_OK;
 }
 
-/* ---- service: boot restore and save after GOT_IP --------------------------- */
+/* ---- service: boot auto-connect ------------------------------------------- */
 
 static void boot_step(uint32_t now_ms)
 {
-    if (s_boot == BOOT_LOAD) {
-        splc_wifi_config_t c;
-        memset(&c, 0, sizeof(c));
-        s_boot = BOOT_DONE;
-        if (s_ops.load != NULL && s_ops.load(s_ops.ctx, &c)) {
-            c.ssid[sizeof(c.ssid) - 1U] = '\0';
-            c.password[sizeof(c.password) - 1U] = '\0';
-            config_to_regs(&c);
-            log_info(TAG, "restored stored config (ssid_len=%u flags=0x%04X)",
-                     (unsigned)strlen(c.ssid), (unsigned)c.control_flags);
-            if ((c.control_flags & PLC_WIFI_CTRL_ENABLE) &&
-                (c.control_flags & PLC_WIFI_CTRL_AUTO_RECONNECT) && c.ssid[0] != '\0') {
-                s_boot         = BOOT_CONNECT;
-                s_boot_tries   = 0U;
-                s_boot_next_ms = now_ms;
-            }
-        }
-        memset(&c, 0, sizeof(c));
+    /* First attempt at once; later ones every BOOT_RETRY_MS (the first one has s_boot_tries == 0). */
+    if (s_boot_tries != 0U && (int32_t)(now_ms - s_boot_next_ms) < 0) {
         return;
     }
-    if (s_boot == BOOT_CONNECT && (int32_t)(now_ms - s_boot_next_ms) >= 0) {
-        splc_wifi_config_t c;
-        regs_to_config(&c);
-        const int err = s_ops.connect(s_ops.ctx, &c);
+    splc_wifi_config_t c;
+    regs_to_config(&c);
+    if (c.ssid[0] == '\0') {
         memset(&c, 0, sizeof(c));
-        if (err == PLC_WIFI_ERR_NONE) {
-            log_info(TAG, "auto-reconnect started");
-            s_boot = BOOT_DONE;                  /* already stored: no save needed */
-        } else if ((err == PLC_WIFI_ERR_BUSY || err == PLC_WIFI_ERR_HW_NOT_READY) &&
-                   ++s_boot_tries < BOOT_MAX_TRIES) {
-            s_boot_next_ms = now_ms + BOOT_RETRY_MS;     /* the host's Wi-Fi is not up yet */
-        } else {
-            log_warn(TAG, "auto-reconnect given up (host answered %d)", err);
-            s_cmd_error = sanitize_err(err);
-            s_boot = BOOT_DONE;
-        }
+        s_boot = BOOT_DONE;
+        return;
+    }
+    const int err = s_ops.connect(s_ops.ctx, &c);
+    memset(&c, 0, sizeof(c));
+    if (err == PLC_WIFI_ERR_NONE) {
+        log_info(TAG, "auto-reconnect started");
+        s_boot = BOOT_DONE;
+    } else if ((err == PLC_WIFI_ERR_BUSY || err == PLC_WIFI_ERR_HW_NOT_READY) &&
+               ++s_boot_tries < BOOT_MAX_TRIES) {
+        s_boot_next_ms = now_ms + BOOT_RETRY_MS;         /* the host's Wi-Fi is not up yet */
+    } else {
+        log_warn(TAG, "auto-reconnect given up (host answered %d)", err);
+        s_cmd_error = sanitize_err(err);
+        s_boot = BOOT_DONE;
     }
 }
 
 void plc_wifi_service(uint32_t now_ms)
 {
-    if (!s_registered) { return; }
-    if (s_boot != BOOT_DONE) { boot_step(now_ms); }
-    if (!s_save_pending || (int32_t)(now_ms - s_poll_next_ms) < 0) { return; }
-    s_poll_next_ms = now_ms + STATUS_POLL_MS;
-
-    splc_wifi_status_t st;
-    memset(&st, 0, sizeof(st));
-    if (s_ops.status(s_ops.ctx, &st) && st.conn_status == PLC_WIFI_CONN_GOT_IP) {
-        s_save_pending = false;
-        if (s_ops.save != NULL) {
-            splc_wifi_config_t c;
-            regs_to_config(&c);
-            if (s_ops.save(s_ops.ctx, &c)) {
-                log_info(TAG, "credentials saved after GOT_IP");
-            } else {
-                log_warn(TAG, "host failed to save the credentials");
-            }
-            memset(&c, 0, sizeof(c));
-        }
-    } else if (st.conn_status == PLC_WIFI_CONN_AUTH_FAILED ||
-               st.conn_status == PLC_WIFI_CONN_SSID_NOT_FOUND) {
-        s_save_pending = false;                  /* never overwrite a good record with a bad one */
-        log_info(TAG, "connect failed (status %u): credentials NOT saved", (unsigned)st.conn_status);
-    } else if ((int32_t)(now_ms - s_save_deadline_ms) >= 0) {
-        s_save_pending = false;
-        log_warn(TAG, "no GOT_IP within %u ms: credentials NOT saved", (unsigned)SAVE_PENDING_MS);
-    }
+    if (!s_registered || s_boot == BOOT_DONE) { return; }
+    boot_step(now_ms);
 }
 
 void plc_wifi_factory_reset(void)
 {
-    if (!s_registered) { return; }
-    if (s_ops.erase != NULL) { s_ops.erase(s_ops.ctx); }
+    /* Works unregistered too: the config may have been imported before the host registered. */
     memset(s_cfg, 0, sizeof(s_cfg));
-    s_save_pending = false;
-    s_boot = BOOT_DONE;                          /* do not reload what was just erased */
-    log_info(TAG, "FACTORY_RESET: stored credentials erased");
+    s_boot = BOOT_DONE;                          /* nothing to reconnect to */
+    log_info(TAG, "FACTORY_RESET: Wi-Fi RAM config cleared");
 }
 
 #endif /* SPLC_WIFI_ENABLE */

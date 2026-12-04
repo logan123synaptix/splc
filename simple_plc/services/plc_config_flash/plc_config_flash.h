@@ -9,10 +9,16 @@
  * v2.1, docs/firmware/SPLC_PAYLOAD_STORAGE_DESIGN.md sections 3, 5, 8). Byte layout: see "Config
  * record" in platforms/stm32/stm32h5/flash_define/splc_flash_define.h.
  *
- * Sections: MB_READ, MB_WRITE, tag types, Zigbee, MQTT Last Will. Each is the image its module's
+ * Sections: MB_READ, MB_WRITE, tag types, Zigbee, MQTT Last Will, Wi-Fi. Each is the image its module's
  * plc_*_export() produces and plc_*_import() accepts, so this file only moves bytes. Not here: the
- * MQTT broker (plc_mqtt_export() packs it with the publish headers, so it stays in the Rule record),
- * Wi-Fi (kept by the host's splc_wifi_store.c) and HTTP (no definition yet).
+ * MQTT broker (plc_mqtt_export() packs it with the publish headers, so it stays in the Rule record)
+ * and HTTP (no definition yet).
+ *
+ * Wi-Fi: there is no default Wi-Fi, everything comes from the App. The section (registers
+ * 0x1300..0x1338, 114 B) is written on EVERY Deploy of a build with SPLC_WIFI_ENABLE=1, also when the
+ * App left Enable = 0, and it is the only place Wi-Fi is written to Flash (not after GOT_IP, not by
+ * the host). A record without the section, or a section that fails plc_wifi_import(), leaves Wi-Fi at
+ * the empty default (disabled, no SSID).
  *
  * --- Tie to the Rule record: deploy_id ---------------------------------------------------------
  * deploy_id is the seq_num of the Rule record saved by the same Deploy; the Rule header has no extra
@@ -22,7 +28,7 @@
  *     plc_config_flash_check(rule seq_num) == PLC_CONFIG_OK        -> the sections are applied
  *     anything else (blank, bad CRC, deploy_id differs)            -> NONE of them is applied: every
  *         section stays at the default its init left (MB/MBW blocks disabled, tags INT32, Zigbee off,
- *         no Last Will), and plc_rule_flash.c leaves MQTT (and the MQTT Subscribe blocks) disabled.
+ *         no Last Will, Wi-Fi empty), and plc_rule_flash.c leaves MQTT (and the MQTT Subscribe blocks) disabled.
  *         The rule logic still runs.
  *
  * --- Writing -------------------------------------------------------------------------------------
@@ -35,6 +41,10 @@
  * The exports come from the RUNNING configuration (never a draft), like in plc_rule_flash.c. Nothing
  * here calls Layer 2 and nothing holds the whole record in RAM (a 640-byte scratch buffer for one
  * section at a time).
+ *
+ * plc_config_flash_apply() may run BEFORE the host registered its Wi-Fi functions (the host calls
+ * plc_engine_init() first): plc_wifi_import() only fills the library's RAM copy, and the connect
+ * after registration is plc_wifi_service()'s job.
  */
 
 #include <stdbool.h>

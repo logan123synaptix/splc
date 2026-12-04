@@ -10,8 +10,8 @@
  *   0x1340..0x134F  command + scan state   16 regs  R/W (only 0x1340 is writable)
  *   0x1350..0x13FF  scan results 8 x 22    176 regs R
  *
- * Same philosophy as MQTT (handoff decision 31): the library owns NO radio and NO
- * Flash for Wi-Fi. It keeps the configuration the App wrote, turns the App's commands
+ * Same philosophy as MQTT (handoff decision 31): the library owns NO radio. It keeps
+ * the configuration the App wrote, turns the App's commands
  * into calls of a small set of NON-BLOCKING host functions (splc_wifi_ops_t), and
  * reads the live state back from the host when the App asks for it. The host runs the
  * slow part (scan / WPA handshake take 1.5..3 s) in its own task, so a Modbus request
@@ -23,8 +23,19 @@
  *     writes the whole 64-register struct with one FC16;
  *   - the command register 0x1340 reads back 0 (IDLE) at once;
  *   - the password reads back as written (user decision 23/10/2026, as in the ICD).
- *     It is also plain text in the host's own Flash record (host `save`): say so when
+ *     It is also plain text in the Config record in Flash (see below): say so when
  *     handing the product over.
+ *
+ * Persistence: the configuration (registers 0x1300..0x1338, PLC_WIFI_FLASH_SIZE = 114 B) is
+ * the Wi-Fi section of the Config record (services/plc_config_flash). It reaches Flash ONLY
+ * when the App Deploys (plc_config_flash_save() calls plc_wifi_export()), whatever the
+ * content, Enable = 0 included; the App therefore writes 0x1300..0x133F BEFORE the
+ * Staging + COMMIT of the Deploy. At boot plc_config_flash_apply() calls plc_wifi_import(),
+ * possibly BEFORE the host registered its functions; after registration plc_wifi_service()
+ * connects by itself when Enable and Auto-reconnect are set and the SSID is not empty
+ * (CHKL-WIFI-08). There is no default Wi-Fi and no validation on import: what the App
+ * wrote is what comes back. Neither the library nor the host writes Wi-Fi to Flash anywhere
+ * else (not after GOT_IP either).
  *
  * Only declared (0x0A08 bit 0x0200) once the host registered its functions. Compiled to
  * nothing when SPLC_WIFI_ENABLE = 0.
@@ -42,6 +53,10 @@
 #define PLC_WIFI_BASE            0x1300U
 #define PLC_WIFI_REGS            256U
 #define PLC_WIFI_MAX_APS         8U
+
+/* Size of the persisted image: the 57 R/W registers 0x1300..0x1338, big-endian
+ * (= SPLC_CONFIG_FLASH_WIFI_SIZE, cross-checked in plc_config_flash.c and plc_wifi.c). */
+#define PLC_WIFI_FLASH_SIZE      114U
 
 /* Declared in HARDWARE_CAPABILITIES (0x0A08) once ops are registered. */
 #define PLC_WIFI_CAP_WIFI        0x00000200UL
@@ -135,16 +150,7 @@ typedef struct {
     /* Optional: result number `index` (0..7) of the last scan; false = no such entry. */
     bool (*scan_ap)(void *ctx, uint8_t index, splc_wifi_ap_t *out);
 
-    /* Optional persistence (decision 50c). The library never writes Flash itself:
-     *   load  - once after registration: the stored credentials, false = none stored.
-     *           With ENABLE and AUTO_RECONNECT set the library then connects by itself
-     *           (CHKL-WIFI-08);
-     *   save  - called once after a CONNECT the App sent reached GOT_IP, so a wrong
-     *           password never overwrites a good record;
-     *   erase - FORGET and FACTORY_RESET. */
-    bool (*load)(void *ctx, splc_wifi_config_t *out);
-    bool (*save)(void *ctx, const splc_wifi_config_t *cfg);
-    void (*erase)(void *ctx);
+    /* No persistence callbacks: the configuration lives in the Config record (see above). */
 } splc_wifi_ops_t;
 
 typedef enum {
@@ -160,7 +166,9 @@ extern "C" {
 #endif
 
 /* Register the host functions (copied). Call from the engine context, before or after
- * plc_engine_init(). Returns false (and logs why) when a required callback is NULL. */
+ * plc_engine_init(). Returns false (and logs why) when a required callback is NULL.
+ * It does NOT touch the configuration: what plc_wifi_import() put there (plc_engine_init()
+ * applies the Config record first) is kept, and the boot auto-connect is armed from it. */
 bool splc_wifi_register(const splc_wifi_ops_t *ops);
 void splc_wifi_unregister(void);
 
@@ -171,12 +179,21 @@ void plc_wifi_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
  * table (offset >= 0x50) or carries an unknown command value changes nothing. */
 plc_wifi_write_result_t plc_wifi_write(uint16_t offset, uint16_t quantity, const uint16_t *registers);
 
-/* Once per scan (after modbus_config_service()): boot-time restore and the save after
- * GOT_IP. Cheap: polls the host at most every 100 ms and only while a save is pending. */
+/* Once per scan (after modbus_config_service()): the boot auto-connect (retries while the
+ * host's Wi-Fi is not up yet). Does nothing once that is over. */
 void plc_wifi_service(uint32_t now_ms);
 
-/* FACTORY_RESET: erase the stored credentials and clear the RAM config. The running
- * connection is NOT dropped (the App's reply must still get out). */
+/* Persisted image (PLC_WIFI_FLASH_SIZE bytes): the 57 R/W registers, big-endian. Work
+ * whether or not the host registered. Called by services/plc_config_flash only.
+ *   export - `out` must hold PLC_WIFI_FLASH_SIZE bytes;
+ *   import - copies the image into the RAM configuration as it is (no validation), then
+ *            arms the boot auto-connect when registered. false only for a NULL pointer. */
+void plc_wifi_export(uint8_t *out);
+bool plc_wifi_import(const uint8_t *in);
+
+/* FACTORY_RESET: clear the RAM config (the Flash record is erased with the Config region by
+ * plc_system_clear.c). The running connection is NOT dropped (the App's reply must still
+ * get out). */
 void plc_wifi_factory_reset(void);
 
 /* PLC_WIFI_CAP_WIFI when ops are registered, else 0. */
