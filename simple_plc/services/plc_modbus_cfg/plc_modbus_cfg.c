@@ -1402,6 +1402,10 @@ static void write_commit_command(uint16_t value)
      * (and its key). Before the Flash save so one record carries it all. */
     plc_zigbee_commit_draft();
 #endif
+    /* Wi-Fi has no draft (a command block): the App wrote its configuration to RAM before this COMMIT.
+     * Tells the library to follow its Enable bit shortly (disconnect / connect), after this reply is out.
+     * Flash save below stores that same configuration in the Config record. */
+    plc_wifi_commit();
 
     /*
      * Flash save happens HERE, synchronously, as part of this same

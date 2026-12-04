@@ -33,7 +33,8 @@
  * Staging + COMMIT of the Deploy. At boot plc_config_flash_apply() calls plc_wifi_import(),
  * possibly BEFORE the host registered its functions; after registration plc_wifi_service()
  * connects by itself when Enable and Auto-reconnect are set and the SSID is not empty
- * (CHKL-WIFI-08). There is no default Wi-Fi and no validation on import: what the App
+ * (CHKL-WIFI-08). After a successful Deploy COMMIT plc_wifi_commit() makes it follow the Enable bit
+ * (0 disconnects, 1 connects unless the same configuration is already up). There is no default Wi-Fi and no validation on import: what the App
  * wrote is what comes back. Neither the library nor the host writes Wi-Fi to Flash anywhere
  * else (not after GOT_IP either).
  *
@@ -183,6 +184,13 @@ plc_wifi_write_result_t plc_wifi_write(uint16_t offset, uint16_t quantity, const
  * host's Wi-Fi is not up yet). Does nothing once that is over. */
 void plc_wifi_service(uint32_t now_ms);
 
+/* Call when a Deploy's COMMIT has succeeded (plc_modbus_cfg.c, after the *_commit_draft() calls; the
+ * Wi-Fi block has no draft). Makes the firmware follow the Enable bit of the block the App wrote
+ * before the COMMIT: 0 -> disconnect, 1 -> connect, unless the link is already up with exactly the
+ * configuration the last connect used. The action runs ~2 s later from plc_wifi_service(), so a
+ * Modbus TCP session on this very link can still read CONFIG_STATUS. No-op until the host registered. */
+void plc_wifi_commit(void);
+
 /* Persisted image (PLC_WIFI_FLASH_SIZE bytes): the 57 R/W registers, big-endian. Work
  * whether or not the host registered. Called by services/plc_config_flash only.
  *   export - `out` must hold PLC_WIFI_FLASH_SIZE bytes;
@@ -206,6 +214,7 @@ uint32_t plc_wifi_capabilities(void);
 #else  /* SPLC_WIFI_ENABLE == 0: no code, no data */
 
 static inline void     plc_wifi_service(uint32_t now_ms) { (void)now_ms; }
+static inline void     plc_wifi_commit(void) {}
 static inline void     plc_wifi_factory_reset(void) {}
 static inline uint32_t plc_wifi_capabilities(void) { return 0UL; }
 

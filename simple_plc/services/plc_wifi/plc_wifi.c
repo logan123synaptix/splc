@@ -53,6 +53,7 @@ static const char *TAG = "PLC_WIFI";
 #define OFF_TABLE           80U
 #define AP_REGS             22U
 
+#define APPLY_DELAY_MS      2000U     /* after a Deploy's COMMIT: let the App read CONFIG_STATUS first */
 #define BOOT_RETRY_MS       2000U
 #define BOOT_MAX_TRIES      30U       /* ~60 s for the host's Wi-Fi to come up */
 
@@ -67,6 +68,15 @@ static uint16_t        s_cmd_error;
 static boot_state_t    s_boot;
 static uint8_t         s_boot_tries;
 static uint32_t        s_boot_next_ms;
+/* Deploy: plc_wifi_commit() sets PENDING, the next service() tick starts the delay (WAIT), when it
+ * is over the configuration is applied (apply_deployed). */
+typedef enum { APPLY_NONE = 0, APPLY_PENDING, APPLY_WAIT } apply_state_t;
+static apply_state_t   s_apply;
+static uint32_t        s_apply_due_ms;
+/* The configuration the last accepted connect used, to tell "same network, keep the link" from "changed,
+ * join again" at the next Deploy. Invalid after a disconnect / Enable = 0 / FORGET / factory reset. */
+static uint16_t        s_applied[CFG_RW_REGS];
+static bool            s_applied_valid;
 
 /* ---- packing helpers ------------------------------------------------------ */
 
@@ -97,6 +107,12 @@ static void regs_to_config(splc_wifi_config_t *c)
     c->static_subnet  = reg_u32(&s_cfg[OFF_SUBNET]);
     c->static_gateway = reg_u32(&s_cfg[OFF_GATEWAY]);
     c->static_dns     = reg_u32(&s_cfg[OFF_DNS]);
+}
+
+static void applied_remember(void)
+{
+    memcpy(s_applied, s_cfg, sizeof(s_applied));
+    s_applied_valid = true;
 }
 
 static uint16_t sanitize_err(int err)
@@ -145,6 +161,8 @@ void splc_wifi_unregister(void)
     memset(&s_ops, 0, sizeof(s_ops));
     memset(s_cfg, 0, sizeof(s_cfg));      /* full teardown (host tests): the RAM config goes too */
     s_boot = BOOT_DONE;
+    s_apply = APPLY_NONE;
+    s_applied_valid = false;
 }
 
 /* ---- persisted image (the Wi-Fi section of the Config record) --------------- */
@@ -283,6 +301,9 @@ static void run_command(uint16_t cmd)
         } else {
             err = s_ops.connect(s_ops.ctx, &c);
             log_info(TAG, "command CONNECT ssid_len=%u -> %d", (unsigned)strlen(c.ssid), err);
+            if (err == PLC_WIFI_ERR_NONE) { applied_remember(); }
+            s_boot = BOOT_DONE;                  /* the App took over: no automatic connect any more */
+            s_apply = APPLY_NONE;                /* ... and no pending Deploy action either */
         }
         memset(&c, 0, sizeof(c));                /* the password does not stay on the stack */
         break;
@@ -290,11 +311,16 @@ static void run_command(uint16_t cmd)
     case PLC_WIFI_CMD_DISCONNECT:
         err = s_ops.disconnect(s_ops.ctx);
         log_info(TAG, "command DISCONNECT -> %d", err);
+        s_applied_valid = false;
+        s_boot = BOOT_DONE;
+        s_apply = APPLY_NONE;
         break;
     case PLC_WIFI_CMD_FORGET:
         (void)s_ops.disconnect(s_ops.ctx);
         memset(s_cfg, 0, sizeof(s_cfg));
         s_boot = BOOT_DONE;
+        s_apply = APPLY_NONE;
+        s_applied_valid = false;
         /* RAM only: the Flash record changes at the next Deploy. The App does not use FORGET. */
         log_info(TAG, "command FORGET: RAM config cleared");
         break;
@@ -342,7 +368,8 @@ static void boot_step(uint32_t now_ms)
     const int err = s_ops.connect(s_ops.ctx, &c);
     memset(&c, 0, sizeof(c));
     if (err == PLC_WIFI_ERR_NONE) {
-        log_info(TAG, "auto-reconnect started");
+        log_info(TAG, "auto-connect started");
+        applied_remember();
         s_boot = BOOT_DONE;
     } else if ((err == PLC_WIFI_ERR_BUSY || err == PLC_WIFI_ERR_HW_NOT_READY) &&
                ++s_boot_tries < BOOT_MAX_TRIES) {
@@ -354,9 +381,64 @@ static void boot_step(uint32_t now_ms)
     }
 }
 
+/* The Deploy's COMMIT succeeded: the App wrote the Wi-Fi block BEFORE it (Staging + COMMIT), always.
+ * What the App asked for is the Enable bit of that block (the Connect / Disconnect buttons only exist
+ * when Enable is set, so the App sends no command with a Deploy):
+ *   Enable = 0  -> drop the link;
+ *   Enable = 1  -> join the network of the block, UNLESS the link is up or joining with exactly the
+ *                  configuration the last connect used (a Deploy that only carries new rules must not
+ *                  drop Wi-Fi). A refused / not-yet-possible connect is retried like the boot one.
+ * Not done inside the COMMIT: an App talking Modbus TCP over this very link would lose it before it
+ * read CONFIG_STATUS. plc_wifi_service() does it APPLY_DELAY_MS later. Without a registered host there
+ * is nothing to drive: splc_wifi_register() then arms the boot auto-connect from the same config. */
+void plc_wifi_commit(void)
+{
+    if (!s_registered) { return; }
+    s_apply = APPLY_PENDING;
+}
+
+static void apply_deployed(void)
+{
+    const uint16_t f = s_cfg[OFF_CTRL];
+    if ((f & PLC_WIFI_CTRL_ENABLE) == 0U) {
+        const int err = s_ops.disconnect(s_ops.ctx);
+        s_boot = BOOT_DONE;
+        s_applied_valid = false;
+        log_info(TAG, "Deploy: Wi-Fi disabled -> disconnect (%d)", err);
+        return;
+    }
+    if ((s_cfg[OFF_SSID] >> 8) == 0U) {
+        s_boot = BOOT_DONE;
+        log_warn(TAG, "Deploy: Wi-Fi enabled but the SSID is empty -> nothing to join");
+        return;
+    }
+    if (s_applied_valid && memcmp(s_applied, s_cfg, sizeof(s_applied)) == 0) {
+        splc_wifi_status_t st;
+        memset(&st, 0, sizeof(st));
+        if (s_ops.status(s_ops.ctx, &st) && (st.conn_status == PLC_WIFI_CONN_CONNECTING ||
+                                              st.conn_status == PLC_WIFI_CONN_CONNECTED ||
+                                              st.conn_status == PLC_WIFI_CONN_GOT_IP)) {
+            log_info(TAG, "Deploy: same Wi-Fi configuration and the link is up -> kept");
+            return;
+        }
+    }
+    log_info(TAG, "Deploy: Wi-Fi enabled -> connecting");
+    s_boot_tries   = 0U;                      /* the boot connect does the work, retries included */
+    s_boot_next_ms = 0U;
+    s_boot         = BOOT_CONNECT;
+}
+
 void plc_wifi_service(uint32_t now_ms)
 {
-    if (!s_registered || s_boot == BOOT_DONE) { return; }
+    if (!s_registered) { return; }
+    if (s_apply == APPLY_PENDING) {
+        s_apply_due_ms = now_ms + APPLY_DELAY_MS;
+        s_apply = APPLY_WAIT;
+    } else if (s_apply == APPLY_WAIT && (int32_t)(now_ms - s_apply_due_ms) >= 0) {
+        s_apply = APPLY_NONE;
+        apply_deployed();
+    }
+    if (s_boot == BOOT_DONE) { return; }
     boot_step(now_ms);
 }
 
@@ -365,6 +447,8 @@ void plc_wifi_factory_reset(void)
     /* Works unregistered too: the config may have been imported before the host registered. */
     memset(s_cfg, 0, sizeof(s_cfg));
     s_boot = BOOT_DONE;                          /* nothing to reconnect to */
+    s_apply = APPLY_NONE;
+    s_applied_valid = false;
     log_info(TAG, "FACTORY_RESET: Wi-Fi RAM config cleared");
 }
 
