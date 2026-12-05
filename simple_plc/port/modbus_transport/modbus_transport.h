@@ -53,6 +53,11 @@
 
 #include <stdint.h>
 
+/* The struct below changes with SPLC_MODBUS_LIB. Without this include, a file that reached this header
+ * before splc_opt.h saw both macros undefined (0 == 0, true) and got the frame_sync member, while
+ * others did not: two layouts of one type (LTO: -Wlto-type-mismatch on board_get_modbus_transport). */
+#include "splc_opt.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
