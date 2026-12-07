@@ -65,14 +65,48 @@ class Conn:
             self.buf += d
 
     def close(self):
-        self.sock.close()
+        """Orderly close (FIN): shutdown first, then close. Safe to call twice."""
+        _OPEN.discard(self)
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+_OPEN = set()                              # every Conn still open: closed on exit, error or Ctrl+C
+
+
+def close_all():
+    for c in list(_OPEN):
+        c.close()
 
 
 def connect(host, port, timeout=3.0):
     t0 = time.monotonic()
     s = socket.create_connection((host, port), timeout=timeout)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    return Conn(s), (time.monotonic() - t0) * 1000.0
+    c = Conn(s)
+    _OPEN.add(c)
+    return c, (time.monotonic() - t0) * 1000.0
+
+
+def connect_retry(a, tries=6):
+    """connect() that reports failures instead of raising: returns Conn or None."""
+    for i in range(1, tries + 1):
+        t0 = time.monotonic()
+        try:
+            c, ms = connect(a.host, a.port)
+            if i > 1:
+                print(f"  (connected on try {i}, after earlier failures)")
+            return c
+        except OSError as e:
+            print(f"  connect try {i}/{tries} failed after {(time.monotonic() - t0) * 1000:.0f} ms: {e.__class__.__name__}")
+            time.sleep(a.pause)
+    return None
 
 
 def wait_tid(c, tid, deadline):
@@ -156,6 +190,62 @@ def cmd_latency(a):
     print(f"round trip p50={pct(rtts,50):.0f} p95={pct(rtts,95):.0f} p99={pct(rtts,99):.0f} ms; stale answers discarded: {s.stale if s else 0}")
     if s:
         s.close()
+    return 0
+
+
+def cmd_size(a):
+    """FC03 with growing register counts: the answer grows up to 125 registers (259-byte ADU, the Modbus maximum)."""
+    sizes = [int(x) for x in a.sizes.split(",")]
+    c, ms = connect(a.host, a.port)
+    print(f"connected in {ms:.0f} ms; FC03 addr 0x{a.addr:04X}, {a.reps} requests per size, every {a.interval}s")
+    tid = 1
+    bad = 0
+    for n in sizes:
+        rtts, fails, wrong = [], 0, 0
+        for _ in range(a.reps):
+            tid += 1
+            t0 = time.monotonic()
+            try:
+                c.sock.sendall(req(tid, a.unit, a.addr, n))
+                fr = wait_tid(c, tid, t0 + a.timeout)
+            except (ConnectionError, OSError) as e:
+                print(f"  count={n}: connection lost ({e}); reconnecting")
+                c.close()
+                c, _ = connect(a.host, a.port)
+                fails += 1
+                continue
+            if fr is None:
+                fails += 1
+            else:
+                rtts.append((time.monotonic() - t0) * 1000.0)
+                if len(fr) != 9 + 2 * n or fr[7] != 3:       # exception frame (fc|0x80) or wrong length
+                    wrong += 1
+            time.sleep(a.interval)
+        bad += fails + wrong
+        print(f"  count={n:3d} (answer {9 + 2 * n:3d} B): ok={len(rtts) - wrong} timeout={fails} wrong/exception={wrong}"
+              f"  p50={pct(rtts, 50):.0f} max={max(rtts, default=0):.0f} ms")
+    c.close()
+    print("size sweep: " + ("PASS" if bad == 0 else f"{bad} problem(s)"))
+    return 0 if bad == 0 else 1
+
+
+def cmd_oversize(a):
+    """One frame whose MBAP length field is larger than a plain Modbus frame (secure frames are ~1065 B)."""
+    for ln in [int(x) for x in a.lengths.split(",")]:
+        c = connect_retry(a)
+        if c is None:
+            print(f"  MBAP length={ln:4d}: could not connect (board not accepting TCP?)")
+            continue
+        c.sock.sendall(struct.pack(">HHHBB", 1, 0, ln, a.unit, 3) + bytes(ln - 2))
+        t0 = time.monotonic()
+        try:
+            fr = c.frame(t0 + 3.0)
+            what = "no answer in 3 s, connection still open" if fr is None else f"answer {len(fr)} B, fc=0x{fr[7]:02X}"
+        except (ConnectionError, OSError) as e:
+            what = f"connection closed by the MCU after {(time.monotonic() - t0) * 1000:.0f} ms ({e.__class__.__name__})"
+        print(f"  MBAP length={ln:4d} (frame {6 + ln} B): {what}")
+        c.close()
+        time.sleep(a.pause)
     return 0
 
 
@@ -257,9 +347,11 @@ def selftest():
     th = threading.Thread(target=fake_slave, args=(15020, stop), daemon=True); th.start()
     time.sleep(0.3)
     ns = argparse.Namespace(host="127.0.0.1", port=15020, unit=1, addr=0, count=10, interval=0.05, duration=4,
-                            timeout=0.5, cycles=5, pause=0.05, hold=3, after_request=True)
+                            timeout=0.5, cycles=5, pause=0.05, hold=3, after_request=True,
+                            sizes="1,10,125", reps=3, lengths="254,300")
     print("--- latency"); cmd_latency(ns)
     print("--- connect"); cmd_connect(ns)
+    print("--- size"); cmd_size(ns)
     stop.set(); th.join(1.0)
     print("selftest finished")
     return 0
@@ -267,7 +359,7 @@ def selftest():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("mode", choices=["latency", "connect", "hold", "selftest"])
+    p.add_argument("mode", choices=["latency", "connect", "hold", "size", "oversize", "selftest"])
     p.add_argument("host", nargs="?")
     p.add_argument("--port", type=int, default=5020)
     p.add_argument("--unit", type=int, default=1)
@@ -276,6 +368,9 @@ def main():
     p.add_argument("--interval", type=float, default=0.2)
     p.add_argument("--duration", type=float, default=600)
     p.add_argument("--timeout", type=float, default=1.0)
+    p.add_argument("--sizes", default="1,10,30,60,100,125")
+    p.add_argument("--reps", type=int, default=30)
+    p.add_argument("--lengths", default="254,255,300,600,1065")
     p.add_argument("--cycles", type=int, default=100)
     p.add_argument("--pause", type=float, default=0.5)
     p.add_argument("--hold", type=float, default=90)
@@ -285,7 +380,13 @@ def main():
         return selftest()
     if not a.host:
         p.error("host is required")
-    return {"latency": cmd_latency, "connect": cmd_connect, "hold": cmd_hold}[a.mode](a)
+    try:
+        return {"latency": cmd_latency, "connect": cmd_connect, "hold": cmd_hold, "size": cmd_size, "oversize": cmd_oversize}[a.mode](a)
+    except KeyboardInterrupt:
+        print("\ninterrupted: closing the connection")
+        return 130
+    finally:
+        close_all()
 
 
 if __name__ == "__main__":
