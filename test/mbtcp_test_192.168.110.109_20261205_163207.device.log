@@ -1,0 +1,455 @@
+[    1.10] ======== L1 latency
+[   12.19] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 135, rejected 0)[0m
+[   12.50] ======== L1 status_snapshot
+[   12.70] ======== L2 illegal_function
+[   13.39] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 136, rejected 0)[0m
+[   13.85] ======== L2 quantity_zero
+[   14.58] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 137, rejected 0)[0m
+[   15.02] ======== L2 quantity_126
+[   15.79] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 138, rejected 0)[0m
+[   16.23] ======== L2 address_out_of_range
+[   16.98] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 139, rejected 0)[0m
+[   17.44] ======== L2 bad_protocol_id
+[   17.76] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   18.20] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 140, rejected 0)[0m
+[   21.56] ======== L2 wrong_unit_id
+[   21.80] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   22.39] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 141, rejected 0)[0m
+[   22.82] ======== L2 length_too_short
+[   23.14] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   23.60] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 142, rejected 0)[0m
+[   26.87] ======== L2 length_huge
+[   27.20] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   27.20] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   27.60] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 143, rejected 0)[0m
+[   30.90] ======== L2 garbage_64
+[   31.22] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   31.22] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   31.59] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 144, rejected 0)[0m
+[   34.86] ======== L2 truncated_header
+[   35.12] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   37.16] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   37.59] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 145, rejected 0)[0m
+[   40.85] ======== L2 truncated_pdu
+[   41.13] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   43.18] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   43.59] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 146, rejected 0)[0m
+[   46.86] ======== L2 two_frames_one_segment
+[   47.13] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   47.79] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 147, rejected 0)[0m
+[   48.24] ======== L2 trailing_garbage
+[   49.16] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   49.60] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 148, rejected 0)[0m
+[   52.90] ======== L3 rst_after_request
+[   53.21] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   53.21] [33m[WARNING]MBTCP : accept failed (-1): retrying with a growing delay[0m
+[   53.71] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   54.20] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 149, rejected 0)[0m
+[   54.68] ======== L3 half_close
+[   55.39] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 150, rejected 0)[0m
+[   55.84] ======== L3 storm_graceful
+[   60.40] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 151, rejected 0)[0m
+[   60.90] ======== L3 storm_rst
+[   62.39] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 152, rejected 0)[0m
+[   62.85] ======== L3 multi_connect
+[   70.20] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 153, rejected 0)[0m
+[   70.65] ======== L3 pipeline_flood
+[   81.40] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 154, rejected 0)[0m
+[   81.84] ======== L3 slow_bytes_fast
+[   84.54] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   84.99] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 155, rejected 0)[0m
+[   88.32] ======== L3 slow_bytes_1s
+[   88.57] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   92.59] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   93.21] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 156, rejected 0)[0m
+[   96.48] ======== L3 stall_mid_frame
+[   96.74] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  100.75] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  101.20] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 157, rejected 0)[0m
+[  104.48] ======== L3 abort_mid_response
+[  104.74] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  106.20] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 158, rejected 0)[0m
+[  106.65] ======== L3 proxy_impair
+[  113.05] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  113.32] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  113.67] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  113.94] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  114.35] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  114.70] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  115.02] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  124.21] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  128.56] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  128.99] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  129.40] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  129.75] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  130.07] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  132.42] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  132.79] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  137.20] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 159, rejected 0)[0m
+[  137.63] ======== L3 silent_hold
+[  169.00] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 160, rejected 0)[0m
+[  169.46] ======== L4 chaos
+[  169.46] ======== chaos #1 multi_connect
+[  175.70] ======== chaos #2 rst_after_request
+[  175.96] ======== chaos #3 stall_mid
+[  181.32] ======== chaos #4 slow_bytes
+[  181.46] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  181.87] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  184.15] ======== chaos #5 len_huge
+[  184.30] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  187.46] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  187.81] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 161, rejected 0)[0m
+[  188.06] ======== chaos #6 multi_connect
+[  194.34] ======== chaos #7 pipeline_flood
+[  197.78] ======== chaos #8 storm_rst
+[  198.28] ======== chaos #9 stall_mid
+[  201.99] ======== chaos #10 pipeline_flood
+[  202.14] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  212.32] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  212.81] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 162, rejected 0)[0m
+[  213.03] ======== chaos #11 garbage
+[  213.18] ======== chaos #12 abort_mid_response
+[  213.32] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  215.49] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  215.74] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  216.05] ======== chaos #13 garbage
+[  216.19] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  218.16] ======== chaos #14 len_huge
+[  218.32] ======== chaos #15 garbage
+[  218.47] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  218.47] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  220.63] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  221.02] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 163, rejected 0)[0m
+[  221.24] ======== chaos #16 pipeline_flood
+[  223.70] ======== chaos #17 storm_rst
+[  224.05] ======== chaos #18 abort_mid_response
+[  224.86] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  225.22] ======== chaos #19 rst_after_request
+[  225.54] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  225.54] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  225.54] [33m[WARNING]MBTCP : accept failed (-1): retrying with a growing delay[0m
+[  225.89] ======== chaos #20 abort_mid_response
+[  226.04] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  226.51] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  226.96] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  227.42] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 164, rejected 0)[0m
+[  227.73] ======== chaos #21 garbage
+[  229.87] ======== chaos #22 rst_after_request
+[  230.02] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  230.02] ======== chaos #23 truncated_header
+[  234.17] ======== chaos #24 pipeline_flood
+[  234.33] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  234.88] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  244.24] ======== chaos #25 len_huge
+[  244.55] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  244.55] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  245.00] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 165, rejected 0)[0m
+[  245.27] ======== chaos #26 pipeline_flood
+[  255.44] ======== chaos #27 storm_rst
+[  255.58] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  255.89] ======== chaos #28 storm_rst
+[  256.14] ======== chaos #29 multi_connect
+[  262.44] ======== chaos #30 slow_bytes
+[  265.11] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  265.61] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 166, rejected 0)[0m
+[  265.88] ======== chaos #31 rst_after_request
+[  266.02] ======== chaos #32 storm_rst
+[  266.18] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  266.53] ======== chaos #33 slow_bytes
+[  267.86] ======== chaos #34 stall_mid
+[  271.77] ======== chaos #35 garbage
+[  271.92] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  274.03] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  274.41] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 167, rejected 0)[0m
+[  274.73] ======== chaos #36 rst_after_request
+[  274.88] ======== chaos #37 stall_mid
+[  280.88] ======== chaos #38 rst_after_request
+[  281.04] ======== chaos #39 slow_bytes
+[  281.19] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  281.19] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  283.56] ======== chaos #40 garbage
+[  283.72] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  285.87] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  286.21] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 168, rejected 0)[0m
+[  286.53] ======== chaos #41 pipeline_flood
+[  290.05] ======== chaos #42 abort_mid_response
+[  290.67] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  290.97] ======== chaos #43 rst_after_request
+[  291.13] ======== chaos #44 silent_hold_short
+[  291.28] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  291.28] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  295.37] ======== chaos #45 multi_connect
+[  302.21] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 169, rejected 0)[0m
+[  302.52] ======== chaos #46 pipeline_flood
+[  308.67] ======== chaos #47 rst_after_request
+[  308.94] ======== chaos #48 abort_mid_response
+[  309.10] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  309.10] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  309.66] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  310.01] ======== chaos #49 truncated_header
+[  310.16] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  314.16] ======== chaos #50 garbage
+[  314.48] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  314.48] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  314.82] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 170, rejected 0)[0m
+[  315.08] ======== chaos #51 silent_hold_short
+[  331.04] ======== chaos #52 rst_after_request
+[  331.14] ======== chaos #53 truncated_header
+[  331.19] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  335.30] ======== chaos #54 silent_hold_short
+[  335.45] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  346.73] ======== chaos #55 len_huge
+[  347.05] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  347.05] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  347.42] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 171, rejected 0)[0m
+[  347.66] ======== chaos #56 multi_connect
+[  357.88] ======== chaos #57 garbage
+[  358.05] ======== chaos #58 abort_mid_response
+[  358.20] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  358.20] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  360.45] ======== chaos #59 garbage
+[  360.56] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  360.56] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  360.56] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  362.62] ======== chaos #60 storm_rst
+[  362.77] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  363.61] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 172, rejected 0)[0m
+[  363.88] ======== chaos #61 pipeline_flood
+[  367.11] ======== chaos #62 slow_bytes
+[  368.45] ======== chaos #63 pipeline_flood
+[  370.57] ======== chaos #64 stall_mid
+[  372.08] ======== chaos #65 storm_rst
+[  372.82] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 173, rejected 0)[0m
+[  373.06] ======== chaos #66 pipeline_flood
+[  374.19] ======== chaos #67 truncated_header
+[  378.35] ======== chaos #68 silent_hold_short
+[  378.50] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  387.19] ======== chaos #69 len_huge
+[  387.35] ======== chaos #70 storm_rst
+[  387.51] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  387.51] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  391.45] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  391.81] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 174, rejected 0)[0m
+[  392.33] ======== chaos #71 garbage
+[  392.47] ======== chaos #72 storm_rst
+[  392.62] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  396.52] ======== chaos #73 multi_connect
+[  396.68] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  402.77] ======== chaos #74 pipeline_flood
+[  405.39] ======== chaos #75 pipeline_flood
+[  407.22] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 175, rejected 0)[0m
+[  407.47] ======== chaos #76 abort_mid_response
+[  408.29] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  408.59] ======== chaos #77 pipeline_flood
+[  408.74] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  418.72] ======== chaos #78 pipeline_flood
+[  418.87] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  420.94] ======== chaos #79 len_huge
+[  421.10] ======== chaos #80 truncated_header
+[  421.26] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  425.41] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  425.82] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 176, rejected 0)[0m
+[  426.12] ======== chaos #81 garbage
+[  426.27] ======== chaos #82 multi_connect
+[  426.41] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  436.51] ======== chaos #83 garbage
+[  436.67] ======== chaos #84 abort_mid_response
+[  436.82] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  436.82] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  438.98] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  439.24] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  439.54] ======== chaos #85 storm_rst
+[  439.70] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  443.59] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  444.03] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 177, rejected 0)[0m
+[  444.26] ======== chaos #86 slow_bytes
+[  445.63] ======== chaos #87 pipeline_flood
+[  450.07] ======== chaos #88 slow_bytes
+[  452.60] ======== chaos #89 len_huge
+[  452.74] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  458.89] ======== chaos #90 stall_mid
+[  459.04] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  464.64] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  465.02] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 178, rejected 0)[0m
+[  465.25] ======== chaos #91 garbage
+[  467.40] ======== chaos #92 stall_mid
+[  467.55] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  472.30] ======== chaos #93 rst_after_request
+[  472.46] ======== chaos #94 garbage
+[  472.62] ======== chaos #95 len_huge
+[  472.78] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  472.78] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  472.78] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  477.77] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  478.22] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 179, rejected 0)[0m
+[  478.49] ======== chaos #96 storm_rst
+[  483.31] ======== chaos #97 pipeline_flood
+[  486.74] ======== chaos #98 truncated_header
+[  495.29] ======== chaos #99 rst_after_request
+[  495.44] ======== chaos #100 silent_hold_short
+[  495.59] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  495.59] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  501.63] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 180, rejected 0)[0m
+[  501.85] ======== chaos #101 multi_connect
+[  508.12] ======== chaos #102 stall_mid
+[  511.23] ======== chaos #103 stall_mid
+[  511.39] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  513.68] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  517.14] ======== chaos #104 silent_hold_short
+[  517.29] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  527.52] ======== chaos #105 rst_after_request
+[  527.94] [33m[WARNING]MBTCP : send failed (-1 of 13 bytes)[0m
+[  528.39] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  528.82] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 181, rejected 0)[0m
+[  529.10] ======== chaos #106 silent_hold_short
+[  535.88] ======== chaos #107 slow_bytes
+[  536.04] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  538.46] ======== chaos #108 pipeline_flood
+[  538.61] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  548.59] ======== chaos #109 truncated_header
+[  548.74] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  552.79] ======== chaos #110 truncated_header
+[  552.95] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  557.10] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  557.42] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 182, rejected 0)[0m
+[  557.65] ======== chaos #111 storm_rst
+[  557.89] ======== chaos #112 storm_rst
+[  558.20] ======== chaos #113 multi_connect
+[  569.43] ======== chaos #114 silent_hold_short
+[  575.12] ======== chaos #115 stall_mid
+[  577.83] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  578.22] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 183, rejected 0)[0m
+[  578.54] ======== chaos #116 stall_mid
+[  583.28] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  586.79] ======== chaos #117 multi_connect
+[  586.93] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  597.01] ======== chaos #118 storm_rst
+[  598.41] ======== chaos #119 abort_mid_response
+[  599.02] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  599.33] ======== chaos #120 multi_connect
+[  599.48] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  609.72] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  610.23] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 184, rejected 0)[0m
+[  610.53] ======== chaos #121 slow_bytes
+[  611.91] ======== chaos #122 storm_rst
+[  612.25] ======== chaos #123 stall_mid
+[  614.26] ======== chaos #124 multi_connect
+[  620.55] ======== chaos #125 slow_bytes
+[  621.83] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 185, rejected 0)[0m
+[  622.10] ======== chaos #126 pipeline_flood
+[  623.96] ======== chaos #127 garbage
+[  624.12] ======== chaos #128 abort_mid_response
+[  624.28] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  626.47] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  627.04] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  627.34] ======== chaos #129 abort_mid_response
+[  627.50] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  629.65] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  629.92] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  630.22] ======== chaos #130 slow_bytes
+[  630.53] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  630.53] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  634.70] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  635.03] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 186, rejected 0)[0m
+[  635.37] ======== chaos #131 silent_hold_short
+[  640.70] ======== chaos #132 len_huge
+[  640.86] ======== chaos #133 slow_bytes
+[  641.01] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  641.42] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  643.70] ======== chaos #134 len_huge
+[  643.84] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  646.85] ======== chaos #135 garbage
+[  647.16] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  647.16] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  647.63] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 187, rejected 0)[0m
+[  647.87] ======== chaos #136 pipeline_flood
+[  658.04] ======== chaos #137 stall_mid
+[  658.20] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  658.94] ======== chaos #138 storm_rst
+[  659.24] ======== chaos #139 garbage
+[  659.40] ======== chaos #140 garbage
+[  659.55] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  661.70] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  662.04] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 188, rejected 0)[0m
+[  662.31] ======== chaos #141 truncated_header
+[  666.45] ======== chaos #142 multi_connect
+[  666.60] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  676.69] ======== chaos #143 garbage
+[  676.84] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  678.85] ======== chaos #144 garbage
+[  679.00] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  681.00] ======== chaos #145 len_huge
+[  681.15] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  682.24] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 189, rejected 0)[0m
+[  682.47] ======== chaos #146 garbage
+[  682.62] ======== chaos #147 len_huge
+[  682.77] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  685.77] ======== chaos #148 pipeline_flood
+[  685.91] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  689.81] ======== chaos #149 multi_connect
+[  696.11] ======== chaos #150 silent_hold_short
+[  699.84] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 190, rejected 0)[0m
+[  700.15] ======== chaos #151 abort_mid_response
+[  700.82] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  701.11] ======== chaos #152 multi_connect
+[  701.27] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  711.30] ======== chaos #153 abort_mid_response
+[  711.45] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  712.31] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  712.62] ======== chaos #154 truncated_header
+[  712.76] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  717.91] ======== chaos #155 len_huge
+[  718.23] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  718.23] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  718.65] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 191, rejected 0)[0m
+[  718.94] ======== chaos #156 rst_after_request
+[  719.14] ======== chaos #157 silent_hold_short
+[  719.28] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  728.32] ======== chaos #158 rst_after_request
+[  728.53] ======== chaos #159 abort_mid_response
+[  729.45] [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  729.75] ======== chaos #160 stall_mid
+[  729.90] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  731.21] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  736.96] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  737.45] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 192, rejected 0)[0m
+[  737.67] ======== chaos #161 len_huge
+[  742.41] ======== chaos #162 len_huge
+[  742.55] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  745.56] ======== chaos #163 rst_after_request
+[  745.71] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  746.09] [33m[WARNING]MBTCP : send failed (-1 of 13 bytes)[0m
+[  746.39] ======== chaos #164 storm_rst
+[  746.54] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  750.44] ======== chaos #165 storm_rst
+[  750.59] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  751.25] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 193, rejected 0)[0m
+[  751.50] ======== chaos #166 len_huge
+[  751.65] ======== chaos #167 pipeline_flood
+[  751.81] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  761.79] ======== chaos #168 rst_after_request
+[  761.94] [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  762.00] ======== chaos #169 slow_bytes
+[  762.78] ======== chaos #170 silent_hold_short
+[  770.85] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 194, rejected 0)[0m
+[  771.43] ======== L4 soak
+[  802.84] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 195, rejected 0)[0m
+[  833.46] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 196, rejected 0)[0m
+[  863.84] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 197, rejected 0)[0m
+[  894.24] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 198, rejected 0)[0m
+[  924.85] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 199, rejected 0)[0m
+[  955.45] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 200, rejected 0)[0m
+[  985.85] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 201, rejected 0)[0m
+[ 1016.46] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 202, rejected 0)[0m
+[ 1046.66] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 203, rejected 0)[0m
+[ 1077.26] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 204, rejected 0)[0m
+[ 1107.46] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 205, rejected 0)[0m
+[ 1138.05] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 206, rejected 0)[0m
+[ 1170.46] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 207, rejected 0)[0m
+[ 1199.07] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 208, rejected 0)[0m
+[ 1229.46] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 209, rejected 0)[0m
+[ 1260.07] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 210, rejected 0)[0m
+[ 1290.46] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 211, rejected 0)[0m
+[ 1321.07] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 212, rejected 0)[0m
+[ 1351.67] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 213, rejected 0)[0m
+[ 1372.47] [32m[INFO]PLC_MQTT_SUB : block 0: message APPLIED (applied 214, rejected 0)[0m

@@ -36,6 +36,7 @@ Luu y: mat goi that / jitter that o tang Wi-Fi KHONG gia lap duoc tu PC. Xem pha
 """
 import argparse
 import collections
+import json
 import os
 import random
 import socket
@@ -288,11 +289,13 @@ class MqttProbe:
         t = time.time()
         self.client.publish(self.args.mqtt_cmd_topic, payload, qos=self.args.mqtt_qos)
         end = t + timeout
-        exp = self.args.mqtt_expect
+        exp = self.args.mqtt_expect.replace("{n}", str(self.n)) if self.args.mqtt_expect else None
+        # So khop bo qua khoang trang: {"seq": 11} == {"seq":11}
+        exp_b = b"".join(exp.encode().split()) if exp else b""
         while time.time() < end:
             with self.lock:
                 for ts, p in self.msgs:
-                    if not exp or exp.encode() in p:
+                    if not exp or exp_b in b"".join(bytes(p).split()):
                         return ts - t
             time.sleep(0.05)
         return None
@@ -986,7 +989,7 @@ def main():
     m.add_argument("--mqtt-cmd-topic")
     m.add_argument("--mqtt-cmd-payload", default="{}", help="co the chua {n} = so thu tu")
     m.add_argument("--mqtt-resp-topic")
-    m.add_argument("--mqtt-expect", help="chuoi phai co trong phan hoi (mac dinh: bat ky)")
+    m.add_argument("--mqtt-expect", help="chuoi phai co trong phan hoi, co the chua {n} (mac dinh: bat ky)")
     m.add_argument("--mqtt-timeout", type=float, default=5.0, help="cho phan hoi moi lan thu")
     m.add_argument("--mqtt-wait", type=float, default=20.0, help="cho toi da sau moi kich ban truoc khi FAIL")
     m.add_argument("--mqtt-slow", type=float, default=8.0, help="hoi phuc MQTT > giay nay = WARN")
@@ -996,6 +999,14 @@ def main():
     u.add_argument("--serial", help="cong COM log cua board, vd COM7 hoac /dev/ttyUSB0")
     u.add_argument("--baud", type=int, default=115200)
     args = ap.parse_args()
+    if args.mqtt_cmd_payload and args.mqtt_cmd_payload.lstrip().startswith("{"):
+        try:
+            json.loads(args.mqtt_cmd_payload.replace("{n}", "1"))
+        except ValueError:
+            ap.error("--mqtt-cmd-payload khong phai JSON hop le: %r. "
+                     "Neu dung Windows PowerShell 5.1, dau \" bi xoa: viet "
+                     "'{\\\"seq\\\":{n}}' hoac dung --%% sau ten script."
+                     % args.mqtt_cmd_payload)
 
     S = scenarios()
     if args.list:

@@ -1,0 +1,281 @@
+[    0.06] mbtcp_stress -> 192.168.110.109:5020 unit 1   (log: mbtcp_test_192.168.110.109_20261205_163207.log)  seed=12345
+[    0.06] CHI DOC (FC03). Khong ghi thanh ghi, khong nap rule.
+[    0.08] UART: ghi log board vao mbtcp_test_192.168.110.109_20261205_163207.device.log
+[    1.10] ---- L1 latency
+[   12.50] PASS L1 latency                    n=100 loi=0 min=87 avg=104 p95=106 max=111 ms (doc 96 thanh ghi)
+[   12.50] ---- L1 status_snapshot
+[   12.70] INFO L1 status_snapshot            0x2E54[12]=0001 0000 0000 042C 0000 7763 0000 0000 0000 0000 0000 0000  0x2EE1[2]=0002 0000
+[   12.70] ---- L2 illegal_function
+[   13.85] INFO L2 illegal_function           exception 0x01  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 042E 0000 777D 0000 0000 0000 0000 0000 0000
+[   13.85] ---- L2 quantity_zero
+[   15.02] INFO L2 quantity_zero              exception 0x03  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0430 0000 7797 0000 0000 0000 0000 0000 0000
+[   15.02] ---- L2 quantity_126
+[   16.23] INFO L2 quantity_126               exception 0x03  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0433 0000 77BE 0000 0000 0000 0000 0000 0000
+[   16.23] ---- L2 address_out_of_range
+[   17.44] INFO L2 address_out_of_range       exception 0x02  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0435 0000 77D8 0000 0000 0000 0000 0000 0000
+[   17.44] ---- L2 bad_protocol_id
+[   17.76] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   21.55] INFO L2 bad_protocol_id            board dong ket noi
+[   21.56] ---- L2 wrong_unit_id
+[   21.80] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   22.82] INFO L2 wrong_unit_id              tra loi binh thuong (6 B)  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 043C 0000 7833 0000 0000 0000 0000 0000 0000
+[   22.82] ---- L2 length_too_short
+[   23.14] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   26.87] INFO L2 length_too_short           board dong ket noi
+[   26.87] ---- L2 length_huge
+[   27.20] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   27.20] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   30.90] INFO L2 length_huge                board dong ket noi
+[   30.90] ---- L2 garbage_64
+[   31.22] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   31.22] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   34.86] INFO L2 garbage_64                 board dong ket noi
+[   34.86] ---- L2 truncated_header
+[   35.12] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   37.16] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   40.85] INFO L2 truncated_header           board dong ket noi
+[   40.85] ---- L2 truncated_pdu
+[   41.13] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   43.18] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   46.86] INFO L2 truncated_pdu              board dong ket noi
+[   46.86] ---- L2 two_frames_one_segment
+[   47.13] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   48.24] PASS L2 two_frames_one_segment     2 khung trong 1 goi TCP: nhan 2/2 phan hoi  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 045C 0000 79E8 0000 0000 0000 0000 0000 0000
+[   48.24] ---- L2 trailing_garbage
+[   49.16] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   52.90] INFO L2 trailing_garbage           phan hoi dau OK
+[   52.90] ---- L3 rst_after_request
+[   53.21] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   53.21] DEVICE> [33m[WARNING]MBTCP : accept failed (-1): retrying with a growing delay[0m
+[   53.71] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   54.68] PASS L3 rst_after_request          30 lan gui roi RST khong doc; connect loi 0  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0464 0000 7A58 0000 0000 0000 0000 0000 0000
+[   54.68] ---- L3 half_close
+[   55.84] INFO L3 half_close                 nua dong: closed by device  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0466 0000 7A74 0000 0000 0000 0000 0000 0000
+[   55.84] ---- L3 storm_graceful
+[   60.90] PASS L3 storm_graceful             30 connect-doc-dong: dung 30, loi 0, 3.9 s  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 046D 0000 7AD6 0000 0000 0000 0000 0000 0000
+[   60.90] ---- L3 storm_rst
+[   62.85] PASS L3 storm_rst                  30 connect roi RST ngay (khong gui gi); connect loi 0  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 046F 0000 7AF2 0000 0000 0000 0000 0000 0000
+[   62.85] ---- L3 multi_connect
+[   70.65] INFO L3 multi_connect              mo 4 ket noi dong thoi (bi tu choi 2), duoc phuc vu 1  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0478 0000 7B70 0000 0000 0000 0000 0000 0000
+[   70.65] ---- L3 pipeline_flood
+[   81.84] PASS L3 pipeline_flood             gui 100 yeu cau lien tiep khong doi, nhan 100 phan hoi, 10.1 s  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0485 0000 7C26 0000 0000 0000 0000 0000 0000
+[   81.84] ---- L3 slow_bytes_fast
+[   84.54] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   88.32] INFO L3 slow_bytes_fast            goi tung byte moi 0.20 s: [WinError 10053] An established connection was aborted by the software in your host machine
+[   88.32] ---- L3 slow_bytes_1s
+[   88.57] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   92.59] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[   96.48] FAIL L3 slow_bytes_1s              ngoai le: ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in your host machine
+[   96.48] ---- L3 stall_mid_frame
+[   96.74] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  100.75] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  104.48] INFO L3 stall_mid_frame            dung giua khung 4.0 s: closed by device
+[  104.48] ---- L3 abort_mid_response
+[  104.74] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  106.65] PASS L3 abort_mid_response         10 lan: gui 10 yeu cau, doc 5 byte roi RST giua luc board dang tra loi  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 04A1 0000 7DAE 0000 0000 0000 0000 0000 0000
+[  106.65] ---- L3 proxy_impair
+[  113.05] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  113.32] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  113.67] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  113.94] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  114.35] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  114.70] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  115.02] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  124.21] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  128.56] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  128.99] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  129.40] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  129.75] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  130.07] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  132.42] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  132.79] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  137.63] FAIL L3 proxy_impair               qua proxy xau: dung 46, loi 8, tre max 2331 ms  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 04C2 0000 7F7C 0000 0000 0000 0000 0000 0000
+[  137.63] ---- L3 silent_hold
+[  169.46] WARN L3 silent_hold                client B vao duoc sau 30.8 s trong luc client A im lang (idle timeout board = 60 s)  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 04E2 0000 813C 0000 0000 0000 0000 0000 0000
+[  169.46] ---- L4 chaos
+[  181.46] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  181.87] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  184.30] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  187.46] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  202.14] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  212.32] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  213.32] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  215.49] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  215.74] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  216.19] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  218.47] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  218.47] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  220.63] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  224.86] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  225.54] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  225.54] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  225.54] DEVICE> [33m[WARNING]MBTCP : accept failed (-1): retrying with a growing delay[0m
+[  226.04] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  226.51] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  226.96] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  230.02] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  234.33] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  234.88] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  244.55] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  244.55] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  255.58] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  265.11] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  266.18] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  271.92] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  274.03] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  281.19] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  281.19] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  283.72] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  285.87] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  290.67] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  291.28] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  291.28] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  309.10] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  309.10] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  309.66] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  310.16] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  314.48] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  314.48] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  331.19] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  335.45] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  347.05] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  347.05] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  358.20] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  358.20] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  360.56] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  360.56] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  360.56] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  362.77] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  378.50] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  387.51] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  387.51] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  391.45] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  392.62] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  396.68] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  408.29] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  408.74] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  418.87] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  421.26] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  425.41] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  426.41] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  436.82] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  436.82] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  438.98] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  439.24] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  439.70] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  443.59] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  452.74] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  459.04] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  464.64] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  467.55] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  472.78] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  472.78] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  472.78] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  477.77] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  495.59] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  495.59] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  511.39] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  513.68] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  517.29] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  527.94] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 13 bytes)[0m
+[  528.39] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  536.04] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  538.61] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  548.74] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  552.95] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  557.10] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  577.83] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  583.28] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  586.93] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  599.02] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  599.48] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  609.72] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  624.28] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  626.47] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  627.04] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  627.50] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  629.65] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  629.92] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  630.53] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  630.53] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  634.70] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  641.01] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  641.42] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  643.85] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  647.16] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  647.16] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  658.20] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  659.55] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  661.70] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  666.60] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  676.84] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  679.00] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  681.15] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  682.77] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  685.91] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  700.82] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  701.27] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  711.45] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  712.31] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  712.76] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  718.23] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  718.23] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  719.28] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  729.45] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 201 bytes)[0m
+[  729.90] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  731.21] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  736.81]    chaos #160 stall_mid: hoi phuc cham 5.7 s
+[  736.96] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  742.55] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  745.71] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  746.09] DEVICE> [33m[WARNING]MBTCP : send failed (-1 of 13 bytes)[0m
+[  746.54] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  750.59] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  751.81] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  761.94] DEVICE> [32m[INFO]MBTCP : calling accept: data on link 0, listener 0[0m
+[  771.43] WARN L4 chaos                      170 hanh dong ngau nhien (seed=12345), hoi phuc max 5.7 s; cham: stall_mid:5.7s  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 0761 0000 A42E 0000 0000 0000 0000 0000 0000
+[  771.43] ---- L4 soak
+[ 1038.37]    soak: loi doc #1: timed out
+[ 1082.73]    soak: loi doc #2: timed out
+[ 1117.18]    soak: loi doc #3: timed out
+[ 1128.22]    soak: loi doc #4: timed out
+[ 1152.26]    soak: loi doc #5: timed out
+[ 1168.37]    soak: loi doc #6: timed out
+[ 1174.74]    soak: loi doc #7: timed out
+[ 1180.46]    soak: loi doc #8: timed out
+[ 1371.96] FAIL L4 soak                       503 lan doc, loi 8, ket noi lai 33, tre max 110 ms; MQTT 0/19 loi  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 0000 0000 09CF 0000 C632 0000 0000 0000 0000 0000 0000
+[ 1372.72] PASS L0 final_mqtt_check           MQTT phan hoi sau 0.8 s
+[ 1372.81] PASS L0 final_modbus_check         Modbus tra loi sau 0.1 s
+[ 1373.71] ==============================================================================
+[ 1373.71] PASS L1 latency                    
+[ 1373.71] INFO L1 status_snapshot            
+[ 1373.71] INFO L2 illegal_function           
+[ 1373.71] INFO L2 quantity_zero              
+[ 1373.71] INFO L2 quantity_126               
+[ 1373.71] INFO L2 address_out_of_range       
+[ 1373.71] INFO L2 bad_protocol_id            
+[ 1373.71] INFO L2 wrong_unit_id              
+[ 1373.71] INFO L2 length_too_short           
+[ 1373.71] INFO L2 length_huge                
+[ 1373.71] INFO L2 garbage_64                 
+[ 1373.71] INFO L2 truncated_header           
+[ 1373.71] INFO L2 truncated_pdu              
+[ 1373.71] PASS L2 two_frames_one_segment     
+[ 1373.71] INFO L2 trailing_garbage           
+[ 1373.71] PASS L3 rst_after_request          
+[ 1373.71] INFO L3 half_close                 
+[ 1373.71] PASS L3 storm_graceful             
+[ 1373.71] PASS L3 storm_rst                  
+[ 1373.71] INFO L3 multi_connect              
+[ 1373.71] PASS L3 pipeline_flood             
+[ 1373.71] INFO L3 slow_bytes_fast            
+[ 1373.71] FAIL L3 slow_bytes_1s              ngoai le: ConnectionAbortedError: [WinError 10053] An established connection was aborted by the software in yo
+[ 1373.71] INFO L3 stall_mid_frame            
+[ 1373.71] PASS L3 abort_mid_response         
+[ 1373.71] FAIL L3 proxy_impair               qua proxy xau: dung 46, loi 8, tre max 2331 ms  | thanh ghi trang thai DOI so voi luc dau: 0x2E54[12]=0001 000
+[ 1373.71] WARN L3 silent_hold                client B vao duoc sau 30.8 s trong luc client A im lang (idle timeout board = 60 s)  | thanh ghi trang thai DO
+[ 1373.71] WARN L4 chaos                      170 hanh dong ngau nhien (seed=12345), hoi phuc max 5.7 s; cham: stall_mid:5.7s  | thanh ghi trang thai DOI so
+[ 1373.71] FAIL L4 soak                       503 lan doc, loi 8, ket noi lai 33, tre max 110 ms; MQTT 0/19 loi  | thanh ghi trang thai DOI so voi luc dau: 
+[ 1373.71] PASS L0 final_mqtt_check           
+[ 1373.71] PASS L0 final_modbus_check         
+[ 1373.71] TONG: PASS 9  INFO 17  WARN 2  FAIL 3
