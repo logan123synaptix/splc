@@ -187,7 +187,7 @@ Khi truyền qua **USB-CDC / RS-485** hoặc **Modbus TCP** có nhiều thiết 
 ### 5.3. Nguyên Tắc Nonce, Bộ Đếm Độc Lập & Timing Budget
 - **Nonce Invariant:** `Nonce (12B) = session_id (4B) || packet_counter (8B)`. Không bao giờ tái sử dụng cặp `(SessionKey, Nonce)`. Khi `packet_counter` tiệm cận giới hạn hoặc đổi phiên, bắt buộc Re-keying.
 - **Hai Bộ Đếm Độc Lập Theo Chiều Truyền:** Mỗi phiên duy trì 2 bộ đếm `UINT64` tách biệt bắt đầu từ `0`:
-  - Chiều `App -> MCU`: App tăng `tx_counter` sau mỗi frame gửi đi (`0, 1, 2, ...`); MCU kiểm tra `packet_counter == mcu_rx_expected_counter` (chống Replay) rồi tăng `mcu_rx_expected_counter`.
+  - Chiều `App -> MCU`: App tăng `tx_counter` sau mỗi frame gửi đi (`0, 1, 2, ...`); MCU chấp nhận khung khi `packet_counter >= mcu_rx_expected_counter` và tag Poly1305 hợp lệ, rồi đặt `mcu_rx_expected_counter = packet_counter + 1`; khung có `packet_counter` nhỏ hơn bị từ chối (chống Replay).
   - Chiều `MCU -> App`: MCU dùng `mcu_tx_counter` riêng (`0, 1, 2, ...`); App kiểm tra đối xứng tương tự.
 - **Timing Budget (115200 bps / TCP — STM32H523CCU6):**
   - Thời gian Handshake ECDH+ECDSA phần mềm (`micro-ecc` trên Cortex-M33): ước lượng $\sim 150\text{–}800\text{ms}$ (**Timeout IDE tối thiểu: `2,500 ms`** cho `SubFC 0x01`, `450 ms` cho các gói Data `SubFC 0x03`).
@@ -414,14 +414,14 @@ Các nhóm phát triển (Native C++, C# Protocol, STM32 Firmware) sử dụng b
 
 ### 8.2. Vector 2 — Đóng Gói Khung `SPLC_SecureFrame` (ChaCha20-Poly1305)
 - `Key (32B)`: `SessionKey` ở Vector 1 (`4C 7B 1D 29 ... 16 A6 46 9D`)
-- `Plaintext (Modbus RTU Read Holding 0x0820, Qty 1, 8 Bytes)`: `01 03 08 20 00 01 86 60`
+- `Plaintext (Modbus RTU Read Holding 0x0820, Qty 1, 8 Bytes)`: `01 03 08 20 00 01 87 A0`
 - `Header (AAD, 16 Bytes, LE)`: `53 58 08 00 78 56 34 12 00 00 00 00 00 00 00 00`
   - `magic_sof`: `53 58` (`0x5853`), `payload_len`: `08 00` (`8`), `session_id`: `78 56 34 12` (`0x12345678`), `packet_counter`: `0` (8B LE)
 - `Nonce (12 Bytes)`: `78 56 34 12 00 00 00 00 00 00 00 00` (`session_id || packet_counter`)
 - **Kết quả bắt buộc (`Total Wire Frame = 40 Bytes`):**
-  - `Ciphertext (8B)`: `B6 97 5E 8F 16 68 E8 8E`
-  - `Poly1305 Tag (16B)`: `DF 8E 59 D1 18 5C 2D 69 16 2A 8C 20 D1 0C 3F 2E`
-  - `Full 40B`: `53 58 08 00 78 56 34 12 00 00 00 00 00 00 00 00 B6 97 5E 8F 16 68 E8 8E DF 8E 59 D1 18 5C 2D 69 16 2A 8C 20 D1 0C 3F 2E`
+  - `Ciphertext (8B)`: `B6 97 5E 8F 16 68 E9 4E`
+  - `Poly1305 Tag (16B)`: `3E E3 24 F1 E0 13 36 6E A4 16 65 91 25 C6 B0 52`
+  - `Full 40B`: `53 58 08 00 78 56 34 12 00 00 00 00 00 00 00 00 B6 97 5E 8F 16 68 E9 4E 3E E3 24 F1 E0 13 36 6E A4 16 65 91 25 C6 B0 52`
 
 ### 8.3. Vector 3 — Tính `vendor_token` (HMAC-SHA256 Truncated 8B)
 - `VendorSecret (32B)`: `10 11 12 13 14 15 16 17 18 19 1A 1B 1C 1D 1E 1F 20 21 22 23 24 25 26 27 28 29 2A 2B 2C 2D 2E 2F`
