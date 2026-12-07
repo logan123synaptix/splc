@@ -90,3 +90,22 @@ Nếu có thông điệp lớn hơn N = 216 B, App có thể chia thành nhiều
 | Mục | Trạng thái |
 | :-- | :-- |
 | Giới hạn kích thước khung bảo mật qua TCP (A hay B) | chờ đội App xác nhận |
+| Số thứ tự và xử lý mất mảnh khi chia nhỏ thông điệp (mục 5.1) | chưa chốt |
+| Mật khẩu PLC (lệnh con `0x10..0x12`) | chưa chốt; giai đoạn 1 trả `0x06` |
+
+## 8. Đồng bộ ICD 15 (đề nghị đội App cập nhật)
+
+Bản ICD 15 phía firmware đã được chỉnh theo các điểm đã thống nhất. Đề nghị đội App cập nhật bản của mình và file header chung cho khớp:
+
+| # | Nội dung | Trạng thái |
+| :-: | :-- | :-- |
+| 1 | Vector 2: CRC16 của khung RTU gốc là `87 A0` (bản cũ ghi `86 60`); ciphertext `B6 97 5E 8F 16 68 E9 4E`, tag `3E E3 24 F1 E0 13 36 6E A4 16 65 91 25 C6 B0 52`. Đã tính lại bằng thư viện Python chuẩn; chưa kiểm trên thiết bị. | đã thống nhất |
+| 2 | Bộ đếm gói: MCU chấp nhận khi `packet_counter >=` giá trị mong đợi và tag hợp lệ, sau đó đặt giá trị mong đợi = `packet_counter + 1`. | đã thống nhất |
+| 3 | `vendor_token` = 8 byte đầu của HMAC-SHA256(khóa nhà sản xuất, `app_salt` ‖ `app_pubkey_xy`). Vector 3 khớp. | đã thống nhất |
+| 4 | Thời hạn chờ phía App: 2500 ms cho SubFC `0x01`, 450 ms cho SubFC `0x03`. | đã thống nhất |
+| 5 | Khung Modbus TCP (MBAP, không có CRC16) được mô tả riêng trong ICD 15. Giới hạn `M` cho SubFC `0x03` phụ thuộc kết quả mục 6, nên con số hiện ghi trong ICD là tạm. | chờ mục 6 |
+| 6 | Trên Modbus TCP, sau 3 lần sai `vendor_token` trong 10 giây, MCU từ chối kết nối trong 5 giây. Cách thực hiện do firmware chọn; chưa thử trên thiết bị. | đã thống nhất |
+| 7 | Giai đoạn 1: lệnh con `0x10..0x12` trả mã `0x06` (NOT_SUPPORTED). | đã thống nhất |
+| 8 | File header chung (`98`) là nguồn chuẩn cho struct và mã trạng thái; phần DTU được tách riêng. | đã thống nhất |
+
+Bản ICD phía App hiện chưa có các điểm 1, 2, 4, 5, 6, 7 (đã đối chiếu hai bản).
