@@ -46,8 +46,8 @@ extern "C" {
 
 /* --- Status Codes --- */
 #define SPLC_STATUS_OK                 0x00
-#define SPLC_STATUS_ERR_INVALID_TOKEN  0x01
-#define SPLC_STATUS_ERR_CRYPTO_BUSY    0x02
+#define SPLC_STATUS_ERR_INVALID_TOKEN  0x01  /**< Dành riêng, MCU phiên bản này không gửi (sai token -> Silent Drop) */
+#define SPLC_STATUS_ERR_CRYPTO_BUSY    0x02  /**< Dành riêng, MCU phiên bản này không gửi (non_os tính đồng bộ) */
 #define SPLC_STATUS_PASSWORD_REQUIRED  0x03
 #define SPLC_STATUS_ERR_BAD_LENGTH     0x04
 #define SPLC_STATUS_ERR_LOCKED_OUT     0x05
