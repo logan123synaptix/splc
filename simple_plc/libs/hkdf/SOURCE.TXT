@@ -1,0 +1,3 @@
+Source: https://github.com/winbond-secure-flash/hkdf
+Commit: 3565d5dc5e7a30278a88de24c6cdd994da4d73bf
+Unmodified. RFC 6234 reference code: keep the IETF Trust notices in each file.
