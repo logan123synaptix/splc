@@ -1,0 +1,181 @@
+# Makefile for building libuECC.a and running the standalone C tests.
+#
+# Examples:
+#   make
+#   make test
+#   make UECC_OPTIMIZATION_LEVEL=3 UECC_CONSTANT_TIME=1 test
+#   make CC=arm-none-eabi-gcc AR=arm-none-eabi-ar \
+#        CFLAGS="-mcpu=cortex-m4 -mthumb -Os" UECC_OPTIMIZATION_LEVEL=3
+
+CC        ?= cc
+AR        ?= ar
+ifeq ($(origin ARFLAGS), default)
+  ARFLAGS := rcs
+endif
+CFLAGS    ?= -O2 -Wall -Wextra
+BUILD_DIR ?= build
+
+UECC_DEFINES :=
+ifdef UECC_OPTIMIZATION_LEVEL
+  UECC_DEFINES += -DuECC_OPTIMIZATION_LEVEL=$(UECC_OPTIMIZATION_LEVEL)
+endif
+ifdef UECC_CONSTANT_TIME
+  UECC_DEFINES += -DuECC_CONSTANT_TIME=$(UECC_CONSTANT_TIME)
+endif
+ifdef UECC_CACHE_SAFE
+  UECC_DEFINES += -DuECC_CACHE_SAFE=$(UECC_CACHE_SAFE)
+endif
+ifdef UECC_SUPPORT_COMPRESSED_POINT
+  UECC_DEFINES += -DuECC_SUPPORT_COMPRESSED_POINT=$(UECC_SUPPORT_COMPRESSED_POINT)
+endif
+ifdef UECC_SUPPORT_RECOVER_PUBKEY
+  UECC_DEFINES += -DuECC_SUPPORT_RECOVER_PUBKEY=$(UECC_SUPPORT_RECOVER_PUBKEY)
+endif
+ifdef UECC_SUPPORT_NORMALIZE_SIGNATURE
+  UECC_DEFINES += -DuECC_SUPPORT_NORMALIZE_SIGNATURE=$(UECC_SUPPORT_NORMALIZE_SIGNATURE)
+endif
+ifdef UECC_RFC6979_CONFORMANT
+  UECC_DEFINES += -DuECC_RFC6979_CONFORMANT=$(UECC_RFC6979_CONFORMANT)
+endif
+ifdef UECC_ENABLE_VLI_API
+  UECC_DEFINES += -DuECC_ENABLE_VLI_API=$(UECC_ENABLE_VLI_API)
+endif
+ifdef UECC_SECP256K1_GLV
+  UECC_DEFINES += -DuECC_SECP256K1_GLV=$(UECC_SECP256K1_GLV)
+endif
+ifdef UECC_SECP256K1_GLV_ECDH
+  UECC_DEFINES += -DuECC_SECP256K1_GLV_ECDH=$(UECC_SECP256K1_GLV_ECDH)
+endif
+ifdef UECC_SUPPORTS_SECP160R1
+  UECC_DEFINES += -DuECC_SUPPORTS_secp160r1=$(UECC_SUPPORTS_SECP160R1)
+endif
+ifdef UECC_SUPPORTS_SECP192R1
+  UECC_DEFINES += -DuECC_SUPPORTS_secp192r1=$(UECC_SUPPORTS_SECP192R1)
+endif
+ifdef UECC_SUPPORTS_SECP224R1
+  UECC_DEFINES += -DuECC_SUPPORTS_secp224r1=$(UECC_SUPPORTS_SECP224R1)
+endif
+ifdef UECC_SUPPORTS_SECP256R1
+  UECC_DEFINES += -DuECC_SUPPORTS_secp256r1=$(UECC_SUPPORTS_SECP256R1)
+endif
+ifdef UECC_SUPPORTS_SECP256K1
+  UECC_DEFINES += -DuECC_SUPPORTS_secp256k1=$(UECC_SUPPORTS_SECP256K1)
+endif
+ifdef UECC_SUPPORTS_SECP384R1
+  UECC_DEFINES += -DuECC_SUPPORTS_secp384r1=$(UECC_SUPPORTS_SECP384R1)
+endif
+ifdef UECC_SUPPORTS_BRAINPOOLP256R1
+  UECC_DEFINES += -DuECC_SUPPORTS_brainpoolP256r1=$(UECC_SUPPORTS_BRAINPOOLP256R1)
+endif
+ifdef UECC_SUPPORTS_BRAINPOOLP384R1
+  UECC_DEFINES += -DuECC_SUPPORTS_brainpoolP384r1=$(UECC_SUPPORTS_BRAINPOOLP384R1)
+endif
+ifdef UECC_SUPPORTS_X25519
+  UECC_DEFINES += -DuECC_SUPPORTS_x25519=$(UECC_SUPPORTS_X25519)
+endif
+ifdef UECC_SUPPORTS_ED25519
+  UECC_DEFINES += -DuECC_SUPPORTS_ed25519=$(UECC_SUPPORTS_ED25519)
+endif
+ifdef UECC_SUPPORT_ED25519_CONTEXT
+  UECC_DEFINES += -DuECC_SUPPORT_ED25519_CONTEXT=$(UECC_SUPPORT_ED25519_CONTEXT)
+endif
+ifdef UECC_ED25519_BUILTIN_SHA512
+  UECC_DEFINES += -DuECC_ED25519_BUILTIN_SHA512=$(UECC_ED25519_BUILTIN_SHA512)
+endif
+ifdef UECC_SHA512_CTX_SIZE
+  UECC_DEFINES += -DuECC_SHA512_CTX_SIZE=$(UECC_SHA512_CTX_SIZE)
+endif
+ifdef UECC_SUPPORTS_ECDSA
+  UECC_DEFINES += -DuECC_SUPPORTS_ECDSA=$(UECC_SUPPORTS_ECDSA)
+endif
+ifdef UECC_SUPPORTS_SHA256
+  UECC_DEFINES += -DuECC_SUPPORTS_SHA256=$(UECC_SUPPORTS_SHA256)
+endif
+ifdef UECC_SUPPORTS_SHA512
+  UECC_DEFINES += -DuECC_SUPPORTS_SHA512=$(UECC_SUPPORTS_SHA512)
+endif
+ifdef UECC_PLATFORM
+  UECC_DEFINES += -DuECC_PLATFORM=$(UECC_PLATFORM)
+endif
+ifdef UECC_WORD_SIZE
+  UECC_DEFINES += -DuECC_WORD_SIZE=$(UECC_WORD_SIZE)
+endif
+
+ALL_CFLAGS := -std=gnu99 -I. $(CFLAGS) $(UECC_DEFINES) $(CPPFLAGS)
+ifeq ($(OS),Windows_NT)
+  LDLIBS += -lbcrypt
+endif
+
+LIB  := $(BUILD_DIR)/libuECC.a
+OBJ  := $(BUILD_DIR)/uECC.o
+DEPS := uECC.c $(wildcard *.h *.inc)
+
+_UECC_HAS_WEIERSTRASS := 1
+ifeq ($(UECC_SUPPORTS_SECP160R1)-$(UECC_SUPPORTS_SECP192R1)-$(UECC_SUPPORTS_SECP224R1)-$(UECC_SUPPORTS_SECP256R1)-$(UECC_SUPPORTS_SECP256K1),0-0-0-0-0)
+  ifeq ($(filter-out 0,$(UECC_SUPPORTS_SECP384R1) $(UECC_SUPPORTS_BRAINPOOLP256R1) $(UECC_SUPPORTS_BRAINPOOLP384R1)),)
+    _UECC_HAS_WEIERSTRASS := 0
+  endif
+endif
+
+TESTS :=
+ifeq ($(_UECC_HAS_WEIERSTRASS),1)
+  TESTS += public_key_test_vectors test_ecdh test_compute test_exact_buffers test_rng_requirement test_pubkey_validation
+  ifneq ($(UECC_SUPPORTS_ECDSA),0)
+    TESTS += ecdsa_test_vectors test_ecdsa test_rfc6979 test_sign_r_mod_n
+    ifneq ($(filter-out 0,$(UECC_SUPPORT_RECOVER_PUBKEY) $(UECC_SUPPORT_NORMALIZE_SIGNATURE)),)
+      TESTS += test_recovery
+    endif
+  endif
+  ifneq ($(UECC_SUPPORT_COMPRESSED_POINT),0)
+    TESTS += test_compress
+  endif
+  ifneq ($(filter-out 0,$(UECC_ENABLE_VLI_API)),)
+    TESTS += test_point_add test_mmod_fast
+  endif
+endif
+ifneq ($(filter-out 0,$(UECC_ENABLE_VLI_API)),)
+  TESTS += test_vli_api
+endif
+ifneq ($(filter-out 0,$(UECC_SUPPORTS_X25519)),)
+  TESTS += test_x25519
+endif
+ifneq ($(filter-out 0,$(UECC_SUPPORTS_ED25519)),)
+  ifneq ($(UECC_ED25519_BUILTIN_SHA512),0)
+    TESTS += test_ed25519
+  endif
+endif
+ifneq ($(filter-out 0,$(UECC_SUPPORTS_SHA256) $(UECC_SUPPORTS_SHA512)),)
+  TESTS += test_hash
+endif
+TEST_BINS := $(addprefix $(BUILD_DIR)/test/,$(TESTS))
+
+.PHONY: all test simulators clean
+
+all: $(LIB)
+
+$(OBJ): $(DEPS) | $(BUILD_DIR)
+	$(CC) $(ALL_CFLAGS) -c uECC.c -o $@
+
+$(LIB): $(OBJ)
+	$(AR) $(ARFLAGS) $@ $<
+
+$(BUILD_DIR)/test/test_sign_r_mod_n: test/test_sign_r_mod_n.c $(DEPS) | $(BUILD_DIR)/test
+	$(CC) $(ALL_CFLAGS) $< $(LDFLAGS) $(LDLIBS) -o $@
+
+$(BUILD_DIR)/test/%: test/%.c $(LIB) | $(BUILD_DIR)/test
+	$(CC) $(ALL_CFLAGS) $< $(LIB) $(LDFLAGS) $(LDLIBS) -o $@
+
+$(BUILD_DIR) $(BUILD_DIR)/test:
+	mkdir -p $@
+
+test: $(TEST_BINS)
+	@for bin in $(TEST_BINS); do \
+		echo "=== Running $$bin ==="; \
+		"$$bin" || exit 1; \
+	done
+
+simulators:
+	$(MAKE) -C test/simulators
+
+clean:
+	rm -rf $(BUILD_DIR)
