@@ -11,20 +11,30 @@ INC = [os.path.join(ROOT, p) for p in (
 FAIL = 0
 
 def build(tmp, defs):
+    """Two steps (compile, then link) so a failure says which one. On failure gcc is re-run with its
+    output going straight to the console, in case capturing it hides the message."""
+    obj = os.path.join(tmp, "t.o")
     exe = os.path.join(tmp, "t.exe")
     src = os.path.join(ROOT, "test", "flash_layout_host.c")
     if not os.path.isfile(src):
         return None, "missing file: %s" % src
-    cmd = ["gcc", "-std=c11", "-I" + tmp] + ["-I" + i for i in INC] + ["-D" + d for d in defs] + \
-          [src, "-o", exe]
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True)
-    except FileNotFoundError:
-        return None, "gcc not found in PATH (install MinGW/MSYS2 gcc or run in WSL)"
-    if r.returncode == 0:
-        return exe, ""
-    msg = (r.stderr or r.stdout or "").strip() or "(gcc printed nothing)"
-    return None, "gcc exit code %d\ncommand: %s\n%s" % (r.returncode, " ".join(cmd), msg)
+    base = ["gcc", "-std=c11", "-I" + tmp] + ["-I" + i for i in INC] + ["-D" + d for d in defs]
+    steps = (("compile", base + ["-c", src, "-o", obj]), ("link", ["gcc", obj, "-o", exe]))
+    for what, cmd in steps:
+        try:
+            r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            return None, "gcc not found in PATH (install MinGW/MSYS2 gcc or run in WSL)"
+        if r.returncode != 0:
+            msg = (r.stderr or r.stdout or "").strip() or "(gcc printed nothing; re-running it on the console:)"
+            if not (r.stderr or r.stdout).strip():
+                print("        [%s step failed, exit code %d] %s" % (what, r.returncode, msg))
+                print("        command: " + " ".join(cmd))
+                sys.stdout.flush()
+                subprocess.run(cmd)
+                msg = "(see the console output above)"
+            return None, "%s step failed, gcc exit code %d\n%s" % (what, r.returncode, msg)
+    return exe, ""
 
 def check(name, ok, extra=""):
     global FAIL
