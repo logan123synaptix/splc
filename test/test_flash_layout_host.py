@@ -2,7 +2,7 @@
 """Host test of simple_plc/platforms/stm32/stm32h5/flash_define/splc_flash_define.h.
 Compiles test/flash_layout_host.c with gcc (a fake stm32h5xx_hal.h gives FLASH_BASE) and checks
 the addresses and the _Static_asserts. No ARM toolchain. Replaces the stale check_flash_layout.py."""
-import os, subprocess, sys, tempfile
+import os, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INC = [os.path.join(ROOT, p) for p in (
@@ -18,20 +18,28 @@ def build(tmp, defs):
     src = os.path.join(ROOT, "test", "flash_layout_host.c")
     if not os.path.isfile(src):
         return None, "missing file: %s" % src
+    # Put gcc's own directory first on PATH for the gcc child processes only. On Windows (MSYS2) cc1.exe
+    # can load a same-named DLL from another tool's folder and die silently (exit 0xC0000139).
+    env = os.environ.copy()
+    gcc_path = shutil.which("gcc")
+    if gcc_path:
+        env["PATH"] = os.path.dirname(gcc_path) + os.pathsep + env.get("PATH", "")
     base = ["gcc", "-std=c11", "-I" + tmp] + ["-I" + i for i in INC] + ["-D" + d for d in defs]
     steps = (("compile", base + ["-c", src, "-o", obj]), ("link", ["gcc", obj, "-o", exe]))
     for what, cmd in steps:
         try:
-            r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace")
+            r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace", env=env)
         except FileNotFoundError:
             return None, "gcc not found in PATH (install MinGW/MSYS2 gcc or run in WSL)"
         if r.returncode != 0:
             msg = (r.stderr or r.stdout or "").strip() or "(gcc printed nothing; re-running it on the console:)"
+            if r.returncode >= 0xC0000000 or r.returncode < 0:
+                msg += "\n(exit code looks like a Windows crash: a DLL problem in gcc itself, not in the code under test)"
             if not (r.stderr or r.stdout).strip():
                 print("        [%s step failed, exit code %d] %s" % (what, r.returncode, msg))
                 print("        command: " + " ".join(cmd))
                 sys.stdout.flush()
-                subprocess.run(cmd)
+                subprocess.run(cmd, env=env)
                 msg = "(see the console output above)"
             return None, "%s step failed, gcc exit code %d\n%s" % (what, r.returncode, msg)
     return exe, ""
