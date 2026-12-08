@@ -71,9 +71,10 @@
  * only number a product has to state to place them (platforms/<family>/<chip>/
  * flash_define; the layout is in docs/SPLC_Flash_Layout_Design.md). The sector
  * size is a property of the chip family, not an option. The firmware image
- * must stay below the data area: set the linker's FLASH LENGTH to at most
- * SPLC_FLASH_DATA_LOW_ADDR - FLASH_BASE (splc_flash_define.h; 0x34000 = 208 KB
- * on a 256 KB chip with the three NUM options below at 1). */
+ * must stay below the Security sector, which sits directly under the data area:
+ * set the linker's FLASH LENGTH to at most SPLC_FLASH_FIRMWARE_LIMIT_ADDR -
+ * FLASH_BASE (splc_flash_define.h; 0x32000 = 200 KB on a 256 KB chip with the
+ * NUM options below at 1). */
 #ifndef SPLC_FLASH_SIZE_KB
 #define SPLC_FLASH_SIZE_KB               256
 #endif

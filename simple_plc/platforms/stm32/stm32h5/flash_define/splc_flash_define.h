@@ -58,18 +58,25 @@
  *
  *   Rule            0x0803E000     Cert store      0x08036000
  *   Payload         0x0803C000     Config          0x08034000
- *   Retain          0x0803A000     Firmware        0x08000000 .. 0x08033FFF (208 KB)
- *   Retain backup   0x08038000
+ *   Retain          0x0803A000     Security        0x08032000  (NOT a data region, see below)
+ *   Retain backup   0x08038000     Firmware        0x08000000 .. 0x08031FFF (200 KB)
  *
  * MIGRATION from layout v2 (Rule A/B + Payload/backup): only the Rule region keeps
  * its address (0x0803E000); the old Rule B, Payload, Retain and cert sectors now
  * belong to other regions. A board holding the old layout must be erased (erase
  * full chip) before it runs this one -- there is no migration.
  *
- * The firmware image (.text/.data) must stay below SPLC_FLASH_DATA_LOW_ADDR (the
- * Config region, the lowest one): set the linker's FLASH LENGTH to
- * SPLC_FLASH_DATA_LOW_ADDR - FLASH_BASE at most (208 KB on a 256 KB chip). A host
- * that keeps its own store below it must stay clear of it.
+ * The firmware image (.text/.data) must stay below SPLC_FLASH_FIRMWARE_LIMIT_ADDR (the
+ * Security sector, which sits directly below Config): set the linker's FLASH LENGTH to
+ * SPLC_FLASH_FIRMWARE_LIMIT_ADDR - FLASH_BASE at most (200 KB = 0x32000 on a 256 KB
+ * chip). A host that keeps its own store below it must stay clear of it.
+ *
+ * Security sector (SPLC-SPEC-SECURITY-001 section 6.2): ONE 8 KB sector directly
+ * below Config. It is deliberately NOT part of the data area (it is not counted in
+ * SPLC_FLASH_DATA_SECTORS / SPLC_FLASH_DATA_SIZE and SPLC_FLASH_DATA_LOW_ADDR still
+ * stops at Config), so no Rule/Config/Payload/Retain/FACTORY_RESET code has an
+ * address through which it could erase or program it. Only the security reader
+ * (read-only) uses the SPLC_FLASH_SECURITY_* macros.
  *
  * Rule region: ONE copy (no backup; a damaged record is reloaded by the user).
  * See services/plc_rule_flash/plc_rule_flash.h. The record is an 8-byte header
@@ -210,6 +217,26 @@ _Static_assert(SPLC_FLASH_DATA_LOW_ADDR >= FLASH_BASE + SPLC_FLASH_BANK_SIZE,
 #ifndef __cplusplus
 _Static_assert(SPLC_FLASH_CONFIG_ADDR == SPLC_FLASH_DATA_LOW_ADDR,
                "the Config region must be the lowest region of the data area");
+#endif
+
+/* --- Security sector (not a data region; see the comment at the top) ---- */
+#define SPLC_FLASH_SECURITY_SECTORS     1U    /* fixed, not an option */
+#define SPLC_FLASH_SECURITY_SIZE        (SPLC_FLASH_SECURITY_SECTORS * SPLC_FLASH_SECTOR_SIZE)
+#define SPLC_FLASH_SECURITY_ADDR        (SPLC_FLASH_DATA_LOW_ADDR - SPLC_FLASH_SECURITY_SIZE)
+#define SPLC_FLASH_SECURITY_BLOCK_SIZE  256U  /* the factory block at the start of the sector */
+
+/* The firmware image must end at or below this address. */
+#define SPLC_FLASH_FIRMWARE_LIMIT_ADDR  SPLC_FLASH_SECURITY_ADDR
+
+#ifndef __cplusplus
+_Static_assert(SPLC_FLASH_SECURITY_ADDR % SPLC_FLASH_SECTOR_SIZE == 0U,
+               "the Security sector must be 8 KB (sector) aligned");
+_Static_assert(SPLC_FLASH_SECURITY_ADDR >= FLASH_BASE + SPLC_FLASH_BANK_SIZE,
+               "the Security sector must lie inside bank 2 of the Flash");
+_Static_assert(SPLC_FLASH_SECURITY_BLOCK_SIZE <= SPLC_FLASH_SECURITY_SIZE,
+               "the Security block must fit in its sector");
+_Static_assert(SPLC_FLASH_DATA_SIZE + SPLC_FLASH_SECURITY_SIZE <= SPLC_FLASH_BANK_SIZE,
+               "the data sectors plus the Security sector do not fit in bank 2");
 #endif
 
 /*

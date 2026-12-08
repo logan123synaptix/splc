@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Host test of simple_plc/platforms/stm32/stm32h5/flash_define/splc_flash_define.h.
+Compiles test/flash_layout_host.c with gcc (a fake stm32h5xx_hal.h gives FLASH_BASE) and checks
+the addresses and the _Static_asserts. No ARM toolchain. Replaces the stale check_flash_layout.py."""
+import os, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INC = [os.path.join(ROOT, p) for p in (
+    "splc_config", "simple_plc/app", "simple_plc/config",
+    "simple_plc/platforms/stm32/stm32h5/flash_define", "simple_plc/docs/firmware")]
+FAIL = 0
+
+def build(tmp, defs):
+    exe = os.path.join(tmp, "t.exe")
+    cmd = ["gcc", "-std=c11", "-I" + tmp] + ["-I" + i for i in INC] + ["-D" + d for d in defs] + \
+          [os.path.join(ROOT, "test/flash_layout_host.c"), "-o", exe]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return exe if r.returncode == 0 else None, r.stderr
+
+def check(name, ok, extra=""):
+    global FAIL
+    print(("  PASS  " if ok else "  FAIL  ") + name + (" " + extra if extra and not ok else ""))
+    FAIL += 0 if ok else 1
+
+with tempfile.TemporaryDirectory() as tmp:
+    open(os.path.join(tmp, "stm32h5xx_hal.h"), "w").write("#define FLASH_BASE 0x08000000UL\n")
+
+    print("[1] 256 KB chip, every NUM = 1")
+    exe, err = build(tmp, [])
+    check("compiles (all _Static_assert pass)", exe is not None, err[-400:])
+    if exe:
+        got = dict(l.split() for l in subprocess.run([exe], capture_output=True, text=True).stdout.splitlines())
+        exp = {"RULE": "0803E000", "PAYLOAD": "0803C000", "RETAIN": "0803A000", "RETAIN_BK": "08038000",
+               "CERT": "08036000", "CONFIG": "08034000", "DATA_LOW": "08034000",
+               "SECURITY": "08032000", "FW_LIMIT": "08032000"}
+        for k, v in exp.items():
+            check("%-9s = 0x%s" % (k, v), got.get(k) == v, "got %s" % got.get(k))
+
+    print("[2] Config NUM = 2 moves Security down with it")
+    exe, err = build(tmp, ["SPLC_FLASH_STORE_CONFIG_NUM=2"])
+    check("compiles", exe is not None, err[-400:])
+    if exe:
+        got = dict(l.split() for l in subprocess.run([exe], capture_output=True, text=True).stdout.splitlines())
+        check("CONFIG = 0x08032000", got.get("CONFIG") == "08032000")
+        check("SECURITY = 0x08030000", got.get("SECURITY") == "08030000")
+
+    print("[3] must be REJECTED at compile time")
+    # 16 data sectors fill bank 2 exactly: the old asserts pass, the Security sector would leave bank 2.
+    exe, err = build(tmp, ["SPLC_FLASH_STORE_CONFIG_NUM=11"])
+    check("data area + Security sector > bank 2", exe is None and "plus the Security sector" in err)
+
+print("\nTOTAL FAIL = %d" % FAIL)
+sys.exit(1 if FAIL else 0)

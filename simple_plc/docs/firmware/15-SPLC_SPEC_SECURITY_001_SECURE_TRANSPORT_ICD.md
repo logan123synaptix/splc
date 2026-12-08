@@ -121,7 +121,7 @@ Kích thước cố định: **148 bytes** (tổng khung Modbus RTU = `153 bytes
 | Byte Offset | Tên Trường | Kiểu Dữ Liệu | Giá Trị / Ý Nghĩa |
 | :---: | :--- | :---: | :--- |
 | `0..1` | `magic_sof` | UINT16 | `0x5353` (Little-Endian của `'S'`, `'S'`: `0x53`, `0x53`). |
-| `2` | `status_code` | UINT8 | `0x00` = Success, `0x01` = Invalid Token, `0x02` = Crypto Busy, `0x03` = Password Required. |
+| `2` | `status_code` | UINT8 | `0x00` = Success, `0x01` = Invalid Token *(dành riêng, MCU phiên bản này không gửi — sai token là Silent Drop)*, `0x02` = Crypto Busy *(dành riêng, MCU phiên bản này không gửi — `non_os` tính đồng bộ)*, `0x03` = Password Required. |
 | `3` | `mcu_hw_revision` | UINT8 | Phiên bản bo mạch phần cứng rút gọn (`0x20` = Rev 2.0). |
 | `4..67` | `mcu_pubkey_xy` | UINT8[64] | Tọa độ $X, Y$ của MCU Ephemeral ECDH Public Key (Big-Endian). |
 | `68..83` | `mcu_salt` | UINT8[16] | Chuỗi số ngẫu nhiên 128-bit từ bộ TRNG của STM32. |
@@ -305,8 +305,8 @@ extern "C" {
 
 /* --- Status Codes & Inner Auth Sub-Commands --- */
 #define SPLC_STATUS_OK                 0x00
-#define SPLC_STATUS_ERR_INVALID_TOKEN  0x01
-#define SPLC_STATUS_ERR_CRYPTO_BUSY    0x02
+#define SPLC_STATUS_ERR_INVALID_TOKEN  0x01  /**< Dành riêng, MCU phiên bản này không gửi (sai token -> Silent Drop) */
+#define SPLC_STATUS_ERR_CRYPTO_BUSY    0x02  /**< Dành riêng, MCU phiên bản này không gửi (non_os tính đồng bộ) */
 #define SPLC_STATUS_PASSWORD_REQUIRED  0x03
 #define SPLC_STATUS_ERR_BAD_LENGTH     0x04
 #define SPLC_STATUS_ERR_LOCKED_OUT     0x05
