@@ -30,7 +30,7 @@ extern "C" {
 #define SPLC_SUBFC_SECURE_DATA   0x03
 #define SPLC_SUBFC_GET_CERT      0x04
 
-#define SPLC_MAX_PAYLOAD_SIZE     1024  /**< Giới hạn tối đa lý thuyết của Wire Format */
+#define SPLC_MAX_PAYLOAD_SIZE     216   /**< Giới hạn Ciphertext thống nhất (RS-485 & TCP non_os, M <= 248B) */
 #define SPLC_MAX_RTU_PAYLOAD_SIZE 216   /**< Giới hạn Ciphertext thống nhất (RS-485 <= 253B/256B; TCP MBAP <= 257B/260B; max 105 reg FC 0x03) */
 #define SPLC_MAX_TCP_ADU_SIZE     260   /**< Giới hạn tổng khung Modbus TCP MBAP trên firmware non_os (bytes) */
 #define SPLC_AUTH_TAG_SIZE       16
@@ -106,7 +106,7 @@ typedef struct {
  */
 typedef struct {
     uint16_t magic_sof;          /**< 0x5853 ('S', 'X') */
-    uint16_t payload_len;        /**< Số byte của ciphertext (1..1024) */
+    uint16_t payload_len;        /**< Số byte của ciphertext (1..216) */
     uint32_t session_id;         /**< ID phiên làm việc ngẫu nhiên */
     uint64_t packet_counter;     /**< Bộ đếm gói tin tăng dần đơn điệu */
 } SPLC_SecureHeader_t;

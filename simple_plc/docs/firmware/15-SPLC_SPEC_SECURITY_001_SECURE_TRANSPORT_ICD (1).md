@@ -137,14 +137,14 @@ Kích thước cố định: **148 bytes** (tổng khung Modbus RTU = `153 bytes
 Byte Offset:   0    1      2      3      4               15   16               16+N-1  16+N           16+N+15
              ┌──────────┬──────────────┬───────────────────┬────────────────────────┬──────────────────────┐
 Field:       │ SOF (2B) │  Length (2B) │    Nonce (12B)    │  Ciphertext (N Bytes)  │  Poly1305 Tag (16B)  │
-Value:       │  'S' 'X' │  1..1024     │  SessionID+Count  │   ChaCha20 Encrypted   │   Message Auth Tag   │
+Value:       │  'S' 'X' │  1..216      │  SessionID+Count  │   ChaCha20 Encrypted   │   Message Auth Tag   │
              └──────────┴──────────────┴───────────────────┴────────────────────────┴──────────────────────┘
 ```
 
 | Byte Offset | Tên Trường | Kích Thước | Kiểu | Mô Tả Kỹ Thuật |
 | :---: | :--- | :---: | :---: | :--- |
 | `0..1` | `magic_sof` | 2 Bytes | UINT16 | `0x5853` (Little-Endian của `'S'`, `'X'`: `0x53`, `0x58`). |
-| `2..3` | `payload_len` | 2 Bytes | UINT16 | Độ dài chính xác của `Ciphertext` ($1 \le N \le 1024$ bytes). |
+| `2..3` | `payload_len` | 2 Bytes | UINT16 | Độ dài chính xác của `Ciphertext` ($1 \le N \le 216$ bytes). |
 | `4..7` | `session_id` | 4 Bytes | UINT32 | Mã định danh phiên ngẫu nhiên (dẫn xuất từ HKDF). |
 | `8..15` | `packet_counter` | 8 Bytes | UINT64 | Bộ đếm gói tin tăng dần đơn điệu ($0, 1, 2, \dots$). Mỗi chiều truyền duy trì bộ đếm riêng. |
 | `16..(16+N-1)` | `ciphertext` | $N$ Bytes | BYTE[N] | Khung Modbus RTU gốc đã mã hóa bằng **ChaCha20** với `SessionKey`. |
@@ -292,7 +292,7 @@ extern "C" {
 #define SPLC_SUBFC_SECURE_DATA    0x03
 #define SPLC_SUBFC_GET_CERT       0x04
 
-#define SPLC_MAX_PAYLOAD_SIZE     1024
+#define SPLC_MAX_PAYLOAD_SIZE     216
 #define SPLC_MAX_RTU_PAYLOAD_SIZE 216
 #define SPLC_AUTH_TAG_SIZE        16
 #define SPLC_NONCE_SIZE           12
