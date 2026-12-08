@@ -12,14 +12,22 @@ FAIL = 0
 
 def build(tmp, defs):
     exe = os.path.join(tmp, "t.exe")
+    src = os.path.join(ROOT, "test", "flash_layout_host.c")
+    if not os.path.isfile(src):
+        return None, "missing file: %s" % src
     cmd = ["gcc", "-std=c11", "-I" + tmp] + ["-I" + i for i in INC] + ["-D" + d for d in defs] + \
-          [os.path.join(ROOT, "test/flash_layout_host.c"), "-o", exe]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    return exe if r.returncode == 0 else None, r.stderr
+          [src, "-o", exe]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except FileNotFoundError:
+        return None, "gcc not found in PATH (install MinGW/MSYS2 gcc or run in WSL)"
+    return exe if r.returncode == 0 else None, (r.stderr or r.stdout)
 
 def check(name, ok, extra=""):
     global FAIL
-    print(("  PASS  " if ok else "  FAIL  ") + name + (" " + extra if extra and not ok else ""))
+    print(("  PASS  " if ok else "  FAIL  ") + name)
+    if extra and not ok:
+        print("        " + extra.strip().replace("\n", "\n        "))
     FAIL += 0 if ok else 1
 
 with tempfile.TemporaryDirectory() as tmp:
