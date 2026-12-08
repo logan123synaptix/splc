@@ -21,7 +21,10 @@ def build(tmp, defs):
         r = subprocess.run(cmd, capture_output=True, text=True)
     except FileNotFoundError:
         return None, "gcc not found in PATH (install MinGW/MSYS2 gcc or run in WSL)"
-    return exe if r.returncode == 0 else None, (r.stderr or r.stdout)
+    if r.returncode == 0:
+        return exe, ""
+    msg = (r.stderr or r.stdout or "").strip() or "(gcc printed nothing)"
+    return None, "gcc exit code %d\ncommand: %s\n%s" % (r.returncode, " ".join(cmd), msg)
 
 def check(name, ok, extra=""):
     global FAIL
@@ -35,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     print("[1] 256 KB chip, every NUM = 1")
     exe, err = build(tmp, [])
-    check("compiles (all _Static_assert pass)", exe is not None, err[-400:])
+    check("compiles (all _Static_assert pass)", exe is not None, err)
     if exe:
         got = dict(l.split() for l in subprocess.run([exe], capture_output=True, text=True).stdout.splitlines())
         exp = {"RULE": "0803E000", "PAYLOAD": "0803C000", "RETAIN": "0803A000", "RETAIN_BK": "08038000",
@@ -46,7 +49,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     print("[2] Config NUM = 2 moves Security down with it")
     exe, err = build(tmp, ["SPLC_FLASH_STORE_CONFIG_NUM=2"])
-    check("compiles", exe is not None, err[-400:])
+    check("compiles", exe is not None, err)
     if exe:
         got = dict(l.split() for l in subprocess.run([exe], capture_output=True, text=True).stdout.splitlines())
         check("CONFIG = 0x08032000", got.get("CONFIG") == "08032000")
