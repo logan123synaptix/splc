@@ -22,6 +22,23 @@ Mọi sector từ Config trở lên và sector bảo mật đều nằm trong ba
 
 Số liệu build gần nhất (do bạn cung cấp, chưa có thư viện crypto): 161.036 B dùng, còn 43.764 B (42,7 KB) tới mốc 200 KB. Dung lượng micro-ecc + ChaCha20-Poly1305 **chưa đo**.
 
+### Mức sử dụng từng vùng
+
+Mỗi vùng dữ liệu cấp phát đúng 1 sector = 8.192 B. Cột "Đang dùng" của Rule và Config là **mức tối đa theo macro** [ĐỌC `splc_flash_define.h`]; bản ghi thực tế trên chip nhỏ hơn nếu rule ít hoặc thiếu section, và **chưa đo trên chip**.
+
+| Vùng | Cấp phát (B) | Đang dùng (B) | Còn thừa (B) | Căn cứ |
+|---|--:|--:|--:|---|
+| Rule | 8.192 | tối đa 3.336 (40,7%) với cấu hình mặc định; tối đa 6.224 (76,0%) khi bật MQTT + Subscribe + Pulse | ≥ 4.856 (mặc định); ≥ 1.968 (bật đủ) | 8 B header + 100 rule × 32 B + 128 B FB = 3.336; cộng 1.220 (MQTT) + 1.408 (Sub) + 260 (Pulse) = 6.224 |
+| Payload | 8.192 | 8.192 (100%) | 0 | 16 slot × 512 B, hết sector theo thiết kế (mục 3) |
+| Retain | 8.192 | 8.064 (98,4%) | 128 (1,6%) | 56 trang × 144 B (54 vòng chính + 2 trang ngắt PVD) |
+| Retain backup | 8.192 | tối đa 8.064 (98,4%) | 128 | cùng định dạng Retain; hai sector đổi vai nhau nên tại một thời điểm một bên có thể gần trống |
+| Cert (MQTT) | 8.192 | chưa đo | chưa đo | chứa 3 chứng chỉ PEM; phụ thuộc chứng chỉ đã nạp, `ST67_CERT_MAX_SIZE` = 3.840 B [ĐỌC macro] |
+| Config | 8.192 | tối đa 1.538 (18,8%); 1.424 nếu không có Wi-Fi | ≥ 6.654 (81,2%) | 16 B header + 640 MB + 512 MBW + 128 TYPES + 64 Zigbee + 64 Will + 114 Wi-Fi + 192 Broker = 1.538 |
+| **Bảo mật** | 8.192 | 256 (3,1%) | 7.936 (96,9%) | khối 256 B ở đầu sector (mục 4) |
+| Firmware | 204.800 (200 KB) | 161.036 (78,6%) | 43.764 (21,4%, khoảng 5,3 sector) | số build do bạn cung cấp, chưa có thư viện crypto |
+
+Nhận xét [SUY LUẬN từ bảng]: chỗ còn dư nhiều là vùng firmware (43.764 B) và sector bảo mật (7.936 B trống); Payload và Retain gần như đầy theo thiết kế. Rule có dư nhưng thu hẹp còn 1.968 B nếu bật đủ MQTT + Subscribe + Pulse.
+
 ## 2. Công thức khi đổi số sector
 
 ```
@@ -63,6 +80,19 @@ Khối 256 B nằm ở đầu sector, phần còn lại để trống `0xFF` [CH
 | `0xB8` | `pwd_salt_and_hash` (salt 16 + hash 32) | 48 B |
 | `0xE8..0xFB` | dự trữ, `0xFF` | 20 B |
 | `0xFC..0xFF` | CRC-32/ISO-HDLC (đa thức `0xEDB88320`), little-endian, trên `0x00..0xFB` | 4 B |
+
+### Vì sao dùng riêng một sector, không đặt chung sector Config
+
+Khối 256 B chỉ chiếm 3,1% sector, nên việc dành riêng cả 8 KB là có chủ ý. Lý do:
+
+1. **Xóa flash là xóa cả sector 8 KB.** Config được ghi lại mỗi lần Deploy, một bản, không có bản sao dự phòng [ĐỌC `plc_config_flash.h`]. Nếu khối bảo mật nằm chung sector, mỗi lần Deploy sẽ xóa luôn `device_privkey`, `device_cert` và hash mật khẩu; mất điện giữa lúc xóa là mất danh tính thiết bị, không khôi phục được vì không có bản sao [SUY LUẬN].
+2. **Write Protection không áp dụng theo từng byte.** Quy trình xưởng bật Write Protection cho khối này. Nếu chung sector với Config thì chỉ còn hai lựa chọn: bảo vệ cả sector (Deploy không ghi được Config nữa), hoặc không bảo vệ (khối bảo mật mất lớp chống ghi/xóa). Tách riêng thì khóa được khối bảo mật mà Config vẫn ghi bình thường [SUY LUẬN]. Độ mịn của Write Protection trên H523 (từng sector 8 KB hay nhóm lớn hơn) **chưa xác minh**, xem mục 5.4; nếu nhóm lớn hơn 1 sector thì phải kiểm lại sector nào đi cùng sector bảo mật.
+3. **Không có đường mã nào chạm tới.** Sector này không nằm trong các macro vùng dữ liệu (`SPLC_FLASH_DATA_LOW_ADDR` dừng ở Config [ĐỌC macro]), nên mã xóa/ghi của Rule, Config, `FACTORY_RESET` và Deploy không có địa chỉ để đụng vào. Firmware không bao giờ xóa hoặc ghi sector này [CHỐT; chưa có code].
+4. **Thời điểm ghi khác nhau.** Khối bảo mật ghi một lần ở xưởng khi chip `Open`; Config ghi nhiều lần ngoài hiện trường. Hai chu kỳ sống này không nên chung một đơn vị xóa.
+
+Chi phí: 8 KB, tức 3,1% flash 256 KB; vùng firmware vẫn còn 43.764 B (mục 1). Phương án gộp chung (bỏ Write Protection) tiết kiệm được sector nhưng mất lớp chống phá hoại phần cứng (xem đoạn mật khẩu bên dưới).
+
+**Lưu ý: Write Protection chống ghi/xóa, không chống đọc.** [ĐO 07/12/2026] Trên board dev ở `PRODUCT_STATE` 0x72 (Closed), đọc cả flash qua USB DFU (vào bằng giữ PA0 7 giây) được: 161.008 B đầu trùng khít file build, 0 byte khác. Write Protection chưa bật trên board đo, và chưa kiểm riêng nội dung sector bảo mật. Vì vậy Closed và Write Protection bảo vệ khối này khỏi bị ghi/xóa; việc chống đọc `device_privkey` qua DFU **chưa được chứng minh**.
 
 Hành vi lúc khởi động [CHỐT]:
 - Toàn 256 B là `0xFF`: chưa nạp xưởng, Modbus thường chạy.

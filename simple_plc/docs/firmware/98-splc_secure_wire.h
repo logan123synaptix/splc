@@ -30,16 +30,19 @@ extern "C" {
 #define SPLC_SUBFC_SECURE_DATA   0x03
 #define SPLC_SUBFC_GET_CERT      0x04
 
-#define SPLC_MAX_PAYLOAD_SIZE     1024  /**< Giới hạn tối đa cho Raw USB-CDC / TCP */
-#define SPLC_MAX_RTU_PAYLOAD_SIZE 216   /**< Giới hạn cho Modbus RTU FC 0x64 (216+16+16+5 = 253B <= 256B) */
+#define SPLC_MAX_PAYLOAD_SIZE     1024  /**< Giới hạn tối đa lý thuyết của Wire Format */
+#define SPLC_MAX_RTU_PAYLOAD_SIZE 216   /**< Giới hạn Ciphertext thống nhất (RS-485 <= 253B/256B; TCP MBAP <= 257B/260B; max 105 reg FC 0x03) */
+#define SPLC_MAX_TCP_ADU_SIZE     260   /**< Giới hạn tổng khung Modbus TCP MBAP trên firmware non_os (bytes) */
 #define SPLC_AUTH_TAG_SIZE       16
 #define SPLC_NONCE_SIZE          12
 #define SPLC_PUBKEY_COORD_SIZE   32
 #define SPLC_PUBKEY_XY_SIZE      64
 #define SPLC_SIG_RS_SIZE         64
-#define SPLC_SALT_SIZE           16
-#define SPLC_UID_SIZE            12
-#define SPLC_VENDOR_TOKEN_SIZE   8
+#define SPLC_SALT_SIZE            16
+#define SPLC_UID_SIZE             12
+#define SPLC_VENDOR_TOKEN_SIZE    8
+#define SPLC_HKDF_OKM_SIZE        68    /**< K_app_to_mcu(32) || K_mcu_to_app(32) || SessionID(4) */
+#define SPLC_CHALLENGE_INPUT_SIZE 162   /**< app_salt(16) || mcu_salt(16) || mcu_pub(64) || app_pub(64) || status(1) || ver(1) */
 
 /* --- Status Codes --- */
 #define SPLC_STATUS_OK                 0x00
@@ -117,70 +120,17 @@ typedef struct {
 } SPLC_SecureFrame_t;
 
 /**
- * @brief Phân vùng Flash bảo mật 256 Bytes nạp tại xưởng (Mục 6.2 ICD)
+ * @brief Phân vùng Flash bảo mật 256 Bytes nạp 1 lần tại xưởng (Mục 6.2 ICD)
  */
 typedef struct {
-    uint32_t          magic_provisioned;              /**< 0x00..0x03: 0x53504C43 ("SPLC") */
-    uint8_t           strict_security_enforced;       /**< 0x04: 0x01 = Bật Silent Drop */
-    uint8_t           reserved[3];                    /**< 0x05..0x07: 0x00 */
+    uint32_t          magic_provisioned;                 /**< 0x00..0x03: 0x53504C43 ("SPLC") */
+    uint8_t           strict_security_enforced;          /**< 0x04: 0x01 = Bật Silent Drop */
+    uint8_t           reserved[3];                       /**< 0x05..0x07: 0x00 */
     uint8_t           device_privkey[SPLC_PRIVKEY_SIZE]; /**< 0x08..0x27: ECDSA P-256 Private Key */
-    SPLC_DeviceCert_t device_cert;                    /**< 0x28..0xB7: Chứng chỉ 144 Bytes */
-    uint8_t           pwd_salt[SPLC_SALT_SIZE];       /**< 0xB8..0xC7: Salt mật khẩu (0xFF nếu chưa đặt) */
-    uint8_t           pwd_hash[SPLC_HASH_SIZE];       /**< 0xC8..0xE7: Verifier Hash (0xFF nếu chưa đặt) */
-    uint8_t           reserved_tail[20];              /**< 0xE8..0xFB: Đệm dự phòng (0xFF) */
-    uint32_t          crc32;                          /**< 0xFC..0xFF: CRC-32 IEEE 802.3 trên bytes[0x00..0xFB] */
+    SPLC_DeviceCert_t device_cert;                       /**< 0x28..0xB7: Chứng chỉ 144 Bytes */
+    uint8_t           reserved_tail[68];                 /**< 0xB8..0xFB: Đệm dự phòng (0xFF) */
+    uint32_t          crc32;                             /**< 0xFC..0xFF: CRC-32 IEEE 802.3 trên bytes[0x00..0xFB] */
 } SPLC_FlashSecurityPartition_t;
-
-/* ========================================================================= */
-/* --- DTU Gateway Subsystem Wire Contract (0x1600 - 0x16BF) ---             */
-/* Standard: SPLC-SPEC-DTU-001                                               */
-/* ========================================================================= */
-
-/**
- * @brief 0x1600 - 0x163F: Cấu hình HTTP REST Client của DTU (Đúng chuẩn 128 Bytes / 64 Regs)
- */
-typedef struct {
-    uint8_t  enabled;           /**< 0 = Tắt, 1 = Bật */
-    uint8_t  method;            /**< 0 = POST, 1 = PUT */
-    uint16_t timeout_sec;       /**< Thời gian chờ phản hồi HTTP (mặc định 10s) */
-    uint16_t interval_sec;      /**< Chu kỳ gửi định kỳ khi trigger_mode = 1 (s) */
-    uint8_t  trigger_mode;      /**< 0 = OnDataReceived (Sự kiện), 1 = Periodic (Chu kỳ) */
-    uint8_t  reserved0;         /**< Đệm căn lề */
-    char     url[64];           /**< Endpoint URL kết thúc bằng ký tự NULL */
-    char     headers[56];       /**< Custom HTTP Headers (VD: Authorization: Bearer ...) */
-} splc_dtu_http_config_t;
-
-/**
- * @brief 0x1640 - 0x167F: Cấu hình TCP Socket Client / Server (Đúng chuẩn 128 Bytes / 64 Regs)
- */
-typedef struct {
-    uint8_t  enabled;                 /**< 0 = Tắt, 1 = Bật */
-    uint8_t  socket_mode;             /**< 0 = Client, 1 = Server */
-    uint16_t remote_port;             /**< Cổng máy chủ từ xa khi Mode = Client */
-    uint16_t local_port;              /**< Cổng lắng nghe cục bộ khi Mode = Server */
-    uint16_t reconnect_delay_sec;     /**< Thời gian thử lại kết nối khi đứt socket (s) */
-    uint16_t heartbeat_interval_sec;  /**< Chu kỳ gửi gói tin giữ phiên PING (s) */
-    uint8_t  registration_type;       /**< 0 = None, 1 = OnConnect, 2 = PrependToEveryPacket */
-    uint8_t  reserved0;               /**< Đệm căn lề */
-    char     remote_host[48];         /**< IP hoặc Domain máy chủ từ xa */
-    char     heartbeat_payload[16];   /**< Chuỗi ký tự Heartbeat (mặc định "PING") */
-    char     registration_payload[52];/**< Chuỗi định danh báo danh trạm (VD: "ID:STATION_01") */
-} splc_dtu_tcp_config_t;
-
-/**
- * @brief 0x1680 - 0x16BF: Cấu hình Định Tuyến & Ngắt Khung RS-485 (Đúng chuẩn 128 Bytes / 64 Regs)
- */
-typedef struct {
-    uint8_t  enabled;           /**< 0 = Tắt, 1 = Bật chế độ DTU */
-    uint8_t  port_index;        /**< Cổng RS-485 áp dụng (0 = Port 1, 1 = Port 2...) */
-    uint8_t  serial_mode;       /**< 0 = Transference, 1 = ModbusMaster, 2 = ModbusSlave */
-    uint8_t  uplink_mode;       /**< 0 = MQTT, 1 = HTTP, 2 = TCP Client, 3 = TCP Server */
-    uint16_t frame_timeout_ms;  /**< Delimiter Timeout t3.5 (mặc định 20ms) */
-    uint16_t max_packet_size;   /**< Kích thước tối đa bộ đệm gói tin (512..2048) */
-    uint8_t  payload_mode;      /**< 0 = Standard IEC, 1 = Custom, 2 = Raw Passthrough */
-    uint8_t  payload_flags;     /**< Bitmask cờ trường: DevId, Time, Port, Seq, Hex, Len */
-    uint8_t  reserved[118];     /**< Đệm căn chỉnh 128 bytes */
-} splc_dtu_routing_config_t;
 
 #pragma pack(pop)
 
@@ -191,18 +141,12 @@ _Static_assert(sizeof(SPLC_HandshakeReq_t) == 92, "SPLC_HandshakeReq_t must be e
 _Static_assert(sizeof(SPLC_HandshakeResp_t) == 148, "SPLC_HandshakeResp_t must be exactly 148 bytes");
 _Static_assert(sizeof(SPLC_SecureHeader_t) == 16, "SPLC_SecureHeader_t must be exactly 16 bytes");
 _Static_assert(sizeof(SPLC_FlashSecurityPartition_t) == 256, "SPLC_FlashSecurityPartition_t must be exactly 256 bytes");
-_Static_assert(sizeof(splc_dtu_http_config_t) == 128, "splc_dtu_http_config_t must be exactly 128 bytes");
-_Static_assert(sizeof(splc_dtu_tcp_config_t) == 128, "splc_dtu_tcp_config_t must be exactly 128 bytes");
-_Static_assert(sizeof(splc_dtu_routing_config_t) == 128, "splc_dtu_routing_config_t must be exactly 128 bytes");
 #elif defined(__cplusplus) && __cplusplus >= 201103L
 static_assert(sizeof(SPLC_DeviceCert_t) == 144, "SPLC_DeviceCert_t must be exactly 144 bytes");
 static_assert(sizeof(SPLC_HandshakeReq_t) == 92, "SPLC_HandshakeReq_t must be exactly 92 bytes");
 static_assert(sizeof(SPLC_HandshakeResp_t) == 148, "SPLC_HandshakeResp_t must be exactly 148 bytes");
 static_assert(sizeof(SPLC_SecureHeader_t) == 16, "SPLC_SecureHeader_t must be exactly 16 bytes");
 static_assert(sizeof(SPLC_FlashSecurityPartition_t) == 256, "SPLC_FlashSecurityPartition_t must be exactly 256 bytes");
-static_assert(sizeof(splc_dtu_http_config_t) == 128, "splc_dtu_http_config_t must be exactly 128 bytes");
-static_assert(sizeof(splc_dtu_tcp_config_t) == 128, "splc_dtu_tcp_config_t must be exactly 128 bytes");
-static_assert(sizeof(splc_dtu_routing_config_t) == 128, "splc_dtu_routing_config_t must be exactly 128 bytes");
 #endif
 
 #ifdef __cplusplus
