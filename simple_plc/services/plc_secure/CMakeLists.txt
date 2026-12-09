@@ -7,6 +7,7 @@ add_library(splc_secure STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_aead.c
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_frame.c
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_handshake.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_link.c
     ${_LIBS}/micro_ecc/uECC.c
     ${_LIBS}/poly1305_donna/poly1305-donna.c
 )
