@@ -213,7 +213,8 @@ static void dispatch(plc_secure_link_t *l)
 
     switch (sub) {
     case SPLC_SUBFC_GET_CERT:
-        if (plen != 0U || s_cfg.device_cert == NULL) {
+        /* ICD 4.1: the App sends {version, 0x00} (2 B); section 6 shows 0 B. Both are answered, the content is ignored. */
+        if ((plen != 0U && plen != 2U) || s_cfg.device_cert == NULL) {
             drop();
             return;
         }
@@ -295,7 +296,11 @@ static int classify(const plc_secure_link_t *l, uint16_t *target)
         if (fc == SPLC_MODBUS_FC_SECURE) {
             if (have < 3U) { *target = 3U; return ST_NEED; }
             switch (r[2]) {
-            case SPLC_SUBFC_GET_CERT:      total = 5U; break;
+            case SPLC_SUBFC_GET_CERT:
+                /* 5 B (no payload) or 7 B (2 B payload): a valid CRC after 5 bytes means the frame ends there. */
+                if (have < 5U) { *target = 5U; return ST_NEED; }
+                total = (le16(r + 3) == crc16(r, 3U)) ? 5U : 7U;
+                break;
             case SPLC_SUBFC_HANDSHAKE_REQ: total = 3U + PLC_SECURE_HS_REQ_SIZE + 2U; break;
             case SPLC_SUBFC_SECURE_DATA: {
                 if (have < 7U) { *target = 7U; return ST_NEED; }

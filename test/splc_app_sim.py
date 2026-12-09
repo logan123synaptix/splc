@@ -171,8 +171,9 @@ class TcpLink:
 
 # ---------------------------------------------------------------- App gia lap
 class AppSim:
-    def __init__(self, link, unit, secret, root_pub=None, uid=None, verbose=False):
+    def __init__(self, link, unit, secret, root_pub=None, uid=None, verbose=False, getcert_payload=b""):
         self.link, self.unit, self.secret = link, unit, secret
+        self.getcert_payload = getcert_payload
         self.root_pub, self.uid, self.verbose = root_pub, uid, verbose
         self.tid = 0
         self.cert = None
@@ -191,11 +192,14 @@ class AppSim:
 
     # -- buoc 1
     def get_cert(self):
-        print("[1] GetCert (SubFC 0x04)")
-        r = self.xact(SUB_CERT, b"")
+        print("[1] GetCert (SubFC 0x04), payload %d byte%s" % (len(self.getcert_payload),
+              (" = " + self.getcert_payload.hex()) if self.getcert_payload else " (ICD muc 6, khung RTU 5 B)"))
+        r = self.xact(SUB_CERT, self.getcert_payload)
         if r is None:
             print("    KHONG TRA LOI. Firmware bo im khi: policy REFUSE (khoi bao mat hong), unit_id sai,")
             print("    khung sai (RTU/TCP), hoac board chua nap khoi hop le (hs == NULL).")
+            if self.getcert_payload:
+                print("    Payload GetCert khac 0 B: firmware (plc_secure_link.c, plen != 0) bo im. App that gui 0200.")
             return False
         if isinstance(r, str):
             print("    Tra loi loi:", r)
@@ -360,6 +364,8 @@ class MockLink:
             return b""
         sub, p = r
         if sub == SUB_CERT:
+            if p:   # firmware that: plen != 0 -> drop
+                return b""
             return build_frame("rtu", self.unit, SUB_CERT, self.cert)
         if sub == SUB_HS_REQ:
             if len(p) != 92 or p[:4] != b"\x53\x48\x02\x00":
@@ -414,6 +420,7 @@ def main():
     common.add_argument("--timeout", type=float, default=2.5, help="giay, App cho 2500 ms")
     common.add_argument("--uid-words", help="3 word UID doc bang CLI, vi du 0x00000001,0x00000002,0x00000003")
     common.add_argument("--uid-hex", help="12 byte UID theo thu tu bo nho (24 ky tu hex)")
+    common.add_argument("--getcert-payload", default="", help="hex, payload cua GetCert. App that gui 0200 (2 B); mac dinh rong (0 B)")
     common.add_argument("-v", "--verbose", action="store_true", help="in khung tho")
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -442,7 +449,7 @@ def main():
     secret = read_secret(a.keys_h)
     print("Vendor secret: 32 byte, SHA-256[:8] = %s  (so voi App, khong in khoa)" % sha256(secret)[:8].hex())
     link = SerialLink(a.port, a.baud, a.timeout) if a.cmd == "rtu" else TcpLink(a.host, a.port, a.timeout)
-    sim = AppSim(link, a.unit, secret, root, uid, a.verbose)
+    sim = AppSim(link, a.unit, secret, root, uid, a.verbose, bytes.fromhex(a.getcert_payload))
     sys.exit(0 if sim.run() else 1)
 
 
