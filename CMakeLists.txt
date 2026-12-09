@@ -32,6 +32,9 @@ message("Build type: " ${CMAKE_BUILD_TYPE})
 # Turn ON with:  cmake -DSPLC_SECURE_SELFTEST=ON ...   Never ship a build made with it ON.
 option(SPLC_SECURE_SELFTEST "Add the HASH/TRNG board self-test task (test builds only)" OFF)
 
+# Self-test build only: micro-ecc timing mode. Build once ON and once OFF to compare.
+option(SPLC_UECC_CONSTANT_TIME "micro-ecc uECC_CONSTANT_TIME in the self-test build" ON)
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -76,6 +79,21 @@ if(SPLC_SECURE_SELFTEST)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/secure_selftest.c)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPLC_SECURE_SELFTEST=1)
     target_link_libraries(${CMAKE_PROJECT_NAME} splc_secure)
+
+    # micro-ecc: P-256 only, always -O2 (also in Debug).
+    set(_UECC ${CMAKE_CURRENT_SOURCE_DIR}/simple_plc/libs/micro_ecc)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/secure_ecc_bench.c
+        ${_UECC}/uECC.c)
+    set_source_files_properties(${_UECC}/uECC.c PROPERTIES COMPILE_OPTIONS "-O2")
+    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${_UECC})
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        uECC_CONSTANT_TIME=$<BOOL:${SPLC_UECC_CONSTANT_TIME}>
+        uECC_OPTIMIZATION_LEVEL=2
+        uECC_SUPPORTS_secp160r1=0
+        uECC_SUPPORTS_secp192r1=0
+        uECC_SUPPORTS_secp224r1=0
+        uECC_SUPPORTS_secp256k1=0)
 endif()
 
 # Remove wrong libob.a library dependency when using cpp files
