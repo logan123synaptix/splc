@@ -70,7 +70,8 @@ with tempfile.TemporaryDirectory() as tmp:
             objs.append(os.path.join(tmp, os.path.basename(f) + ".o"))
             subprocess.check_call([cc, "-std=gnu11", "-O2", *flags, *defs, *inc, "-c", f, "-o", objs[-1]])
     exe = os.path.join(tmp, "hs.exe")
-    subprocess.check_call([cc, *objs, "-o", exe])
+    # micro-ecc asks the OS for random bytes; on Windows that is BCryptGenRandom (bcrypt.dll).
+    subprocess.check_call([cc, *objs, "-o", exe] + (["-lbcrypt"] if os.name == "nt" else []))
 
     # throw-away test keys, new on every run
     vendor = secrets.token_bytes(32)
