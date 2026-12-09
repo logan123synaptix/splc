@@ -131,4 +131,7 @@ target_link_libraries(splc_services PUBLIC
     splc_port
 )
 
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/plc_secure)
+target_link_libraries(splc_services PUBLIC splc_secure)
+
 target_compile_features(splc_services PUBLIC c_std_11)
