@@ -1,4 +1,4 @@
-#include "plc_secure_port.h"
+#include "plc_secure_service.h"
 
 #if SPLC_SECURE_ENABLE
 
@@ -33,7 +33,7 @@
 #define PLC_SECURE_HS_TASK_PRIORITY    (tskIDLE_PRIORITY + 2U)   /* far below the "plc" task (idle + 25) */
 #endif
 
-static const char *TAG = "SEC_PORT";
+static const char *TAG = "SEC_SVC";
 
 static const uint8_t s_vendor_secret[PLC_SECURE_VENDOR_SECRET_SIZE] = SPLC_DEV_VENDOR_SECRET_INIT;
 
@@ -42,8 +42,8 @@ static bool                   s_hs_cfg_valid;
 static uint8_t                s_uid[SPLC_UID_SIZE];
 static bool                   s_ready;
 
-static plc_secure_link_t s_links[PLC_SECURE_PORT_MAX_LINKS];
-static plc_secure_io_t   s_inner[PLC_SECURE_PORT_MAX_LINKS];
+static plc_secure_link_t s_links[PLC_SECURE_SERVICE_MAX_LINKS];
+static plc_secure_io_t   s_inner[PLC_SECURE_SERVICE_MAX_LINKS];
 static uint8_t           s_used;
 
 static uint32_t now_ms(void) { return sx_get_tick_ms(); }
@@ -60,7 +60,7 @@ static void hs_task(void *arg)
 }
 #endif
 
-void plc_secure_port_init(void)
+void plc_secure_service_init(void)
 {
     if (s_ready) {
         return;
@@ -119,7 +119,7 @@ void plc_secure_port_init(void)
 #endif
 }
 
-bool plc_secure_port_wrap(const modbus_transport_t *in, modbus_transport_t *out)
+bool plc_secure_service_wrap(const modbus_transport_t *in, modbus_transport_t *out)
 {
     if (in == NULL || out == NULL) {
         return false;
@@ -128,7 +128,7 @@ bool plc_secure_port_wrap(const modbus_transport_t *in, modbus_transport_t *out)
     if (!s_ready) {
         return true;   /* init failed: plain, as before */
     }
-    if (s_used >= PLC_SECURE_PORT_MAX_LINKS) {
+    if (s_used >= PLC_SECURE_SERVICE_MAX_LINKS) {
         log_error(TAG, "no free secure link slot");
         return false;
     }
@@ -156,7 +156,7 @@ bool plc_secure_port_wrap(const modbus_transport_t *in, modbus_transport_t *out)
     return true;
 }
 
-void plc_secure_port_poll(void)
+void plc_secure_service_poll(void)
 {
 #if !SX_OS_USE_FREERTOS
     if (s_ready && s_hs_cfg_valid) {
@@ -167,9 +167,9 @@ void plc_secure_port_poll(void)
 
 #else /* !SPLC_SECURE_ENABLE */
 
-void plc_secure_port_init(void) {}
+void plc_secure_service_init(void) {}
 
-bool plc_secure_port_wrap(const modbus_transport_t *in, modbus_transport_t *out)
+bool plc_secure_service_wrap(const modbus_transport_t *in, modbus_transport_t *out)
 {
     if (in == NULL || out == NULL) {
         return false;
@@ -178,6 +178,6 @@ bool plc_secure_port_wrap(const modbus_transport_t *in, modbus_transport_t *out)
     return true;
 }
 
-void plc_secure_port_poll(void) {}
+void plc_secure_service_poll(void) {}
 
 #endif

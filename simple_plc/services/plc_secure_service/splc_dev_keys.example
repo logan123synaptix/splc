@@ -1,0 +1,16 @@
+/* EXAMPLE. Copy to splc_dev_keys.h (same folder), put your DEV test key in it.
+ * splc_dev_keys.h is in .gitignore: never commit it. */
+#ifndef SPLC_DEV_KEYS_H
+#define SPLC_DEV_KEYS_H
+
+/* 32 bytes: the same SYNAPTIX_VENDOR_SECRET the App test build uses. All zero here on purpose. */
+#define SPLC_DEV_VENDOR_SECRET_INIT { \
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, \
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, \
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00, \
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00 }
+
+/* Marks this as a DEV key: a build with SPLC_SECURE_PRODUCTION = 1 stops with #error. */
+#define SPLC_DEV_KEYS_IS_DEV 1
+
+#endif

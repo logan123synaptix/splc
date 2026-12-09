@@ -6,7 +6,7 @@
 #include "plc_io.h"
 #include "plc_retain.h"
 #include "plc_modbus_cfg.h"
-#include "plc_secure_port.h"
+#include "plc_secure_service.h"
 #include "plc_rtc.h"
 #include "plc_systag.h"
 #include "plc_wdt.h"         /* channel PLC of the watchdog supervisor (SPLC_WDG_ENABLE) */
@@ -119,10 +119,10 @@ void plc_engine_init(void)
 
     /* Secure link (SPLC_SECURE_ENABLE): reads the security block, then the App transport goes
      * through the wrapper. With SPLC_SECURE_ENABLE = 0 both calls are plain copies. */
-    plc_secure_port_init();
+    plc_secure_service_init();
     modbus_transport_t board_transport = board_get_modbus_transport();
     modbus_transport_t transport;
-    if (!plc_secure_port_wrap(&board_transport, &transport)) {
+    if (!plc_secure_service_wrap(&board_transport, &transport)) {
         transport = board_transport;   /* no slot: should not happen with 1 board transport */
     }
     plc_modbus_cfg_init(&transport);
@@ -259,6 +259,6 @@ void plc_engine_poll(void)
         s_last_scan_tick_ms = now;
         scan_cycle(now);
     }
-    plc_secure_port_poll();          /* bare-metal: one queued handshake (~11 ms); FreeRTOS: no-op */
+    plc_secure_service_poll();          /* bare-metal: one queued handshake (~11 ms); FreeRTOS: no-op */
     plc_wdt_alive(PLC_WDT_CH_PLC);   /* the engine task got round the loop: feed channel PLC */
 }

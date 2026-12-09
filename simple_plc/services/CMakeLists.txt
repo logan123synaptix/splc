@@ -32,6 +32,7 @@ set(SPLC_SERVICES_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_config_flash/plc_config_flash.c
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_rule_flash/plc_rule_flash.c
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_wdt/plc_wdt.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_service/plc_secure_service.c
 )
 
 add_library(splc_services STATIC ${SPLC_SERVICES_SRC})
@@ -63,6 +64,7 @@ target_include_directories(splc_services PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_config_flash
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_rule_flash
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_wdt
+    ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_service
 )
 
 # plc_rtc.c includes splc_epoch.h (Layer U, utils/epoch/). Only the header
@@ -133,5 +135,10 @@ target_link_libraries(splc_services PUBLIC
 
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/plc_secure)
 target_link_libraries(splc_services PUBLIC splc_secure)
+
+# plc_secure_service.c creates the handshake task (FreeRTOS build only): needs FreeRTOS.h / task.h.
+if(SPLC_OS_INCLUDE_DIRS)
+    target_include_directories(splc_services PRIVATE ${SPLC_OS_INCLUDE_DIRS})
+endif()
 
 target_compile_features(splc_services PUBLIC c_std_11)
