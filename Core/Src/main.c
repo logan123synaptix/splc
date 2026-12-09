@@ -21,8 +21,10 @@
 #include "cmsis_os2.h"
 #include "adc.h"
 #include "gpdma.h"
+#include "hash.h"
 #include "icache.h"
 #include "usart.h"
+#include "rng.h"
 #include "rtc.h"
 #include "tim.h"
 #include "usb.h"
@@ -564,6 +566,8 @@ int main(void)
   MX_USB_PCD_Init();
   MX_ADC1_Init();
   MX_RTC_Init();
+  MX_HASH_Init();
+  MX_RNG_Init();
   /* USER CODE BEGIN 2 */
   #if TEST_RS485
   xTaskCreate(rs485_test_task, "rs485t", PLC_TASK_STACK_WORDS, NULL, PLC_TASK_PRIORITY, NULL);
