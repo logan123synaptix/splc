@@ -28,13 +28,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
-# Test build only: hardware HASH + TRNG self-test on LPUART1 (Core/Src/secure_selftest.c). Default OFF.
-# Turn ON with:  cmake -DSPLC_SECURE_SELFTEST=ON ...   Never ship a build made with it ON.
-option(SPLC_SECURE_SELFTEST "Add the HASH/TRNG board self-test task (test builds only)" OFF)
-
-# Self-test build only: micro-ecc timing mode. Build once ON and once OFF to compare.
-option(SPLC_UECC_CONSTANT_TIME "micro-ecc uECC_CONSTANT_TIME in the self-test build" ON)
-
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -71,30 +64,6 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )
-
-# Self-test build: extra source, symbol and library (splc_secure carries plc_secure_kdf.h and, through
-# splc_components, sx_hash.h / sx_trng.h).
-if(SPLC_SECURE_SELFTEST)
-    message(WARNING "SPLC_SECURE_SELFTEST is ON: test build, not for production")
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/secure_selftest.c)
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPLC_SECURE_SELFTEST=1)
-    target_link_libraries(${CMAKE_PROJECT_NAME} splc_secure)
-
-    # micro-ecc: P-256 only, always -O2 (also in Debug).
-    set(_UECC ${CMAKE_CURRENT_SOURCE_DIR}/simple_plc/libs/micro_ecc)
-    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/secure_ecc_bench.c
-        ${_UECC}/uECC.c)
-    set_source_files_properties(${_UECC}/uECC.c PROPERTIES COMPILE_OPTIONS "-O2")
-    target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${_UECC})
-    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
-        uECC_CONSTANT_TIME=$<BOOL:${SPLC_UECC_CONSTANT_TIME}>
-        uECC_OPTIMIZATION_LEVEL=2
-        uECC_SUPPORTS_secp160r1=0
-        uECC_SUPPORTS_secp192r1=0
-        uECC_SUPPORTS_secp224r1=0
-        uECC_SUPPORTS_secp256k1=0)
-endif()
 
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
