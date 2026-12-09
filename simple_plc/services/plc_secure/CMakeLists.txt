@@ -6,6 +6,8 @@ add_library(splc_secure STATIC
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_kdf.c
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_aead.c
     ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_frame.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/plc_secure_handshake.c
+    ${_LIBS}/micro_ecc/uECC.c
     ${_LIBS}/poly1305_donna/poly1305-donna.c
 )
 target_include_directories(splc_secure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -13,3 +15,14 @@ target_include_directories(splc_secure PRIVATE ${_LIBS}/chacha20 ${_LIBS}/poly13
 # sx_hash.h: the driver is in platforms/ (hardware HASH).
 target_link_libraries(splc_secure PUBLIC splc_components)
 target_compile_features(splc_secure PUBLIC c_std_11)
+
+# micro-ecc: P-256 only, constant time, always -O2 (also in Debug).
+target_include_directories(splc_secure PRIVATE ${_LIBS}/micro_ecc)
+set_source_files_properties(${_LIBS}/micro_ecc/uECC.c PROPERTIES COMPILE_OPTIONS "-O2")
+target_compile_definitions(splc_secure PRIVATE
+    uECC_CONSTANT_TIME=1
+    uECC_OPTIMIZATION_LEVEL=2
+    uECC_SUPPORTS_secp160r1=0
+    uECC_SUPPORTS_secp192r1=0
+    uECC_SUPPORTS_secp224r1=0
+    uECC_SUPPORTS_secp256k1=0)

@@ -1,4 +1,4 @@
-/* HMAC-SHA256. Chip-independent contract; the firmware driver lives in platforms/. */
+/* SHA-256 and HMAC-SHA256. Chip-independent contract; the firmware driver lives in platforms/. */
 #ifndef SX_HASH_H
 #define SX_HASH_H
 
@@ -7,6 +7,10 @@
 #include <stdint.h>
 
 #define SX_SHA256_SIZE 32U
+
+/* msg_len must be non-zero. false = error: digest is wiped and must not be used.
+ * Call from one task only. */
+bool sx_sha256(const uint8_t *msg, size_t msg_len, uint8_t digest[SX_SHA256_SIZE]);
 
 /* key_len and msg_len must be non-zero. false = error: mac is wiped and must not be used.
  * Call from one task only. */

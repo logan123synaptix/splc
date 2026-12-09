@@ -13,6 +13,30 @@
 
 #define HASH_TIMEOUT_MS 100U
 
+bool sx_sha256(const uint8_t *msg, size_t msg_len, uint8_t digest[SX_SHA256_SIZE])
+{
+    HASH_ConfigTypeDef cfg;
+    bool ok = false;
+
+    if (digest == NULL) {
+        return false;
+    }
+    if (msg != NULL && msg_len != 0U && HAL_HASH_GetConfig(&hhash, &cfg) == HAL_OK) {
+        cfg.DataType  = HASH_BYTE_SWAP;
+        cfg.Algorithm = HASH_ALGOSELECTION_SHA256;
+
+        ok = HAL_HASH_SetConfig(&hhash, &cfg) == HAL_OK &&
+             HAL_HASH_Start(&hhash, msg, (uint32_t)msg_len, digest, HASH_TIMEOUT_MS) == HAL_OK;
+    }
+    if (!ok) {
+        memset(digest, 0, SX_SHA256_SIZE);
+        /* Restart the peripheral so that a later call can succeed. */
+        (void)HAL_HASH_DeInit(&hhash);
+        (void)HAL_HASH_Init(&hhash);
+    }
+    return ok;
+}
+
 bool sx_hmac_sha256(const uint8_t *key, size_t key_len,
                     const uint8_t *msg, size_t msg_len,
                     uint8_t mac[SX_SHA256_SIZE])
