@@ -1,8 +1,9 @@
 #include "plc_secure_service.h"
 
+#include <stddef.h>   /* NULL: also used by the SPLC_SECURE_ENABLE = 0 stubs below */
+
 #if SPLC_SECURE_ENABLE
 
-#include <stddef.h>
 #include <string.h>
 
 #include "plc_secure_block.h"
