@@ -53,6 +53,7 @@ set(SPLC_PLATFORM_STM32H5_SRC
     ${CMAKE_CURRENT_SOURCE_DIR}/spi/stm32h5_spi.c
     ${CMAKE_CURRENT_SOURCE_DIR}/i2c/stm32h5_i2c.c
     ${CMAKE_CURRENT_SOURCE_DIR}/trng/stm32h5_trng.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/hash/stm32h5_hash.c
 )
 
 # stm32h5_spi.c / stm32h5_i2c.c compile to nothing when CubeMX has not enabled

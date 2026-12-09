@@ -8,7 +8,8 @@ hkdf = os.path.join(root, "simple_plc", "libs", "hkdf")
 poly = os.path.join(root, "simple_plc", "libs", "poly1305_donna")
 chacha = os.path.join(root, "simple_plc", "libs", "chacha20")
 cc = os.environ.get("CC", "gcc")
-ours = [os.path.join(root, "test", "secure_host.c")] + [
+hashdir = os.path.join(root, "simple_plc", "components", "hash")
+ours = [os.path.join(root, "test", "secure_host.c"), os.path.join(root, "test", "sx_hash_host.c")] + [
     os.path.join(src, f) for f in ("plc_secure_block.c", "plc_secure_kdf.c", "plc_secure_aead.c",
                                   "plc_secure_frame.c")]
 third = [os.path.join(hkdf, f) for f in
@@ -19,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for files, flags in ((ours, ["-Wall", "-Wextra", "-Werror"]), (third, ["-w"])):
         for f in files:
             objs.append(os.path.join(tmp, os.path.basename(f) + ".o"))
-            subprocess.check_call([cc, "-std=c11", *flags, "-I", src, "-I", hkdf, "-I", poly, "-I", chacha,
+            subprocess.check_call([cc, "-std=c11", *flags, "-I", src, "-I", hashdir, "-I", hkdf, "-I", poly, "-I", chacha,
                                    "-c", f, "-o", objs[-1]])
     exe = os.path.join(tmp, "secure_host.exe")
     subprocess.check_call([cc, *objs, "-o", exe])
