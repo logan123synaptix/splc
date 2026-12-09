@@ -28,6 +28,10 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 project(${CMAKE_PROJECT_NAME})
 message("Build type: " ${CMAKE_BUILD_TYPE})
 
+# Test build only: hardware HASH + TRNG self-test on LPUART1 (Core/Src/secure_selftest.c). Default OFF.
+# Turn ON with:  cmake -DSPLC_SECURE_SELFTEST=ON ...   Never ship a build made with it ON.
+option(SPLC_SECURE_SELFTEST "Add the HASH/TRNG board self-test task (test builds only)" OFF)
+
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
@@ -64,6 +68,15 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined symbols
 )
+
+# Self-test build: extra source, symbol and library (splc_secure carries plc_secure_kdf.h and, through
+# splc_components, sx_hash.h / sx_trng.h).
+if(SPLC_SECURE_SELFTEST)
+    message(WARNING "SPLC_SECURE_SELFTEST is ON: test build, not for production")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/secure_selftest.c)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE SPLC_SECURE_SELFTEST=1)
+    target_link_libraries(${CMAKE_PROJECT_NAME} splc_secure)
+endif()
 
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
