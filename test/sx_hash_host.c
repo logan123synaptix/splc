@@ -15,3 +15,18 @@ bool sx_hmac_sha256(const uint8_t *key, size_t key_len,
     }
     return true;
 }
+
+bool sx_sha256(const uint8_t *msg, size_t msg_len, uint8_t digest[SX_SHA256_SIZE])
+{
+    USHAContext ctx;
+    uint8_t full[USHAMaxHashSize];
+    if (USHAReset(&ctx, SHA256) != shaSuccess ||
+        USHAInput(&ctx, msg, (unsigned int)msg_len) != shaSuccess ||
+        USHAResult(&ctx, full) != shaSuccess) {
+        return false;
+    }
+    for (size_t i = 0; i < SX_SHA256_SIZE; i++) {
+        digest[i] = full[i];
+    }
+    return true;
+}
