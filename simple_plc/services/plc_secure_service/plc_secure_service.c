@@ -67,11 +67,26 @@ void plc_secure_service_init(void)
         return;
     }
 
-    /* UID: bytes in the order they are read from UID_BASE (what plc_secure_block_check expects). */
-    const volatile uint8_t *uid = (const volatile uint8_t *)UID_BASE;
-    for (size_t i = 0; i < SPLC_UID_SIZE; i++) {
-        s_uid[i] = uid[i];
+    /* UID: bytes in the order they are in memory at UID_BASE (what plc_secure_block_check expects).
+     * STM32H5 errata (also noted in libs/tinyusb/hw/bsp/stm32h5/family.c): reading UID_BASE with the
+     * ICACHE enabled raises a precise BusFault -> HardFault. So the ICACHE is switched off for the three
+     * word reads and put back as it was. Word reads, not bytes. */
+    _Static_assert(SPLC_UID_SIZE == 12, "UID is read as three 32-bit words");
+    uint32_t uid_w[3];
+    const volatile uint32_t *uid = (const volatile uint32_t *)UID_BASE;
+#if defined(ICACHE_CR_EN)
+    const uint32_t icache_was_on = ICACHE->CR & ICACHE_CR_EN;
+    ICACHE->CR &= ~ICACHE_CR_EN;
+#endif
+    uid_w[0] = uid[0];
+    uid_w[1] = uid[1];
+    uid_w[2] = uid[2];
+#if defined(ICACHE_CR_EN)
+    if (icache_was_on != 0U) {
+        ICACHE->CR |= ICACHE_CR_EN;
     }
+#endif
+    memcpy(s_uid, uid_w, SPLC_UID_SIZE);
 
     /* The block is memory mapped. It is read, never copied: the private key stays in Flash. */
     const uint8_t *blk = (const uint8_t *)SPLC_FLASH_SECURITY_ADDR;
