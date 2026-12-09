@@ -41,6 +41,11 @@
  *   TEST_RS485   = 1 : RS485 Remote I/O slave test on USART1 (see rs485_test_task() below).
  *   both 0           : normal firmware (PLC engine).
  * Default (nothing defined) stays TEST_RS485 = 1; set TEST_LED_RGB to 1 to switch to the LED test. */
+
+#ifndef SPLC_SECURE_SELFTEST
+#define SPLC_SECURE_SELFTEST 1
+#endif
+
 #ifndef TEST_LED_RGB
 #define TEST_LED_RGB 0
 #endif
@@ -583,6 +588,11 @@ int main(void)
   #else
   plc_engine_init();
   #endif
+  #endif
+
+  #if defined(SPLC_SECURE_SELFTEST) && SPLC_SECURE_SELFTEST
+    extern void secure_selftest_start(void);
+    secure_selftest_start();
   #endif
   /* USER CODE END 2 */
 
