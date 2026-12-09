@@ -42,6 +42,10 @@
  *   both 0           : normal firmware (PLC engine).
  * Default (nothing defined) stays TEST_RS485 = 1; set TEST_LED_RGB to 1 to switch to the LED test. */
 
+#ifndef SPLC_SECURE_SELFTEST
+#define SPLC_SECURE_SELFTEST 1
+#endif
+
 #ifndef TEST_LED_RGB
 #define TEST_LED_RGB 0
 #endif
