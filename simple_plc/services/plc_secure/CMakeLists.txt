@@ -13,8 +13,11 @@ add_library(splc_secure STATIC
 )
 target_include_directories(splc_secure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(splc_secure PRIVATE ${_LIBS}/chacha20 ${_LIBS}/poly1305_donna)
-# sx_hash.h: the driver is in platforms/ (hardware HASH).
-target_link_libraries(splc_secure PUBLIC splc_components)
+# sx_hash.h / sx_trng.h: the drivers (sx_sha256, sx_hmac_sha256, sx_trng_read) are in platforms/.
+# splc_secure CALLS them, so it must come BEFORE the platform library on the link line. Without this
+# edge CMake puts splc_platform_* ahead of splc_secure; the linker (with -flto) then pulls the
+# stm32h5_trng/hash members only in its second pass, after LTO already dropped HAL_RNG_*/HAL_HASH_*/hhash.
+target_link_libraries(splc_secure PUBLIC splc_components ${SPLC_PLATFORM_TARGET})
 target_compile_features(splc_secure PUBLIC c_std_11)
 
 # micro-ecc: P-256 only, constant time, always -O2 (also in Debug).
