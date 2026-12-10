@@ -5,6 +5,7 @@ Nguồn đã đọc: mesh_wf `8038943`, splc `baa1ffb`, paa_bot `096862f` (`Modb
 Quy ước nhãn: [ĐỌC] đã đọc trong code/tài liệu; [ĐO] đo trên board; [SUY LUẬN] suy ra, chưa kiểm; [ĐỀ XUẤT] firmware đề nghị, chờ xác nhận; [CHƯA XÁC MINH].
 Quy ước mục: mục 2 là đã thống nhất; mục 3 là CHỜ xác nhận; mục 4 là CHƯA chốt. Không tự chuyển mục khi chưa có xác nhận.
 Tài liệu đi kèm: `SPLC_Flash_Layout_New.md` (mục 3.1: Rule / Config / Payload), `SPLC_SPEC_SECURITY_FIRMWARE.md`.
+Cập nhật 10/12/2026 (chiều): đối chiếu lại mesh_wf `429d711` (đã có wrap secure link cho Modbus TCP) và splc `38e81bc`; đã đọc `plc_mqtt.h`, `plc_mqtt_sub.h`, `plc_mqtt_tls.h`, `splc_mqtt_wire.h`, phần export/import của `plc_mqtt.c`. Các ICD `SPLC_SPEC_MQTT_001..004` và `SPLC_PAYLOAD_STORAGE_DESIGN.md` đã chuyển sang bản đồ V3.
 
 ## 1. Bản đồ đang chạy trên firmware hiện tại (V2, trước khi đổi)
 
@@ -106,7 +107,7 @@ RFC nêu Method, TriggerMode, PayloadMode nhưng không có vị trí bit. [Đ�
 | `+160..+223` | 64 | Template[192..319] | `CustomTemplate` (≤ 128 ký tự) |
 | `+224..+319` | 96 | Template[320..511] | 8 Fields × (Key 16 B + Unit 6 B + TagIndex 2 B) = 192 B |
 
-Url (`+32..+95`) vắt qua ranh `+64` giữa Config và Payload; firmware ghép/tách, App không thấy. Chỗ trống ở `+17` của Pub: theo RFC là "trống", theo team App thực tế là `tag_decimals` [CHƯA XÁC MINH].
+Url (`+32..+95`) vắt qua ranh `+64` giữa Config và Payload; firmware ghép/tách, App không thấy. Chỗ trống ở `+17` của Pub: firmware đã định nghĩa `+17` là `tag_decimals` (số chữ số thập phân của tag k, 2 bit mỗi tag; App ghi 0) [ĐỌC `splc_mqtt_wire.h`], còn RFC ghi "trống": RFC cần sửa. Với slot HTTP, `+17` vẫn là dành riêng theo RFC.
 
 ### 3.4 Khối Commit & Status `0x38E0..0x38E5`
 Ghi `0xA5A5` vào `+0` để commit; commit chạy đồng bộ [ĐỌC `splc_mqtt_wire.h`].
@@ -147,7 +148,7 @@ Firmware V2 và V3 dùng cùng địa chỉ cho nội dung khác nhau, và firmw
 
 ## 4. CHƯA chốt
 
-1. Pub được dùng cả slot 8..15 hay giới hạn Pub ≤ 8 và HTTP lấy phần còn lại. Hiện `SPLC_MQTT_MAX_TELEMETRY_BLOCKS` là 8. Mở 16 slot cần thêm ít nhất 5.120 B RAM cho một ảnh slot, gấp đôi nếu có cả bản nháp và bản đang chạy [SUY LUẬN; chưa đọc `plc_mqtt.c`]. RAM hiện 91.264 B (32,77%) [ĐO].
+1. Pub được dùng cả slot 8..15 hay giới hạn Pub ≤ 8 và HTTP lấy phần còn lại. Hiện `SPLC_MQTT_MAX_TELEMETRY_BLOCKS` là 8. Mở 16 slot làm mỗi ảnh slot tăng từ 5.120 B lên 10.240 B; `plc_mqtt.c` giữ hai ảnh (`s_tel` đang chạy và `s_tel_draft` bản nháp), nên RAM tăng thêm 10.240 B [ĐỌC kích thước mảng trong `plc_mqtt.c`]. Mặt nạ nháp `s_draft_mask` là `uint16_t` và không đủ bit cho 16 slot + broker + Will, phải nâng lên 32 bit [ĐỌC]. RAM hiện 91.264 B (32,77%) [ĐO].
 2. Tag dữ liệu của HTTP nằm hai nơi: `TagIndices[8]` ở `+7..+14` và `TagIndex` trong từng Field ở `+224`. Cần chốt nguồn chuẩn.
 3. `CustomTemplate` của HTTP giảm còn 128 ký tự (bản RFC trước là 456 B); Url ≤ 128; HTTPS/TLS không được nhắc, chưa biết ST67 hỗ trợ TLS cho HTTP client [CHƯA XÁC MINH].
 4. `CustomHeaders` có thể chứa Bearer token, nằm Flash dạng rõ, và Upload ngược (F6) khôi phục nguyên vẹn. Cần quyết định có che khi đọc lại không.
