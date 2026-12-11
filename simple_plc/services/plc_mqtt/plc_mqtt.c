@@ -1,4 +1,5 @@
 #include "plc_mqtt.h"
+#include "plc_http.h"
 
 #if SPLC_MQTT_ENABLE
 
@@ -429,9 +430,28 @@ static bool fail(uint8_t code)
 
 uint8_t plc_mqtt_last_error(void) { return s_last_err; }
 
+static unsigned slot_kind(const uint16_t *blk)
+{
+    return (blk[TB_CONTROL] & SPLC_OUTBOUND_KIND_MASK) >> SPLC_OUTBOUND_KIND_SHIFT;
+}
+
 static bool block_valid(const uint16_t *blk, unsigned index)
 {
     const uint16_t ctrl = blk[TB_CONTROL];
+
+    /* The other bits of +0 mean something else for each kind, so branch first. Kinds 2..7 are reserved. */
+    if (slot_kind(blk) != SPLC_OUTBOUND_KIND_MQTT_PUB) {
+        if ((ctrl & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U) {
+            return true;
+        }
+        const uint8_t err = (slot_kind(blk) == SPLC_OUTBOUND_KIND_HTTP_CLIENT)
+                                ? plc_http_slot_check(blk) : SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
+        if (err != SPLC_MQTT_COMMIT_ERR_NONE) {
+            log_warn(TAG, "COMMIT: slot %u (BlockKind %u) refused, code %u", index, slot_kind(blk), (unsigned)err);
+            return fail(err);
+        }
+        return true;
+    }
 
     if (((ctrl & SPLC_MQTT_CTRL_MODE_MASK) >> SPLC_MQTT_CTRL_MODE_SHIFT) > SPLC_MQTT_MODE_PERIODIC) {
         log_warn(TAG, "COMMIT: block %u: bad MODE", index);
@@ -449,12 +469,6 @@ static bool block_valid(const uint16_t *blk, unsigned index)
 
     if ((ctrl & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U) {
         return true;                        /* disabled: nothing else is checked */
-    }
-
-    /* HTTP slots (kind 1) are refused until services/plc_http exists; kinds 2..7 are reserved. */
-    if ((ctrl & SPLC_OUTBOUND_KIND_MASK) != 0U) {
-        log_warn(TAG, "COMMIT: block %u: BlockKind not supported", index);
-        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
 
     const uint16_t tag_count = blk[TB_TAG_COUNT];
@@ -816,15 +830,20 @@ bool plc_mqtt_broker_import(const uint8_t *in)
     return true;
 }
 
-unsigned plc_mqtt_active_count(void)
+static unsigned active_of_kind(unsigned kind)
 {
     unsigned n = 0U;
     for (unsigned i = 0; i < BLOCKS; i++) {
-        if ((s_tel[i][TB_CONTROL] & SPLC_MQTT_CTRL_ENABLED_BIT) != 0U) {
+        if ((s_tel[i][TB_CONTROL] & SPLC_MQTT_CTRL_ENABLED_BIT) != 0U && slot_kind(s_tel[i]) == kind) {
             n++;
         }
     }
     return n;
+}
+
+unsigned plc_mqtt_active_count(void)
+{
+    return active_of_kind(SPLC_OUTBOUND_KIND_MQTT_PUB);
 }
 
 void plc_mqtt_will_export(uint8_t *out)
@@ -884,8 +903,8 @@ static bool broker_ready(void)
 
 static bool block_active(const uint16_t *blk)
 {
-    if ((blk[TB_CONTROL] & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U) {
-        return false;
+    if ((blk[TB_CONTROL] & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U || slot_kind(blk) != SPLC_OUTBOUND_KIND_MQTT_PUB) {
+        return false;                       /* an HTTP slot is never published: its Url is not a topic */
     }
     const uint16_t en = blk[TB_EN_TAG];
     return (en == 0xFFFFU) || (en < MAX_TAGS && tag_read(en) != 0);
@@ -1193,10 +1212,13 @@ void plc_mqtt_commit_read(uint16_t offset, uint16_t quantity, uint16_t *register
         case SPLC_MQTT_COMMIT_REG_STATUS:     v = s_cs_status; break;
         case SPLC_MQTT_COMMIT_REG_ERROR:      v = s_cs_error; break;
         case SPLC_MQTT_COMMIT_REG_ACTIVE_PUB: v = (uint16_t)plc_mqtt_active_count(); break;
+#if SPLC_MQTT_ENABLE
+        case SPLC_MQTT_COMMIT_REG_ACTIVE_HTTP: v = (uint16_t)active_of_kind(SPLC_OUTBOUND_KIND_HTTP_CLIENT); break;
+#endif
 #if SPLC_MQTT_SUB_ENABLE
         case SPLC_MQTT_COMMIT_REG_ACTIVE_SUB: v = (uint16_t)plc_mqtt_sub_active_count(); break;
 #endif
-        default: break;                       /* +0 (write-only) reads 0; +5 (active HTTP) is 0 until plc_http */
+        default: break;                       /* +0 (write-only) reads 0 */
         }
         registers_out[i] = v;
     }

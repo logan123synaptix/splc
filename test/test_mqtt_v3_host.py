@@ -8,8 +8,14 @@ MAIN = r"""
 #include <stdio.h>
 #include <string.h>
 #include "plc_mqtt.h"
+#include "plc_rtc.h"
+#include "plc_tagtype.h"
 static int fail;
 void tag_write(uint16_t i, int32_t v) { (void)i; (void)v; }
+/* Referenced by the publish scan. MinGW keeps unused sections despite --gc-sections, so they must exist. */
+int32_t tag_read(uint16_t i) { (void)i; return 0; }
+plc_tagtype_t plc_tagtype_get(uint16_t i) { (void)i; return (plc_tagtype_t)0; }
+bool plc_rtc_get_epoch(uint32_t *e) { (void)e; return false; }
 #define CHECK(n, c) do { int ok = (c); printf("  %s  %s\n", ok ? "PASS" : "FAIL", n); fail += !ok; } while (0)
 static uint8_t hdr[PLC_MQTT_FLASH_SIZE], tmpl[PLC_MQTT_TMPL_FLASH_SIZE], brk[PLC_MQTT_BROKER_FLASH_SIZE];
 static uint16_t rd(unsigned off) { uint16_t v; plc_mqtt_telemetry_read((uint16_t)off, 1, &v); return v; }
