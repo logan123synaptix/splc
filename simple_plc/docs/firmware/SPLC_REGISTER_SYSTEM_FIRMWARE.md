@@ -3,7 +3,7 @@
 Ngày soạn: 10/12/2026. Chip: STM32H523CCU6, nhánh `non_os`.
 Nguồn đã đọc: mesh_wf `8038943`, splc `baa1ffb`, paa_bot `096862f` (`ModbusRegisterMap.cs`, `simpleplc_protocol_v2_0.h`); RFC `SPLC-RFC-COMM-V3` của team App (bản 09/12/2026, chỉ MQTT_PUB + HTTP_CLIENT, `TCP_CLIENT` để giai đoạn sau).
 Quy ước nhãn: [ĐỌC] đã đọc trong code/tài liệu; [ĐO] đo trên board; [SUY LUẬN] suy ra, chưa kiểm; [ĐỀ XUẤT] firmware đề nghị, chờ xác nhận; [CHƯA XÁC MINH].
-Quy ước mục: mục 2 là đã thống nhất; mục 3 là CHỜ xác nhận; mục 4 là CHƯA chốt. Không tự chuyển mục khi chưa có xác nhận.
+Quy ước mục: mục 2 là đã thống nhất; mục 3 là đề nghị firmware và phản hồi App; mục 4 là CHƯA chốt. Không tự chuyển mục khi chưa có xác nhận. Cập nhật 10/12/2026: chủ dự án đã xác nhận các điểm App phản hồi; tổng hợp ở mục 2 ("Quyết định sau phản hồi App"). Riêng bit 7 `CaSource` chủ dự án đã chốt nhưng chưa gửi App xác nhận.
 Tài liệu đi kèm: `SPLC_Flash_Layout_New.md` (mục 3.1: Rule / Config / Payload), `SPLC_SPEC_SECURITY_FIRMWARE.md`.
 Cập nhật 10/12/2026 (chiều): đối chiếu lại mesh_wf `429d711` (đã có wrap secure link cho Modbus TCP) và splc `38e81bc`; đã đọc `plc_mqtt.h`, `plc_mqtt_sub.h`, `plc_mqtt_tls.h`, `splc_mqtt_wire.h`, phần export/import của `plc_mqtt.c`. Các ICD `SPLC_SPEC_MQTT_001..004` và `SPLC_PAYLOAD_STORAGE_DESIGN.md` đã chuyển sang bản đồ V3.
 
@@ -89,9 +89,27 @@ Chi tiết offset, thứ tự ghi và kiểm khi khởi động: `SPLC_Flash_Lay
 - [ĐỀ XUẤT] Bài thử nhỏ trên board: mở một kết nối HTTPS, gửi POST, đo thời gian chặn.
 - Câu hỏi về CA, mTLS gửi team App: mục 4, điểm 8.
 
-## 3. Đề nghị firmware và phản hồi team App (App phản hồi 10/12/2026; các mục chờ chủ dự án CHỐT)
+### Quyết định sau phản hồi App (chốt 10/12/2026, chủ dự án xác nhận)
 
-> Nhãn [APP XÁC NHẬN 10/12] nghĩa là team App đã đồng ý bằng văn bản; chưa chuyển sang [CHỐT] cho đến khi chủ dự án xác nhận. Điểm 3.2 là đề nghị bit khác của App, firmware chưa chấp nhận.
+- **Cờ phiên bản:** `WireProfile = 3` tại `0x0020`; bỏ đề xuất bit 17 ở `0x0A08`. App chặn Deploy khi `WireProfile < 3`. Firmware chỉ báo 3 khi bản đồ V3 đã chạy; board khác giữ 2 (mục 3.6). [CHỐT]
+- **Pub + HTTP ≤ 16**, Pub dùng được slot 8..15. [CHỐT]
+- **Thứ tự Deploy** (App đang chạy): Tag Catalog, Timer, Counter, truyền thông (Outbound, Sub, Broker, TLS), Modbus Master, Will, commit truyền thông `0x38E0`, Rule Table (`0x9000`/`0xA000`), DTU Routing `0x1680`. [CHỐT]
+- **Sub chuyển sang sector Config** (Flash layout mục 3.1). [CHỐT]
+- **BlockKind:** `0 = MQTT_PUB`, `1 = HTTP_CLIENT`, `2..7` dành riêng. [CHỐT]
+- **Commit:** `+3` ActivePub (0..16), `+5` ActiveHttp (0..16), mã lỗi mới `8 = URL_INVALID`. [CHỐT]
+- **Cờ năng lực:** bit 11 FLOAT32, bit 12 HTTP_CLIENT, bit 13 TRANSPARENT_STREAM; Pub `+17` = `tag_decimals`. [CHỐT]
+- **Tag HTTP:** JSON đọc `Fields[0..7].TagIndex` (`+224..+319`); Raw/Custom đọc `DataTagIndex` (`+17`); App bỏ ghi `TagIndices[8]`. [CHỐT]
+- **Chuỗi:** Url, CustomHeaders, CustomTemplate tối đa 127 byte UTF-8 + `\0` (64 reg); chưa hỗ trợ JWT dài; không che token khi Upload ngược. Vùng `0x1600..0x163F` bỏ khi bật V3. [CHỐT]
+- **Runtime HTTP:** `HttpStatusTagIndex` ghi mã HTTP thật (0 khi lỗi transport/DNS/TLS/timeout); `HttpErrorTagIndex` boolean (1 khi status ≥ 400 hoặc lỗi kết nối); không retry ngầm; `TimeoutSec` 1..30; `PeriodicIntervalSec` 1..65535 (0 không hợp lệ khi Cyclic). [CHỐT]
+- **mTLS:** Phase 2; Phase 1 firmware trả INVALID_FIELD nếu bit 6 = 1. [CHỐT]
+- **Kiểm trường:** chỉ khi `Enabled = 1`; slot tắt App ghi `0x0000` vào `+0`. [CHỐT]
+- **Bit `+0` của slot HTTP (layout của App):** bit 0 Enabled; bit 1..2 Method (1 POST, 2 PUT; 0 và 3 dự phòng); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls; **bit 7 CaSource**; bit 8..10 BlockKind = 1; bit 11..15 = 0. [CHỐT]
+- **CaSource (bit 7), chính sách CA:** `0` = có Root CA ở khối TLS thì dùng nó, chưa nạp thì dùng CA bundle của module; `1` = bỏ qua Root CA, chỉ dùng CA bundle. Mỗi kết nối một lần bắt tay, không thử rồi fallback. Thay đề nghị "thử Root CA rồi fallback" của App. [CHỐT bởi chủ dự án; chưa gửi App xác nhận. Việc module có CA bundle: CHƯA XÁC MINH; nếu không có, bit 7 = 1 bị từ chối.]
+- **Từ chối khi `Enabled = 1`:** Method 0 hoặc 3; PayloadMode 3; UseMtls = 1 (Phase 1); bit 11..15 khác 0; BlockKind 2..7; Url rỗng hoặc sai (mã 8). Các lỗi trường trả mã 6 (INVALID_FIELD). [ĐỀ XUẤT firmware, chưa có code]
+
+## 3. Đề nghị firmware và phản hồi team App (App phản hồi 10/12/2026; chủ dự án đã xác nhận, tổng hợp ở mục 2)
+
+> Nhãn [APP XÁC NHẬN 10/12] nghĩa là team App đã đồng ý bằng văn bản; các điểm đó nay đã được chủ dự án xác nhận và ghi [CHỐT] ở mục 2. Mục này giữ lại diễn biến trao đổi.
 
 ### 3.1 BlockKind
 `CONTROL_FLAGS` (`+0`), bit 8..10 (`0x0700`): `0 = MQTT_PUB`, `1 = HTTP_CLIENT`, `2..7` dành riêng (ví dụ `2 = TCP_CLIENT` sau này). Team App đã dùng giá trị này trong code [ĐỌC `OutboundBlockKindHttpClient = 1`] và log deploy ghi `BlockKind=1` cho HTTP. Bản RFC 09/12 trước đó từng đặt `1 = MQTT_SUB, 2 = HTTP`; hai bản không giống nhau. [APP XÁC NHẬN 10/12] `0 = MQTT_PUB`, `1 = HTTP_CLIENT`, `2..7` dành riêng; bỏ cách đánh số cũ (1 = SUB, 2 = HTTP).
@@ -100,7 +118,7 @@ Chi tiết offset, thứ tự ghi và kiểm khi khởi động: `SPLC_Flash_Lay
 - [CHƯA XÁC MINH] Firmware hiện tại có từ chối bit 8..10 ≠ 0 hay không; nếu không, board V2 sẽ coi slot HTTP là Pub (Topic là nửa đầu URL).
 
 ### 3.2 Bit của `+0` cho HTTP
-**Đề nghị của App 10/12 [ĐỀ XUẤT App, firmware chưa chấp nhận]** (thay đề nghị của firmware bên dưới): bit 0 Enabled; bit 1..2 Method (1 = POST, 2 = PUT; 0 và 3 dự phòng, để mở rộng GET/PATCH); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls (0 = HTTPS một chiều, 1 = dùng Client Cert + Key đã nạp ở khối TLS); bit 7 = 0; bit 8..10 BlockKind = 1. Nếu chấp nhận, [ĐỀ XUẤT firmware] từ chối Method 0 và 3, PayloadMode 3, bit 7 khác 0 (commit lỗi 5 hoặc 6).
+**Layout của App 10/12 [CHỐT 10/12/2026, thay đề nghị cũ của firmware bên dưới; bit 7 nay là `CaSource`, xem mục 2]:** bit 0 Enabled; bit 1..2 Method (1 = POST, 2 = PUT; 0 và 3 dự phòng, để mở rộng GET/PATCH); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls (0 = HTTPS một chiều, 1 = dùng Client Cert + Key đã nạp ở khối TLS); bit 7 = 0 theo bản App gửi (nay CaSource); bit 8..10 BlockKind = 1. [ĐỀ XUẤT firmware] từ chối Method 0 và 3, PayloadMode 3, UseMtls = 1 ở Phase 1, bit 11..15 khác 0 (commit lỗi 5 hoặc 6).
 
 Đề nghị cũ của firmware (nay bị thay nếu chấp nhận phương án App): RFC nêu Method, TriggerMode, PayloadMode nhưng không có vị trí bit. [ĐỀ XUẤT]: bit 0 Enabled (cùng vị trí với Pub để mã dùng chung kiểm được); bit 1 Method (0 POST, 1 PUT); bit 2 TriggerMode (0 Event, 1 Cyclic); bit 3..4 PayloadMode (0 JSON theo Fields, 1 CustomTemplate, 2 Raw); bit 5..7 dành riêng, ghi 0; bit 8..10 BlockKind.
 
@@ -167,26 +185,26 @@ Firmware V2 và V3 dùng cùng địa chỉ cho nội dung khác nhau, nên App 
 ## 4. CHƯA chốt
 
 1. [CHỐT 10/12/2026 theo chủ dự án] Pub được dùng slot 8..15: số Pub tối đa = 16 − số HTTP (Pub + HTTP ≤ 16), không giới hạn Pub ≤ 8. Hệ quả RAM, còn cần đo: hiện `SPLC_MQTT_MAX_TELEMETRY_BLOCKS` là 8. Mở 16 slot làm mỗi ảnh slot tăng từ 5.120 B lên 10.240 B; `plc_mqtt.c` giữ hai ảnh (`s_tel` đang chạy và `s_tel_draft` bản nháp), nên RAM tăng thêm 10.240 B [ĐỌC kích thước mảng trong `plc_mqtt.c`]. Mặt nạ nháp `s_draft_mask` là `uint16_t` và không đủ bit cho 16 slot + broker + Will, phải nâng lên 32 bit [ĐỌC]. RAM hiện 91.264 B (32,77%) [ĐO].
-2. Tag dữ liệu HTTP [APP XÁC NHẬN 10/12]: JSON chỉ đọc `Fields[0..7].TagIndex` (`+224..+319`); Raw/Custom đọc `DataTagIndex` (`+17`); App bỏ ghi `TagIndices[8]`. Chờ chủ dự án CHỐT.
-3. `CustomTemplate` của HTTP giảm còn 128 ký tự (bản RFC trước là 456 B); Url ≤ 128; App 10/12 xác nhận: tối đa 127 byte UTF-8 + 1 byte `\0` (64 reg) cho Url, CustomHeaders, CustomTemplate; dùng cho API Key / Basic Auth / Webhook nội bộ, chưa hỗ trợ JWT dài ở V3 [APP XÁC NHẬN, chờ CHỐT]. HTTPS đã chốt là yêu cầu (mục 2), khả năng của nền ST67 chưa xác minh.
-4. `CustomHeaders` có thể chứa Bearer token, nằm Flash dạng rõ, và Upload ngược (F6) khôi phục nguyên vẹn. [APP XÁC NHẬN 10/12] không che token trên dây Modbus (tránh ghi đè mất token khi Deploy lại); chờ chủ dự án CHỐT. Hệ quả: ai đọc được Modbus (kể cả qua kênh không mã hóa) đọc được token; chỉ chấp nhận khi kênh Modbus luôn qua secure link [SUY LUẬN].
+2. Tag dữ liệu HTTP [APP XÁC NHẬN 10/12]: JSON chỉ đọc `Fields[0..7].TagIndex` (`+224..+319`); Raw/Custom đọc `DataTagIndex` (`+17`); App bỏ ghi `TagIndices[8]`. [CHỐT 10/12, mục 2].
+3. `CustomTemplate` của HTTP giảm còn 128 ký tự (bản RFC trước là 456 B); Url ≤ 128; App 10/12 xác nhận: tối đa 127 byte UTF-8 + 1 byte `\0` (64 reg) cho Url, CustomHeaders, CustomTemplate; dùng cho API Key / Basic Auth / Webhook nội bộ, chưa hỗ trợ JWT dài ở V3 [APP XÁC NHẬN; CHỐT 10/12, mục 2]. HTTPS đã chốt là yêu cầu (mục 2), khả năng của nền ST67 chưa xác minh.
+4. `CustomHeaders` có thể chứa Bearer token, nằm Flash dạng rõ, và Upload ngược (F6) khôi phục nguyên vẹn. [APP XÁC NHẬN 10/12] không che token trên dây Modbus (tránh ghi đè mất token khi Deploy lại); [CHỐT 10/12, mục 2]. Hệ quả: ai đọc được Modbus (kể cả qua kênh không mã hóa) đọc được token; chỉ chấp nhận khi kênh Modbus luôn qua secure link [SUY LUẬN].
 5. Vùng `0x1600..0x163F` (HTTP cũ theo chú thích header App) có bỏ khi slot HTTP vào không [APP XÁC NHẬN 10/12: bỏ ghi khi MCU bật COMM_MAP_V3]; `0x1640..0x16BF` giữ cho TCP nên không đổi đợt này.
 6. Chi phí Flash của HTTP client chưa ước lượng: firmware còn 25.972 B tới mốc 200 KB [ĐO]. Chưa đọc `plc_wifi` / ST67 để biết nền socket có sẵn đến đâu.
 7. Thứ tự nạp [APP XÁC NHẬN 10/12; ĐỌC App `096862f` đã làm đúng thứ tự này (RuleTableWriter: Tag Catalog 0x0080, Timer 0x0B00, Counter 0x0B40, rồi truyền thông, Modbus Master, Will, commit truyền thông, Rule Table, DTU); chỉ khác chữ RFC 09/12 mà firmware đã ghi trước đó]: (1) ghi Outbound, Sub, Broker, Will, TLS rồi commit truyền thông `0x38E0 = 0xA5A5`; (2) ghi và commit Rule Table (`0x9000`/`0xA000 = 0xA5A5`); (3) bật DTU Routing `0x1680` sau cùng. Lý do App: Rule Table (có rule ON_RISE trên Conn/Done/Err) sẵn sàng trước khi DTU chạy. [CHƯA XÁC MINH] firmware có kiểm tag trong commit truyền thông dựa vào Rule Table hay chỉ dựa vào bảng tag runtime hay không, và có chặn/ghi nhận khi `0x1680` bật trước Rule Table hay không. [SUY LUẬN] Sub đã chuyển sang Config nên commit truyền thông không còn ghi sector Rule. Còn lại: `deploy_id` của Config phải khớp `seq_num` của Rule, mà Config (commit truyền thông) được commit trước Rule; chưa đọc `plc_persist` và nơi gọi ghi Flash để biết firmware ghép hai commit thế nào (xem Flash layout, sau bước khởi động).
-8. HTTPS, App trả lời 10/12 [APP XÁC NHẬN, chờ CHỐT]: xác thực server một chiều; server công cộng dùng CA bundle có sẵn trên module Wi-Fi; server nội bộ dùng chung Root CA của khối TLS (`0x3880..0x38C6`, chung với MQTT TLS); không nạp CA riêng từng slot; mTLS không bắt buộc, bit 6 `UseMtls` dùng lại Client Cert + Key của khối TLS.
+8. HTTPS, App trả lời 10/12 [APP XÁC NHẬN; chính sách CA nay chốt ở mục 2 (bit 7)]: xác thực server một chiều; server công cộng dùng CA bundle có sẵn trên module Wi-Fi; server nội bộ dùng chung Root CA của khối TLS (`0x3880..0x38C6`, chung với MQTT TLS); không nạp CA riêng từng slot; mTLS không bắt buộc, bit 6 `UseMtls` dùng lại Client Cert + Key của khối TLS.
    Điểm firmware cần xử lý:
    - [ĐỌC] khối TLS chỉ có một Root CA, một Client Cert, một Client Key (mask `0x38C3` bit 0..2). Nếu broker MQTT dùng CA nội bộ thì mọi HTTPS tới server công cộng phụ thuộc "CA bundle sẵn có"; còn nếu Root CA đã nạp là CA nội bộ thì HTTP tới server công cộng không dùng được Root CA đó. Cần chốt thứ tự ưu tiên khi cả hai cùng có.
    - [CHƯA XÁC MINH] "CA bundle có sẵn trên module": không thấy nhắc trong header driver ST67 (`w6x_api.h`, `w6x_types.h`); cần đọc firmware/tài liệu module hoặc đo bằng một kết nối thử.
    - [ĐỌC] mTLS: driver có `W6X_Net_TLS_Credential_AddByContent` với kiểu CA, chứng chỉ client và khóa riêng (`w6x_types.h`, `w6x_api.h`), nên về API là gắn được Client Cert + Key cho socket SSL; chưa chạy thử, chưa rõ kích thước tối đa, số tag và có xóa/nạp lại được mỗi lần kết nối không [SUY LUẬN]. Đề nghị trả lời App: bit 6 giữ chỗ, firmware từ chối bit 6 = 1 (lỗi INVALID_FIELD) cho đến khi bài thử trên board xong (Phase 2) [ĐỀ XUẤT].
-9. Phản hồi App lần 2 (10/12) [APP XÁC NHẬN, chờ CHỐT]:
+9. Phản hồi App lần 2 (10/12) [APP XÁC NHẬN; đã CHỐT ở mục 2]:
    - Pub + HTTP ≤ 16 theo mọi tỷ lệ.
-   - Firmware chỉ kiểm Method, PayloadMode, bit 7, bit 11..15, BlockKind khi Enabled = 1. Slot tắt hoặc dọn: App ghi `0x0000` vào `+0`.
+   - Firmware chỉ kiểm Method, PayloadMode, bit 11..15, BlockKind khi Enabled = 1 (bit 7 nay là CaSource, không còn bị từ chối). Slot tắt hoặc dọn: App ghi `0x0000` vào `+0`.
    - Bit 6 UseMtls: Phase 1 firmware trả INVALID_FIELD nếu = 1; App luôn ghi 0 đến Phase 2.
    - `HttpStatusTagIndex`: mã HTTP thật; lỗi transport/DNS/TLS/timeout ghi 0. `HttpErrorTagIndex`: boolean, 1 khi status ≥ 400 hoặc lỗi DNS/TLS/timeout/kết nối. Không retry ngầm trong scan cycle.
    - `TimeoutSec` 1..30, `PeriodicIntervalSec` 1..65535 (0 không hợp lệ khi Cyclic).
    - Mã commit 8 = `URL_INVALID`: App đồng ý.
    Chưa có code cho các điểm trên.
-10. Chứng chỉ khi cả hai cùng có [CHƯA CHỐT]: App đề nghị thử Root CA ở khối TLS trước, nếu thất bại hoặc issuer không khớp thì dùng CA bundle của module. Rủi ro [SUY LUẬN]: hai lần bắt tay TLS liên tiếp trong vòng lặp non-OS có thể chặn lâu hơn gấp đôi; "CA bundle" của module chưa xác minh (App cũng nói là giả định). Phương án khác [ĐỀ XUẤT]: một chính sách cố định (có Root CA thì chỉ dùng nó, không thì dùng bundle), hoặc một bit trong slot chọn nguồn CA (bit 7 đang dành riêng). Cần đo thời gian bắt tay trên board trước khi chọn.
+10. Chứng chỉ khi cả hai cùng có [CHỐT 10/12/2026: dùng bit 7 `CaSource`, mục 2; đoạn dưới là phân tích ban đầu]: App đề nghị thử Root CA ở khối TLS trước, nếu thất bại hoặc issuer không khớp thì dùng CA bundle của module. Rủi ro [SUY LUẬN]: hai lần bắt tay TLS liên tiếp trong vòng lặp non-OS có thể chặn lâu hơn gấp đôi; "CA bundle" của module chưa xác minh (App cũng nói là giả định). Phương án khác [ĐỀ XUẤT]: một chính sách cố định (có Root CA thì chỉ dùng nó, không thì dùng bundle), hoặc một bit trong slot chọn nguồn CA (bit 7 đang dành riêng). Cần đo thời gian bắt tay trên board trước khi chọn.
 
 ## 5. Tương thích và sự cố 10/12/2026
 
