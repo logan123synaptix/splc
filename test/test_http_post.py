@@ -24,6 +24,7 @@ static int host(const splc_http_request_t *r, void *c)
     (void)c; if (refuse) return -1;
     sent++; last = *r; strcpy(url, r->url); strcpy(hdr, r->headers); strcpy(body, r->body); return 0;
 }
+static void done(unsigned s, uint16_t st, bool te) { splc_http_complete((uint8_t)s, last.req_id, st, te); }
 static void wr(unsigned off, uint16_t v) { plc_mqtt_telemetry_write((uint16_t)off, 1, &v); }
 static void str(unsigned off, const char *s)
 {
@@ -62,36 +63,48 @@ int main(void)
     tags[11] = 1; plc_http_scan(2);
     CHECK("one request in flight", sent == 1);
     tags[10] = 0; plc_http_scan(3); tags[10] = 1; plc_http_scan(4);
-    splc_http_complete(1, 200, false); plc_http_scan(5);
+    done(1, 200, false); plc_http_scan(5);
     CHECK("result of another slot ignored", tags[20] == 1 && sent == 1);
-    splc_http_complete(0, 201, false); plc_http_scan(6);
+    done(0, 201, false); plc_http_scan(6);
     CHECK("done", tags[20] == 0 && tags[30] == 201 && tags[40] == 1 && tags[50] == 0);
     CHECK("waiting slot goes next, busy trigger dropped", sent == 2 && last.slot == 1);
     plc_http_scan(7);
     CHECK("done pulse lasts one cycle", tags[40] == 0 && sent == 2);
-    splc_http_complete(1, 404, false); plc_http_scan(8);
+    done(1, 404, false); plc_http_scan(8);
     CHECK("404 is an error", tags[31] == 404 && tags[51] == 1 && tags[41] == 0);
     tags[10] = 0; plc_http_scan(9); tags[10] = 1; plc_http_scan(10);
-    splc_http_complete(0, 200, true); plc_http_scan(11);
+    done(0, 200, true); plc_http_scan(11);
     CHECK("transport error", tags[30] == 0 && tags[50] == 1);
     tags[10] = 0; plc_http_scan(12); refuse = 1; tags[10] = 1; plc_http_scan(13); refuse = 0; plc_http_scan(14);
     CHECK("refused request is dropped", sent == 3 && tags[20] == 0);
     tags[10] = 0; plc_http_scan(15); tags[10] = 1; plc_http_scan(16);
     slot(0, 0x20, "http://a/raw", "content-type: x/y"); commit();
     CHECK("reconfigured while busy: busy cleared", sent == 4 && tags[20] == 0);
-    tags[30] = 99; splc_http_complete(0, 200, false); plc_http_scan(17);
+    tags[30] = 99; done(0, 200, false); plc_http_scan(17);
     CHECK("stale result ignored", tags[30] == 99 && tags[40] == 0);
     CHECK("raw body, own content type", sent == 5 && strcmp(body, "-7") == 0 && strcmp(hdr, "content-type: x/y\r\n") == 0);
-    splc_http_complete(0, 200, false); tags[10] = 0; tags[11] = 0; plc_http_scan(18);
+    done(0, 200, false); tags[10] = 0; tags[11] = 0; plc_http_scan(18);
     slot(0, 0x08 | 0x10, "http://a/c", ""); str(160, "{\"v\":{val},\"t\":{ts}}"); commit();
     plc_http_scan(100);
     CHECK("cyclic stopped while trigger is 0", sent == 5);
     tags[10] = 1; plc_http_scan(200);
     CHECK("cyclic starts at once, custom body", sent == 6 && strcmp(body, "{\"v\":-7,\"t\":1000}") == 0);
-    splc_http_complete(0, 200, false); plc_http_scan(2199);
+    done(0, 200, false); plc_http_scan(2199);
     CHECK("not before the interval", sent == 6);
     plc_http_scan(2200);
     CHECK("again after the interval", sent == 7);
+    /* host never answers: TimeoutSec 5 + 10 s backstop (sent at 2200) */
+    uint16_t old = last.req_id;
+    plc_http_scan(17199);
+    CHECK("silent host: still busy before the backstop", tags[20] == 1);
+    plc_http_scan(17200);
+    CHECK("silent host: error pulse, status 0", tags[50] == 1 && tags[30] == 0);
+    plc_http_scan(19200);          /* the next cyclic period */
+    CHECK("silent host: next request goes out with a new id", sent == 8 && last.req_id != old && tags[20] == 1);
+    tags[30] = 77; splc_http_complete(0, old, 200, false); plc_http_scan(19201);
+    CHECK("late answer of the dropped request ignored", tags[30] == 77 && tags[20] == 1);
+    done(0, 200, false); plc_http_scan(19202);
+    CHECK("current id accepted", tags[30] == 200 && tags[20] == 0);
     printf("\nTOTAL FAIL = %d\n", fail);
     return fail != 0;
 }

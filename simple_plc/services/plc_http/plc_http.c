@@ -219,6 +219,8 @@ static uint8_t  s_flight = NO_SLOT;
 static bool     s_stale;                /* the slot was reconfigured: ignore the result */
 static bool     s_have_result;
 static bool     s_transport_error;
+static uint16_t s_req_id;               /* NOT cleared by plc_http_init(): old answers stay old */
+static uint32_t s_sent_ms, s_limit_ms;
 static uint16_t s_http_status;
 static uint16_t s_busy_tag, s_status_tag, s_done_tag, s_error_tag;
 
@@ -246,9 +248,9 @@ uint32_t plc_http_capabilities(void)
     return (s_request != NULL) ? PLC_HTTP_CAP_HTTP_CLIENT : 0U;
 }
 
-void splc_http_complete(uint8_t slot, uint16_t http_status, bool transport_error)
+void splc_http_complete(uint8_t slot, uint16_t req_id, uint16_t http_status, bool transport_error)
 {
-    if (slot == s_flight && slot != NO_SLOT && !s_have_result) {
+    if (slot == s_flight && slot != NO_SLOT && req_id == s_req_id && !s_have_result) {
         s_http_status     = http_status;
         s_transport_error = transport_error;
         s_have_result     = true;       /* the tags are written by the next scan */
@@ -439,7 +441,7 @@ static void update_trigger(const splc_http_slot_t *s, slot_rt_t *rt, uint32_t no
     }
 }
 
-static void send(unsigned i, const splc_http_slot_t *s)
+static void send(unsigned i, const splc_http_slot_t *s, uint32_t now_ms)
 {
     const int len = render(s);
     if (len < 0 || !get_str(s->url, s_url)) {
@@ -452,6 +454,10 @@ static void send(unsigned i, const splc_http_slot_t *s)
     splc_http_request_t req;
     memset(&req, 0, sizeof(req));
     req.slot        = (uint8_t)i;
+    if (++s_req_id == 0U) {
+        s_req_id = 1U;
+    }
+    req.req_id      = s_req_id;
     req.method      = (uint8_t)splc_http_method(s->control);
     req.timeout_sec = s->timeout_sec;
     req.url         = s_url;
@@ -463,6 +469,8 @@ static void send(unsigned i, const splc_http_slot_t *s)
     s_flight      = (uint8_t)i;
     s_stale       = false;
     s_have_result = false;
+    s_sent_ms     = now_ms;
+    s_limit_ms    = ((uint32_t)s->timeout_sec + PLC_HTTP_BACKSTOP_SEC) * 1000U;
     s_busy_tag    = s->busy_tag;
     s_status_tag  = s->status_tag;
     s_done_tag    = s->done_tag;
@@ -484,6 +492,11 @@ void plc_http_scan(uint32_t now_ms)
     }
     if (s_request == NULL) {
         return;
+    }
+    if (s_flight != NO_SLOT && !s_have_result && (uint32_t)(now_ms - s_sent_ms) >= s_limit_ms) {
+        s_http_status     = 0U;             /* the host never answered: end it like a transport error */
+        s_transport_error = true;
+        s_have_result     = true;
     }
     if (s_flight != NO_SLOT && s_have_result) {
         if (!s_stale) {
@@ -512,7 +525,7 @@ void plc_http_scan(uint32_t now_ms)
         if (s_rt[i].pending) {
             s_rt[i].pending = false;
             s_rr = (i + 1U) % SLOTS;
-            send(i, (const splc_http_slot_t *)plc_mqtt_slot(i));
+            send(i, (const splc_http_slot_t *)plc_mqtt_slot(i), now_ms);
             break;                          /* one attempt per scan */
         }
     }

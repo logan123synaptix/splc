@@ -11,10 +11,15 @@
 
 #define PLC_HTTP_CAP_HTTP_CLIENT   0x00001000UL   /* bit 12 of 0x0A08 */
 
+/* No result TimeoutSec + this many seconds after a request was accepted: the library drops it
+ * (Busy = 0, status 0, Error pulse), so a faulty host cannot block every HTTP slot for ever. */
+#define PLC_HTTP_BACKSTOP_SEC      10U
+
 /* ------------------------------------------------------------------ host-facing API */
 
 typedef struct {
     uint8_t     slot;
+    uint16_t    req_id;        /* never 0; give it back to splc_http_complete() */
     uint8_t     method;        /* 1 POST, 2 PUT */
     bool        use_tls;       /* phase 1: always false */
     bool        use_mtls;
@@ -32,9 +37,9 @@ typedef int (*splc_http_request_fn)(const splc_http_request_t *req, void *ctx);
 
 bool splc_http_register(splc_http_request_fn fn, void *ctx);
 
-/* Result of the accepted request. http_status = the real HTTP code; transport_error = DNS, TLS,
+/* Result of the accepted request. A req_id that is not the one in flight is ignored. http_status = the real HTTP code; transport_error = DNS, TLS,
  * timeout or connection failure (the status tag then gets 0). */
-void splc_http_complete(uint8_t slot, uint16_t http_status, bool transport_error);
+void splc_http_complete(uint8_t slot, uint16_t req_id, uint16_t http_status, bool transport_error);
 
 /* ------------------------------------------------------------------ library side */
 

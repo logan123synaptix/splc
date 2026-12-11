@@ -199,6 +199,13 @@ def run(exe, kind, vendor, d_dev, cert):
     r = mcu.rx(step(), sealed(inner(fc16(30, list(range(1, 104))))))
     check("largest write (103 registers): 215 B inner frame fits", len(r) == 1 and open_reply(r[0])[1] == inner(fc16(30, [1] * 103)[:5]))
 
+    for count in (106, 110, 125):
+        r = mcu.rx(step(), sealed(inner(fc03(0, count))))
+        check(f"read of {count} registers: encrypted exception 0x03, not silence",
+              len(r) == 1 and open_reply(r[0])[1] == inner(bytes([0x83, 3])))
+    r = mcu.rx(step(), sealed(inner(fc03(1, 1))))
+    check("normal read still works after an exception", len(r) == 1 and open_reply(r[0])[1] == reg_reply(1, 1))
+
     # ---- attacks and counters ----
     base = mcu.stats()["dropped"]
     check("tampered tag: silent", silent(mcu.rx(step(), sealed(inner(fc03(0, 1)), flip=True))))

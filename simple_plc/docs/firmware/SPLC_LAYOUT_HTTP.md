@@ -130,7 +130,7 @@ Một lần commit kiểm cả draft; có một lỗi thì **không áp dụng g
 
 [ĐỌC `plc_http.c`] Xung Done/Error do `plc_http.c` tự giữ (`s_pulse`), xóa ở lần quét kế tiếp. Slot bị cấu hình lại khi đang gửi thì Busy về 0 và kết quả bị bỏ qua.
 
-**Ràng buộc cho host:** host phải tự áp TimeoutSec và luôn gọi `splc_http_complete()`. splc không có timeout dự phòng: thiếu lời gọi này thì mọi slot HTTP đứng. [ĐỌC `plc_http.c`]
+**Ràng buộc cho host:** host tự áp TimeoutSec và luôn gọi `splc_http_complete()` với đúng `req_id`. Lưới an toàn của splc: sau TimeoutSec + 10 s (`PLC_HTTP_BACKSTOP_SEC`) không có kết quả thì Busy = 0, HttpStatus = 0, xung Error; kết quả về muộn bị bỏ qua. [ĐỌC `plc_http.c`]
 
 ## 7. Giao diện với host
 
@@ -139,6 +139,7 @@ splc không có client mạng (quyết định 31 của MQTT, áp dụng cho HTT
 ```c
 typedef struct {
     uint8_t  slot;
+    uint16_t req_id;          /* khác 0; host trả lại trong splc_http_complete() */
     uint8_t  method;          /* 1 POST, 2 PUT */
     bool     use_tls;         /* giai đoạn 1: luôn false */
     bool     use_mtls;
@@ -157,7 +158,7 @@ typedef int (*splc_http_request_fn)(const splc_http_request_t *req, void *ctx);
 bool splc_http_register(splc_http_request_fn fn, void *ctx);
 
 /* Host báo kết quả. http_status = mã HTTP thật; transport_error = true khi lỗi DNS/TLS/timeout/kết nối. */
-void splc_http_complete(uint8_t slot, uint16_t http_status, bool transport_error);
+void splc_http_complete(uint8_t slot, uint16_t req_id, uint16_t http_status, bool transport_error);
 ```
 
 - Chạy trong engine context, giống MQTT [ĐỌC `plc_mqtt.h`].
