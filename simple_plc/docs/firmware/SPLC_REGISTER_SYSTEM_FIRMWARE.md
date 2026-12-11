@@ -83,8 +83,8 @@ Chi tiết offset, thứ tự ghi và kiểm khi khởi động: `SPLC_Flash_Lay
 
 - [CHỐT theo yêu cầu chủ dự án] HTTP_CLIENT phải hỗ trợ HTTPS.
 - [ĐỌC] Thư viện ST67 trong `mesh_wf` có kiểu socket SSL (`W6X_NET_SSL_PROTOCOL`) và gán chứng chỉ qua `TLS_SEC_TAG_LIST` (`w6x_types.h`).
-- [CHƯA XÁC MINH] Board build ST67 theo T01 (TCP/IP trong module) hay T02 (lwIP phía STM32): `libs/st67w611/CMakeLists.txt` mặc định T02, chưa tìm thấy nơi board chọn. Nếu T02, TLS có thể phải chạy trên STM32 và Flash còn 25.972 B khó đủ [SUY LUẬN].
-- [SUY LUẬN] Nếu T01, nhiều khả năng không cần thêm mbedTLS vào Flash của STM32. Firmware vẫn phải tự viết phần ghép request và đọc status code.
+- [CHỐT theo chủ dự án 11/12/2026; ĐỌC build] Board dùng ST67 kiến trúc **T01** (module chạy TCP/IP và socket, giao tiếp AT). `SynaptixSDK/libs/CMakeLists.txt` đặt `ST67W611_ARCH = T01` với FORCE (mặc định của thư viện là T02, bị ghi đè). Chưa build nên chưa đo Flash.
+- [SUY LUẬN] Với T01, TLS chạy trong module nên nhiều khả năng không cần thêm mbedTLS vào Flash của STM32. Firmware vẫn phải tự viết phần ghép request và đọc status code qua socket SSL của driver (`W6X_NET_SSL_PROTOCOL`).
 - Rủi ro cần đo trước khi cam kết: kết nối và bắt tay TLS có thể chặn vòng lặp non-OS vài giây, ảnh hưởng chu kỳ PLC và IWDG [SUY LUẬN]. Chưa kiểm SNI, số socket còn lại khi chạy cùng Modbus TCP và MQTT, chỗ chứa thêm CA trong sector Cert.
 - [ĐỀ XUẤT] Bài thử nhỏ trên board: mở một kết nối HTTPS, gửi POST, đo thời gian chặn.
 - Câu hỏi về CA, mTLS gửi team App: mục 4, điểm 8.
