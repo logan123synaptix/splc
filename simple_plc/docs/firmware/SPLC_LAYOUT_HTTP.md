@@ -38,8 +38,8 @@ Nguồn: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` (mục 2, 3), `SPLC_Flash_Layout_New
 | `+3` | 1 | TimeoutSec | 1..30 |
 | `+4` | 1 | HttpBusyTagIndex | `0xFFFF` = không dùng |
 | `+5` | 1 | HttpStatusTagIndex | mã HTTP thật; 0 khi lỗi DNS/TLS/timeout/kết nối |
-| `+6` | 1 | FieldCount | số Fields dùng trong chế độ JSON |
-| `+7..+14` | 8 | dành riêng | App ghi 0 (App bỏ `TagIndices[8]`) |
+| `+6` | 1 | FieldCount | 0..8; số Fields dùng trong chế độ JSON |
+| `+7..+14` | 8 | không dùng | App ghi `0xFFFF` (thư 11/12); cách kiểm xem mục 5 |
 | `+15` | 1 | HttpDoneTagIndex | `0xFFFF` = không dùng |
 | `+16` | 1 | HttpErrorTagIndex | `0xFFFF` = không dùng |
 | `+17` | 1 | DataTagIndex | dùng cho Raw và Custom |
@@ -51,7 +51,7 @@ Nguồn: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` (mục 2, 3), `SPLC_Flash_Layout_New
 
 Nguồn bảng: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` mục 3.3 [ĐỌC]; thứ tự `+2`/`+3` (PeriodicIntervalSec trước, TimeoutSec sau) và `+4`/`+5` theo thứ tự liệt kê trong RFC [SUY LUẬN].
 
-**Mỗi Field = 12 thanh ghi (24 B):** Key 16 B (8 thanh ghi), Unit 6 B (3 thanh ghi), TagIndex 1 thanh ghi. Field i bắt đầu tại `+224 + 12·i`; TagIndex của Field i ở `+224 + 12·i + 11` (`+235, +247, ... +319`). [SUY LUẬN từ thứ tự "Key 16 B + Unit 6 B + TagIndex 2 B" trong RFC; **CHƯA XÁC MINH với App**.]
+**Mỗi Field = 12 thanh ghi (24 B):** Key 16 B (8 thanh ghi), Unit 6 B (3 thanh ghi), TagIndex 1 thanh ghi. Field i bắt đầu tại `+224 + 12·i`; TagIndex của Field i ở `+224 + 12·i + 11` (`+235, +247, ... +319`). [CHỐT, App xác nhận 11/12/2026]
 
 Chuỗi (Url, CustomHeaders, CustomTemplate): 127 byte UTF-8 + 1 byte NUL; thanh ghi thứ 64 luôn kết thúc bằng NUL [CHỐT, App xác nhận 11/12/2026]. Không che token khi Upload ngược [CHỐT].
 
@@ -84,18 +84,20 @@ Mã lỗi theo bảng ở mục 9. Mọi dòng dưới đây là [ĐỀ XUẤT] 
 | CaSource = 1 (giai đoạn 1) | 6 |
 | TimeoutSec ∉ 1..30 | 6 |
 | Cyclic và PeriodicIntervalSec = 0 | 6 |
-| `+7..+14` hoặc `+18..+31` ≠ 0 | 5 |
+| `+7..+14` khác `0xFFFF` và khác `0`; hoặc `+18..+31` ≠ 0 | 5 |
 | JSON: FieldCount ∉ 1..8, hoặc Key rỗng/ký tự không in được, hoặc Key có `"` hay `\` | 3 (Key), 6 (FieldCount) |
 | Raw: DataTagIndex không tồn tại | 6 |
 | Custom: template sai cú pháp hoặc token | 3 |
 | Custom/JSON: body trường hợp xấu nhất > 512 B | 4 |
-| CustomHeaders có ký tự điều khiển ngoài định dạng cho phép (chống chèn header) | 6 |
+| CustomHeaders: dòng không trống mà thiếu `:`, Name rỗng, hoặc có ký tự điều khiển khác `\r` `\n` | 6 |
 | Url rỗng, không có NUL cuối, không bắt đầu `http://`, host rỗng, port ngoài 1..65535 | 8 |
 | Url bắt đầu `https://` (giai đoạn 1) | 8 |
 
-[CHƯA XÁC MINH] (a) định dạng CustomHeaders (một hay nhiều header, ký tự phân tách); (b) `plc_mqtt_validate_draft()` có kiểm tag tồn tại cho Done/Err tag của Pub hay không, nên HTTP chưa biết có kiểm tag Busy/Status/Done/Error/Trig theo cùng cách.
+[CHƯA XÁC MINH] `plc_mqtt_validate_draft()` có kiểm tag tồn tại cho Done/Err tag của Pub hay không, nên HTTP chưa biết có kiểm tag Busy/Status/Done/Error/Trig theo cùng cách.
 
 Template HTTP dùng chung bộ token với Pub [CHỐT, App xác nhận 11/12/2026].
+
+**Định dạng CustomHeaders:** các cặp `Name: Value`, phân tách bằng `\n` hoặc `\r\n`; bỏ dòng trống, tách tại `:` đầu tiên, cắt khoảng trắng hai đầu Name và Value [CHỐT, App xác nhận 11/12/2026]. App cho phép Firmware hỗ trợ thêm `;`; Firmware **không** tách theo `;` vì giá trị header có thể chứa `;` (ví dụ `application/json; charset=utf-8`) [ĐỀ XUẤT].
 
 Một lần commit kiểm cả draft; có một lỗi thì **không áp dụng gì**, bỏ toàn bộ draft [ĐỌC `plc_mqtt.h`].
 
@@ -219,7 +221,7 @@ Việc mở HTTPS ở splc là bỏ các điều kiện từ chối `https://`, 
 
 ## 13. Việc còn mở
 
-1. Chờ App xác nhận hai điểm: vị trí TagIndex trong Field (mục 3), định dạng CustomHeaders (mục 5).
+1. Chờ App xác nhận: không dùng `;` để phân tách CustomHeaders (mục 5).
 2. Đọc thân `plc_mqtt_validate_draft()` để chốt cách kiểm tag Busy/Status/Done/Error/Trig và cơ chế xung tag.
 3. Test host: kiểm tra từng dòng mục 5, ghép/tách Url qua ranh Config/Payload, `payload_crc32` sai thì tắt Outbound, body JSON/Custom/Raw, trigger Event/Cyclic với host giả.
 4. Cập nhật `SPLC_REGISTER_SYSTEM_FIRMWARE.md`, `SPLC_Flash_Layout_New.md`, `SPLC_PAYLOAD_STORAGE_DESIGN.md` theo các quyết định ngày 11/12/2026 (danh sách trong phản hồi phiên làm việc).
