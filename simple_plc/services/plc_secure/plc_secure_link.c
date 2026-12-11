@@ -129,16 +129,19 @@ static void finish_reply(plc_secure_link_t *l)
     uint8_t       *pt  = s_tx + hdr + PLC_SECURE_HEADER_SIZE;
     size_t         n   = 0U;
     bool           ok  = (l->rep_over == 0U);
+    bool           too_big = !ok;
 
     if (ok && l->framing == PLC_SECURE_FRAMING_RTU) {
         n = l->rep_len;
         ok = (n <= SPLC_MAX_PAYLOAD_SIZE);
+        too_big = !ok;
         if (ok) memcpy(pt, l->rep, n);
     } else if (ok) {   /* TCP: MBAP -> RTU with CRC */
         ok = (l->rep_len >= 8U) && (l->rep_len == 6U + be16(l->rep + 4));
         if (ok) {
             n = (size_t)l->rep_len - 6U + 2U;
             ok = (n <= SPLC_MAX_PAYLOAD_SIZE);
+            too_big = !ok;
         }
         if (ok) {
             memcpy(pt, l->rep + 6, n - 2U);
@@ -146,6 +149,18 @@ static void finish_reply(plc_secure_link_t *l)
             pt[n - 2U] = (uint8_t)(c & 0xFFU);
             pt[n - 1U] = (uint8_t)(c >> 8);
         }
+    }
+    /* A reply that does not fit the secure frame becomes exception 0x03: silence looks like a lost link. */
+    const size_t at = (l->framing == PLC_SECURE_FRAMING_RTU) ? 0U : 6U;   /* unit, then function code */
+    if (too_big && l->rep_len >= at + 2U) {
+        pt[0] = l->rep[at];
+        pt[1] = (uint8_t)(l->rep[at + 1U] | 0x80U);
+        pt[2] = 0x03U;
+        const uint16_t c = crc16(pt, 3U);
+        pt[3] = (uint8_t)(c & 0xFFU);
+        pt[4] = (uint8_t)(c >> 8);
+        n  = 5U;
+        ok = true;
     }
     const uint8_t  unit = (l->framing == PLC_SECURE_FRAMING_RTU) ? l->unit_id : l->req_unit;
     l->reply_secure = 0U;
@@ -457,7 +472,9 @@ int32_t plc_secure_link_write(const uint8_t *buf, uint16_t count, int32_t timeou
         return l->io.write(buf, count, timeout_ms, l->io.ctx);   /* answer to a plain request */
     }
     if ((uint32_t)l->rep_len + count > BUF) {
-        l->rep_over = 1U;                             /* too long to encrypt: dropped in finish_reply() */
+        l->rep_over = 1U;                             /* too long to encrypt: finish_reply() sends an exception */
+        memcpy(l->rep + l->rep_len, buf, BUF - l->rep_len);   /* keeps unit and function code */
+        l->rep_len = BUF;
         return (int32_t)count;
     }
     memcpy(l->rep + l->rep_len, buf, count);
