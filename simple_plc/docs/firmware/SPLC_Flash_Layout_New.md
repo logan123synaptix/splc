@@ -1,8 +1,8 @@
-# SimplePLC — Thiết kế layout Flash (v2.1 + sector bảo mật)
+# SimplePLC — Thiết kế layout Flash (v2.2 + sector bảo mật)
 
 > **Trạng thái (07/12/2026): TÀI LIỆU NỘI BỘ.** Thay thế bản 30/11/2026 (v1, có Rule A/B và Payload backup).
 
-> **Cập nhật 10/12/2026 (layout v2.2, ĐỀ XUẤT, chưa có code):** vùng *kết nối và cấu hình khối truyền thông* (Broker và 16 slot Outbound Pub/HTTP) chuyển từ Rule sang Config; Rule chỉ giữ phần logic (rule, FB, Sub, Pulse); Payload bỏ header, CRC và seq do Config giữ. Chi tiết ở mục 3.1. Bản này cũng **sửa lỗi cộng** của bản 07/12: dòng Config từng ghi "... + 192 Broker = 1.538", nhưng 1.538 B là tổng *chưa có* Broker (16+640+512+128+64+64+114), và Broker thực tế nằm trong Rule [ĐỌC `plc_rule_flash.h`, `plc_config_flash.h`, `splc_flash_define.h`]. Số liệu firmware cập nhật theo build đo ngày 09–10/12.
+> **Cập nhật 10/12/2026 (layout v2.2: [CHỐT] việc chia Config/Rule/Payload; các chi tiết kỹ thuật nêu ở cuối tài liệu chưa chốt; chưa có code):** vùng *kết nối và cấu hình khối truyền thông* (Broker, 16 slot Outbound Pub/HTTP và Sub) chuyển từ Rule sang Config; Rule chỉ giữ phần logic (rule, FB, Pulse); Payload bỏ header, CRC và seq do Config giữ. Chi tiết ở mục 3.1. Bản này cũng **sửa lỗi cộng** của bản 07/12: dòng Config từng ghi "... + 192 Broker = 1.538", nhưng 1.538 B là tổng *chưa có* Broker (16+640+512+128+64+64+114), và Broker thực tế nằm trong Rule [ĐỌC `plc_rule_flash.h`, `plc_config_flash.h`, `splc_flash_define.h`]. Số liệu firmware cập nhật theo build đo ngày 09–10/12.
 
 ## 1. Bản đồ (chip 256 KB, mọi `NUM` = 1)
 
@@ -30,16 +30,16 @@ Mỗi vùng dữ liệu cấp phát đúng 1 sector = 8.192 B. Cột "Đang dùn
 
 | Vùng | Cấp phát (B) | Đang dùng (B) | Còn thừa (B) | Căn cứ |
 |---|--:|--:|--:|---|
-| Rule | 8.192 | tối đa 3.336 (40,7%) với cấu hình mặc định; tối đa 5.004 (61,1%) khi bật Subscribe + Pulse | ≥ 4.856 (mặc định); ≥ 3.188 (bật đủ) | 8 B header + 100 rule × 32 B + 128 B FB = 3.336; cộng 1.408 (Sub) + 260 (Pulse) = 5.004. Section MQTT (1.220 B, nay sẽ là 2.244 B nếu giữ lại với 16 slot) rời Rule sang Config (mục 3.1) |
+| Rule | 8.192 | tối đa 3.336 (40,7%) với cấu hình mặc định; tối đa 3.596 (43,9%) khi bật Pulse | ≥ 4.856 (mặc định); ≥ 4.596 (bật đủ) | 8 B header + 100 rule × 32 B + 128 B FB = 3.336; cộng 260 (Pulse) = 3.596; Sub (1.408 B) rời Rule sang Config theo quyết định 10/12 (mục 3.1). Section MQTT (1.220 B, nay sẽ là 2.244 B nếu giữ lại với 16 slot) rời Rule sang Config (mục 3.1) |
 | Payload | 8.192 | 8.192 (100%) | 0 | 16 slot × 512 B, hết sector theo thiết kế; không còn header, CRC-32 và seq nằm ở Config (mục 3.1) |
 | Retain | 8.192 | 8.064 (98,4%) | 128 (1,6%) | 56 trang × 144 B (54 vòng chính + 2 trang ngắt PVD) |
 | Retain backup | 8.192 | tối đa 8.064 (98,4%) | 128 | cùng định dạng Retain; hai sector đổi vai nhau nên tại một thời điểm một bên có thể gần trống |
 | Cert (MQTT) | 8.192 | chưa đo | chưa đo | chứa 3 chứng chỉ PEM; phụ thuộc chứng chỉ đã nạp, `ST67_CERT_MAX_SIZE` = 3.840 B [ĐỌC macro] |
-| Config | 8.192 | tối đa 3.786 (46,2%); 3.672 nếu không có Wi-Fi | ≥ 4.406 (53,8%) | 16 B header + 640 MB + 512 MBW + 128 TYPES + 64 Zigbee + 64 Will + 114 Wi-Fi = 1.538 (hiện có); cộng 192 Broker + 2.056 Outbound = 3.786 (v2.2) |
+| Config | 8.192 | tối đa 5.194 (63,4%); 5.080 nếu không có Wi-Fi | ≥ 2.998 (36,6%) | 16 B header + 640 MB + 512 MBW + 128 TYPES + 64 Zigbee + 64 Will + 114 Wi-Fi = 1.538 (hiện có); cộng 192 Broker + 2.056 Outbound = 3.786; cộng 1.408 Sub = 5.194 (v2.2) |
 | **Bảo mật** | 8.192 | 256 (3,1%) | 7.936 (96,9%) | khối 256 B ở đầu sector (mục 4) |
 | Firmware | 204.800 (200 KB) | 178.828 (87,3%) | 25.972 (12,7%, khoảng 3,2 sector) | ĐO phiên 09–10/12/2026, bản đầy đủ có bảo mật |
 
-Nhận xét [SUY LUẬN từ bảng]: vùng firmware chỉ còn 25.972 B, sát hơn nhiều so với bản 07/12 (43.764 B), nên HTTP client và 16 slot Outbound phải ước lượng Flash trước khi cam kết. Sector bảo mật trống 7.936 B. Payload và Retain gần như đầy theo thiết kế. Rule và Config đều còn dư lớn sau khi section MQTT rời Rule (Rule ≥ 3.188 B, Config ≥ 4.406 B).
+Nhận xét [SUY LUẬN từ bảng]: vùng firmware chỉ còn 25.972 B, sát hơn nhiều so với bản 07/12 (43.764 B), nên HTTP client và 16 slot Outbound phải ước lượng Flash trước khi cam kết. Sector bảo mật trống 7.936 B. Payload và Retain gần như đầy theo thiết kế. Rule và Config đều còn dư lớn sau khi section MQTT rời Rule (Rule ≥ 4.596 B, Config ≥ 2.998 B sau khi Sub chuyển sang Config).
 
 ## 2. Công thức khi đổi số sector
 
@@ -63,21 +63,21 @@ Ràng buộc biên dịch đang có [ĐỌC]: `RETAIN_NUM == 1`; mọi `NUM ≥ 
 Chi tiết dung lượng và phương pháp lưu payload nằm ở `SPLC_PAYLOAD_STORAGE_DESIGN.md`; ở đây chỉ nhắc điểm liên quan layout.
 
 - **Rule (v2.2):** rule, FB, SUB, PULSE: phần *logic*. Header bản ghi 8 B (seq_num, rule_count + cờ, crc16). `deploy_id` không nằm ở đây: nó nằm ở header Config và bằng `seq_num` của bản ghi Rule [ĐỌC `plc_config_flash.h`]. Ghi theo đoạn, **header ghi sau cùng** nên mất điện giữa chừng thì bản ghi không hợp lệ [ĐỌC comment header]. Trong code, `rule_num > 1` chỉ hỗ trợ ở test trên máy [ĐỌC].
-- **Config:** một bản. Header 16 B, magic `0x4346`, `ver = 1` (v2.2: `ver = 2`), cờ section: MB, MBW, TYPES, ZIGBEE, WILL, WIFI (v2.2 thêm BROKER, OUTBOUND). Kích thước tối đa hiện tại 1.538 B với mọi section (1.424 B không Wi-Fi) [ĐỌC]; v2.2 là 3.786 B. Broker hiện nằm trong Rule vì `plc_mqtt_export()` đóng gói chung với header Pub [ĐỌC `plc_config_flash.h`]; HTTP chưa có định nghĩa trong firmware [ĐỌC: `services/` không có module HTTP].
+- **Config:** một bản. Header 16 B, magic `0x4346`, `ver = 1` (v2.2: `ver = 2`), cờ section: MB, MBW, TYPES, ZIGBEE, WILL, WIFI (v2.2 thêm BROKER, OUTBOUND, SUB). Kích thước tối đa hiện tại 1.538 B với mọi section (1.424 B không Wi-Fi) [ĐỌC]; v2.2 là 5.194 B. Broker hiện nằm trong Rule vì `plc_mqtt_export()` đóng gói chung với header Pub [ĐỌC `plc_config_flash.h`]; HTTP chưa có định nghĩa trong firmware [ĐỌC: `services/` không có module HTTP].
 - **Payload (v2.2):** 16 slot × 512 B = đúng 8192 B, thuần dữ liệu, không header; mọi siêu dữ liệu (seq, CRC-32) để ở Config (mục 3.1; tài liệu payload cũ còn mô tả header 16 B và 8 template, cần cập nhật).
 - **Retain:** 56 trang 144 B mỗi sector, 54 trang vòng chính + 2 trang dành cho ngắt PVD, 32 giá trị [ĐỌC]. Lưu định kỳ 10 phút theo `splcopts.h` của board và chỉ lưu khi giá trị đổi [ĐỌC comment]. Ước lượng tối đa ~2,7 lần xóa/ngày cho một sector; con số 10.000 chu kỳ xóa **chưa đối chiếu datasheet** [CHƯA XÁC MINH]. Với hai sector luân phiên, tải xóa chia đôi cho mỗi sector [SUY LUẬN].
 - **Cert:** 1 sector, địa chỉ `Retain backup − 1 sector` [ĐỌC macro].
 
-### 3.1 Layout v2.2: chia theo vai trò (ĐỀ XUẤT 10/12/2026, chưa có code)
+### 3.1 Layout v2.2: chia theo vai trò ([CHỐT] cách chia 10/12/2026; chi tiết kỹ thuật chưa chốt; chưa có code)
 
 Nguyên tắc chia [CHỐT theo ý chủ dự án, 10/12/2026]:
-- **Config** là cấu hình *kết nối/cổng* của một khối truyền thông (giống role, baudrate, databits của Modbus): Broker, và 16 slot Outbound (Pub hoặc HTTP: topic/URL, tag, trigger, chu kỳ...).
-- **Rule** là phần *logic*: rule, FB, Pulse, và Sub (Sub gắn pin vào tag nên giống rule hơn).
+- **Config** là cấu hình *kết nối/cổng* của một khối truyền thông (giống role, baudrate, databits của Modbus): Broker, 16 slot Outbound (Pub hoặc HTTP: topic/URL, tag, trigger, chu kỳ...) và Sub (topic nhận). [CHỐT 10/12/2026, theo chủ dự án: Sub chuyển từ Rule sang Config; lý do: App nạp và commit Sub cùng đợt truyền thông `0x38E0`, nên commit truyền thông chỉ chạm Config và Payload.]
+- **Rule** là phần *logic*: rule, FB, Pulse. (Quyết định đầu ngày 10/12 để Sub ở Rule vì Sub gắn pin vào tag; đã đảo.)
 - **Payload** là template, thuần dữ liệu.
 
-**Rule (tối đa 5.004 B, dư 3.188 B).** Header 8 B | rule_count × 32 B | FB V2 128 B | Sub 1.408 B | EXT/PULSE 260 B (chỉ khi Pulse có nội dung). Cờ bit 13 (MQTT) không còn dùng. Bản ghi cũ mang section MQTT phải bị từ chối: khi bit 13 trở thành một phần của `rule_count` thì `count > MAX_RULES` loại nó, đúng cơ chế build `SPLC_MQTT_ENABLE=0` đang dùng [ĐỌC `plc_rule_flash.h`; SUY LUẬN cho việc áp vào v2.2].
+**Rule (tối đa 3.596 B, dư 4.596 B).** Header 8 B | rule_count × 32 B | FB V2 128 B | EXT/PULSE 260 B (chỉ khi Pulse có nội dung). Cờ bit 13 (MQTT) không còn dùng. Bản ghi cũ mang section MQTT phải bị từ chối: khi bit 13 trở thành một phần của `rule_count` thì `count > MAX_RULES` loại nó, đúng cơ chế build `SPLC_MQTT_ENABLE=0` đang dùng [ĐỌC `plc_rule_flash.h`; SUY LUẬN cho việc áp vào v2.2].
 
-**Config (tối đa 3.786 B, dư 4.406 B).** Section xếp theo thứ tự bit, không padding [ĐỌC `plc_config_flash.c`]. Offset dưới đây tính khi có đủ mọi section; thiếu Last Will (chỉ ghi khi có cấu hình) thì mọi section sau nó lùi 64 B.
+**Config (tối đa 5.194 B, dư 2.998 B).** Section xếp theo thứ tự bit, không padding [ĐỌC `plc_config_flash.c`]. Offset dưới đây tính khi có đủ mọi section; thiếu Last Will (chỉ ghi khi có cấu hình) thì mọi section sau nó lùi 64 B.
 
 | Offset | Byte | Section | Cờ | Ghi chú |
 |---:|---:|---|:-:|---|
@@ -91,6 +91,8 @@ Nguyên tắc chia [CHỐT theo ý chủ dự án, 10/12/2026]:
 | 1538 | 192 | **Broker** | `0x40` | mới; chứa mật khẩu broker dạng rõ (như trong Rule hiện nay) |
 | 1730 | 2.056 | **Outbound** | `0x80` | mới (bảng dưới) |
 
+| 3786 | 1.408 | **Sub** | `0x0100` | mới ở Config (chuyển từ Rule); nội dung giữ như section Sub hiện có; cờ là `uint16` nên còn bit [ĐỌC `plc_config_flash.c`] |
+
 **Section Outbound (2.056 B):** `payload_seq` 4 B | `payload_crc32` 4 B | 16 × 128 B. Slot k chiếm byte `8 + 128·k` của section; 128 B này là đúng 64 thanh ghi `+0..+63` của slot trên dây, loại Pub hay HTTP do `BlockKind` quyết định. `payload_seq = 0` nghĩa là mọi template rỗng, không có Payload để đọc.
 
 **Payload (8.192 B).** Slot k chiếm `512·k .. 512·k + 511` và là vùng `+64..+319` của slot trên dây. Không có header. Tính hợp lệ: CRC-32 của cả 8.192 B phải bằng `payload_crc32` trong Config.
@@ -102,6 +104,8 @@ Hệ quả cần biết: URL của HTTP (`+32..+95`) vắt qua ranh `+64`, nên 
 2. Rule (header ghi sau cùng), `seq_num` mới = 1 + max(seq_num Rule, `deploy_id` Config hiện có).
 3. Config (header ghi sau cùng), `deploy_id = seq_num` của Rule vừa ghi, mang `payload_seq` và `payload_crc32` mới.
 4. Khởi động: Rule hợp lệ, rồi Config hợp lệ **và** `deploy_id` khớp, rồi CRC-32 của Payload khớp `payload_crc32`. Sai bước nào thì Broker, Pub, HTTP và Sub bị tắt, logic rule vẫn chạy [ĐỌC hành vi hiện tại ở `plc_config_flash.h`; việc thêm bước CRC-32 Payload là ĐỀ XUẤT].
+
+[CHƯA XÁC MINH] Thứ tự trên giả định ghi một lần (Rule rồi Config, `deploy_id` Config = `seq_num` Rule vừa ghi). App commit truyền thông (`0x38E0`) trước commit Rule Table (`0xA000`). Chưa đọc `plc_persist` và nơi gọi ghi Flash nên chưa biết firmware ghép hai commit thành một lần ghi hay hai lần, và `deploy_id` khớp ra sao ở lần ghi đầu. Sub nằm ở Config không giải quyết điểm này.
 5. Mất điện giữa các bước 1 và 3 để Payload mới đi với Config cũ: CRC không khớp nên truyền thông bị tắt đến lần Deploy sau. Cùng mức chấp nhận như hiện nay (không có bản sao dự phòng).
 
 **Không migrate.** Firmware v2.2 từ chối Config `ver = 1` có Pub/Broker nằm ở Rule và Rule còn section MQTT; board lên v2.2 cần Deploy lại. Việc này không liên quan sector bảo mật: firmware không ghi sector đó (mục 4).
@@ -157,6 +161,6 @@ Mật khẩu PLC (giai đoạn 2): **chưa chốt**. Hướng đang nghiêng: n�
 5. Firmware 200 KB đã vượt bank 1 (128 KB). Ghi/xóa bank 2 khi code chạy từ bank 2 có thể làm CPU đứng; cần đo, liên quan rủi ro trong `SPLC_Watchdog_Design.md` [CHƯA XÁC MINH].
 6. `st67_cert_store.c` và `splc_wifi_store.c` (mesh_wf): chưa đọc lại ở bản này; cần kiểm địa chỉ theo mốc mới và việc xóa file Wi-Fi store cũ.
 7. Chưa chốt: mật khẩu PLC giai đoạn 2 (mục 4).
-8. **Việc của layout v2.2** (mục 3.1): đổi `splc_flash_define.h` (hằng số mới, `SPLC_RULE_FLASH_RECORD_MAX_SIZE`, `SPLC_CONFIG_FLASH_*`, cờ `0x40` và `0x80`, `ver = 2`); `plc_mqtt` tách Broker khỏi `plc_mqtt_export()` và mở Pub lên 16 slot; `plc_config_flash` thêm hai section; `plc_payload_flash` bỏ header, ảnh 8.192 B; `plc_rule_flash` bỏ section MQTT, giữ Sub, cập nhật các `_Static_assert`. Đã đọc `plc_mqtt.h`, phần export/import và mảng trạng thái của `plc_mqtt.c`, `plc_config_flash.h/.c`, `plc_payload_flash.h`, `plc_rule_flash.h` (10/12/2026) [ĐỌC]; điểm chạm: (a) `s_tel` và `s_tel_draft` mỗi mảng `[BLOCKS][320]` uint16: 5.120 B ở 8 slot, 10.240 B ở 16 slot, tức thêm 10.240 B RAM nếu giữ cả bản nháp; (b) `s_draft_mask` là `uint16_t` với `_Static_assert(BLOCKS + 1 < 16)`: 16 slot cộng broker và Will không đủ bit, phải nâng lên 32 bit; `s_rt` và `s_pulse_tag` cũng gấp đôi; (c) `CFG_SCRATCH_SIZE` của `plc_config_flash.c` chỉ 640 B, nhỏ hơn section Outbound 2.056 B: phải đọc/ghi theo từng slot 128 B hoặc tăng scratch; (d) `plc_mqtt_export()` hiện trả 1.216 B (8 × 128 B header + 192 B broker) cần tách; `plc_mqtt_tmpl_export()` 4.096 B lên 8.192 B; (e) `plc_system_clear.c` (5 chỗ dùng) và `plc_rule_flash.c` (19 chỗ dùng) phải sửa. Chưa đọc `plc_modbus_cfg.c` (định tuyến cửa sổ), `plc_mqtt_sub.c`, `plc_mqtt_tls.c` nên chưa ước lượng phần đổi bản đồ thanh ghi V3 [CHƯA XÁC MINH].
+8. **Việc của layout v2.2** (mục 3.1): đổi `splc_flash_define.h` (hằng số mới, `SPLC_RULE_FLASH_RECORD_MAX_SIZE`, `SPLC_CONFIG_FLASH_*`, cờ `0x40`, `0x80` và `0x0100`, `ver = 2`); `plc_mqtt` tách Broker khỏi `plc_mqtt_export()` và mở Pub lên 16 slot; `plc_config_flash` thêm ba section (Broker, Outbound, Sub); `plc_payload_flash` bỏ header, ảnh 8.192 B; `plc_rule_flash` bỏ section MQTT và Sub, cập nhật các `_Static_assert`. Đã đọc `plc_mqtt.h`, phần export/import và mảng trạng thái của `plc_mqtt.c`, `plc_config_flash.h/.c`, `plc_payload_flash.h`, `plc_rule_flash.h` (10/12/2026) [ĐỌC]; điểm chạm: (a) `s_tel` và `s_tel_draft` mỗi mảng `[BLOCKS][320]` uint16: 5.120 B ở 8 slot, 10.240 B ở 16 slot, tức thêm 10.240 B RAM nếu giữ cả bản nháp; (b) `s_draft_mask` là `uint16_t` với `_Static_assert(BLOCKS + 1 < 16)`: 16 slot cộng broker và Will không đủ bit, phải nâng lên 32 bit; `s_rt` và `s_pulse_tag` cũng gấp đôi; (c) `CFG_SCRATCH_SIZE` của `plc_config_flash.c` chỉ 640 B, nhỏ hơn section Outbound 2.056 B và section Sub 1.408 B: phải đọc/ghi theo từng slot 128 B hoặc tăng scratch; (d) `plc_mqtt_export()` hiện trả 1.216 B (8 × 128 B header + 192 B broker) cần tách; `plc_mqtt_tmpl_export()` 4.096 B lên 8.192 B; (e) `plc_system_clear.c` (5 chỗ dùng) và `plc_rule_flash.c` (19 chỗ dùng) phải sửa. Chưa đọc `plc_modbus_cfg.c` (định tuyến cửa sổ), `plc_mqtt_sub.c`, `plc_mqtt_tls.c` nên chưa ước lượng phần đổi bản đồ thanh ghi V3 [CHƯA XÁC MINH].
 9. **Tài liệu và test cần đồng bộ:** `SPLC_PAYLOAD_STORAGE_DESIGN.md` và các ICD `SPLC_SPEC_MQTT_001/002/003/004` đã được cập nhật sang V3 và v2.2 ngày 10/12/2026 (`docs/SPLC_Flash_Layout_Design.md` bản cũ sẽ bị xóa, không cập nhật). Còn lại: `test/flash_layout_host.c`, `test/test_flash_layout_host.py`, `check_flash_layout.py` [ĐỌC: các file tồn tại; chưa đọc nội dung]; và các test MQTT theo địa chỉ cũ `test/test_mqtt.py`, `test_mqtt_sub.py`, `test_mqtt_tls.py`, `test_mqtt_8pub_8sub.py`, `test_mqtt_map_host.py`, `mqtt_cid_test.py` [SUY LUẬN từ tên file; chưa đọc nội dung]. Bản đồ thanh ghi tương ứng nằm ở `SPLC_REGISTER_SYSTEM_FIRMWARE.md`.
-10. Chưa chốt: dùng CRC-32/ISO-HDLC cho `payload_crc32` (cùng đa thức với khối bảo mật) hay CRC-16/MODBUS như các bản ghi khác; Pub được dùng slot 8..15 hay giới hạn Pub ≤ 8; Sub ở lại Rule [CHỐT 10/12] nhưng chưa kiểm kích thước lại khi `TCP_CLIENT` vào.
+10. Chưa chốt: dùng CRC-32/ISO-HDLC cho `payload_crc32` (cùng đa thức với khối bảo mật) hay CRC-16/MODBUS như các bản ghi khác; Pub được dùng slot 8..15 hay giới hạn Pub ≤ 8; Sub ở Config [CHỐT 10/12, đảo quyết định "Sub ở Rule" cùng ngày] nhưng chưa kiểm kích thước lại khi `TCP_CLIENT` vào (Config dư ≥ 2.998 B).

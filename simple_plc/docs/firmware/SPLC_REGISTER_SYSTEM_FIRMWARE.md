@@ -73,7 +73,7 @@ Ràng buộc: Pub + HTTP ≤ 16, Sub ≤ 8 riêng.
 | Slot Outbound `+0..+63` (cấu hình: Pub hoặc HTTP) | Config, section Outbound | 128 B/slot |
 | Slot Outbound `+64..+319` (template/payload) | Payload sector | 512 B/slot, thuần dữ liệu |
 | Broker | Config, section Broker | |
-| Sub (88 reg mỗi khối, có pin gắn tag) | Rule | giữ ở Rule vì gần rule hơn |
+| Sub (88 reg mỗi khối, có pin gắn tag) | Config | [CHỐT 10/12/2026, đảo quyết định đầu ngày] chuyển từ Rule sang Config vì App nạp và commit cùng đợt truyền thông |
 | Last Will, Wi-Fi, MB, MBW, kiểu tag, Zigbee | Config | như hiện nay |
 | Rule, FB, Pulse | Rule | |
 
@@ -154,12 +154,15 @@ Ghi `0xA5A5` vào `+0` để commit; commit chạy đồng bộ [ĐỌC `splc_mq
 | 14 | `0x4000` | MODBUS_SLAVE | khai khi có Slave |
 | 15 | `0x8000` | ZIGBEE | khai khi đã đăng ký cổng |
 | 16 | `0x10000` | MATH | khai (ICD MATH-007) |
-| 17 | `0x20000` | COMM_MAP_V3 | chưa khai; chỉ khai khi firmware chạy bản đồ V3 [APP XÁC NHẬN 10/12: bit 17 trống] |
+| 17 | `0x20000` | (không dùng) | App 10/12 rút đề xuất COMM_MAP_V3; `0x0A08` chỉ chứa năng lực phần cứng. Dùng `WireProfile = 3` ở mục 3.6 |
 
 Giá trị đo trên board: `0x00010FB3` = bit 0, 1, 4, 5, 7, 8, 9, 10, 11, 16 [ĐO]. RFC 09/12 mục 5 ghi HTTP_CLIENT = bit 11 và TRANSPARENT_STREAM = bit 12; **sai**, trùng FLOAT32 và lệch bit so với header App. Firmware dùng bảng trên. [APP XÁC NHẬN 10/12] bit 11 FLOAT32, bit 12 HTTP_CLIENT, bit 13 TRANSPARENT_STREAM; Pub `+17` = `tag_decimals`.
 
-### 3.6 Cổng phiên bản bản đồ
-Firmware V2 và V3 dùng cùng địa chỉ cho nội dung khác nhau, và firmware không phân biệt được App đang nói bản đồ nào. [ĐỀ XUẤT] một cờ capability mới `SPLC_CAP_COMM_MAP_V3 = 0x00020000` (bit 17) khai khi firmware ở V3; App đọc `0x0A08` trước khi ghi cấu hình truyền thông (log deploy ngày 10/12 cho thấy App có bước đọc caps [ĐỌC]) và chỉ dùng bản đồ V3 khi cờ này bật, ngược lại dùng V2 hoặc từ chối deploy. [APP XÁC NHẬN 10/12] bit 17 trống, chốt dùng; App đọc `0x0A08` trước khi Deploy và chặn Deploy V3 nếu thiếu bit 17.
+### 3.6 Cổng phiên bản bản đồ: `WireProfile = 3` tại `0x0020`
+Firmware V2 và V3 dùng cùng địa chỉ cho nội dung khác nhau, nên App phải biết bản đồ trước khi ghi. Đề xuất firmware là cờ bit 17 ở `0x0A08`; App 10/12 từ chối vì `0x0A08` chỉ dành cho năng lực phần cứng, và đề nghị dùng `WireProfile` (`wire_profile`, `DEVICE_RESOURCE_INFO[0]`, `0x0020`): V1 = 1, V2 = 2, V3 = 3. Trước khi Deploy, App đọc `0x0020` và chặn Deploy nếu `WireProfile < 3`.
+- [ĐỌC] Firmware hiện báo `SPLC_WIRE_PROFILE_V2` ở các board `wifi_io`, `ethernet_wifi_gateway`, `zigbee_io`, `dtu_zigbee`; enum trong `plc_device.h` chỉ có V1 và V2.
+- [ĐỀ XUẤT] Chấp nhận phương án App (sạch hơn bit 17). Cần: thêm `SPLC_WIRE_PROFILE_V3 = 3` vào `plc_device.h` (hai repo); chỉ board nào chạy bản đồ V3 đầy đủ mới báo 3, các board khác giữ 2; không báo 3 trước khi code V3 xong. Chưa có code.
+- [ĐỀ XUẤT] Phải định nghĩa V3 trong tài liệu wire contract: V3 là V2 cộng bản đồ truyền thông mục 2. Chưa đọc tài liệu wire contract nên chưa biết V3 còn kéo theo thay đổi nào ngoài bản đồ truyền thông.
 
 ## 4. CHƯA chốt
 
@@ -169,12 +172,21 @@ Firmware V2 và V3 dùng cùng địa chỉ cho nội dung khác nhau, và firmw
 4. `CustomHeaders` có thể chứa Bearer token, nằm Flash dạng rõ, và Upload ngược (F6) khôi phục nguyên vẹn. [APP XÁC NHẬN 10/12] không che token trên dây Modbus (tránh ghi đè mất token khi Deploy lại); chờ chủ dự án CHỐT. Hệ quả: ai đọc được Modbus (kể cả qua kênh không mã hóa) đọc được token; chỉ chấp nhận khi kênh Modbus luôn qua secure link [SUY LUẬN].
 5. Vùng `0x1600..0x163F` (HTTP cũ theo chú thích header App) có bỏ khi slot HTTP vào không [APP XÁC NHẬN 10/12: bỏ ghi khi MCU bật COMM_MAP_V3]; `0x1640..0x16BF` giữ cho TCP nên không đổi đợt này.
 6. Chi phí Flash của HTTP client chưa ước lượng: firmware còn 25.972 B tới mốc 200 KB [ĐO]. Chưa đọc `plc_wifi` / ST67 để biết nền socket có sẵn đến đâu.
-7. Thứ tự nạp: RFC yêu cầu commit Rule Table (`0x9000`) trước, rồi mới ghi cấu hình truyền thông và bật DTU. Firmware chưa kiểm hành vi này trên board.
+7. Thứ tự nạp [APP XÁC NHẬN 10/12; ĐỌC App `096862f` đã làm đúng thứ tự này (RuleTableWriter: Tag Catalog 0x0080, Timer 0x0B00, Counter 0x0B40, rồi truyền thông, Modbus Master, Will, commit truyền thông, Rule Table, DTU); chỉ khác chữ RFC 09/12 mà firmware đã ghi trước đó]: (1) ghi Outbound, Sub, Broker, Will, TLS rồi commit truyền thông `0x38E0 = 0xA5A5`; (2) ghi và commit Rule Table (`0x9000`/`0xA000 = 0xA5A5`); (3) bật DTU Routing `0x1680` sau cùng. Lý do App: Rule Table (có rule ON_RISE trên Conn/Done/Err) sẵn sàng trước khi DTU chạy. [CHƯA XÁC MINH] firmware có kiểm tag trong commit truyền thông dựa vào Rule Table hay chỉ dựa vào bảng tag runtime hay không, và có chặn/ghi nhận khi `0x1680` bật trước Rule Table hay không. [SUY LUẬN] Sub đã chuyển sang Config nên commit truyền thông không còn ghi sector Rule. Còn lại: `deploy_id` của Config phải khớp `seq_num` của Rule, mà Config (commit truyền thông) được commit trước Rule; chưa đọc `plc_persist` và nơi gọi ghi Flash để biết firmware ghép hai commit thế nào (xem Flash layout, sau bước khởi động).
 8. HTTPS, App trả lời 10/12 [APP XÁC NHẬN, chờ CHỐT]: xác thực server một chiều; server công cộng dùng CA bundle có sẵn trên module Wi-Fi; server nội bộ dùng chung Root CA của khối TLS (`0x3880..0x38C6`, chung với MQTT TLS); không nạp CA riêng từng slot; mTLS không bắt buộc, bit 6 `UseMtls` dùng lại Client Cert + Key của khối TLS.
    Điểm firmware cần xử lý:
    - [ĐỌC] khối TLS chỉ có một Root CA, một Client Cert, một Client Key (mask `0x38C3` bit 0..2). Nếu broker MQTT dùng CA nội bộ thì mọi HTTPS tới server công cộng phụ thuộc "CA bundle sẵn có"; còn nếu Root CA đã nạp là CA nội bộ thì HTTP tới server công cộng không dùng được Root CA đó. Cần chốt thứ tự ưu tiên khi cả hai cùng có.
    - [CHƯA XÁC MINH] "CA bundle có sẵn trên module": không thấy nhắc trong header driver ST67 (`w6x_api.h`, `w6x_types.h`); cần đọc firmware/tài liệu module hoặc đo bằng một kết nối thử.
    - [ĐỌC] mTLS: driver có `W6X_Net_TLS_Credential_AddByContent` với kiểu CA, chứng chỉ client và khóa riêng (`w6x_types.h`, `w6x_api.h`), nên về API là gắn được Client Cert + Key cho socket SSL; chưa chạy thử, chưa rõ kích thước tối đa, số tag và có xóa/nạp lại được mỗi lần kết nối không [SUY LUẬN]. Đề nghị trả lời App: bit 6 giữ chỗ, firmware từ chối bit 6 = 1 (lỗi INVALID_FIELD) cho đến khi bài thử trên board xong (Phase 2) [ĐỀ XUẤT].
+9. Phản hồi App lần 2 (10/12) [APP XÁC NHẬN, chờ CHỐT]:
+   - Pub + HTTP ≤ 16 theo mọi tỷ lệ.
+   - Firmware chỉ kiểm Method, PayloadMode, bit 7, bit 11..15, BlockKind khi Enabled = 1. Slot tắt hoặc dọn: App ghi `0x0000` vào `+0`.
+   - Bit 6 UseMtls: Phase 1 firmware trả INVALID_FIELD nếu = 1; App luôn ghi 0 đến Phase 2.
+   - `HttpStatusTagIndex`: mã HTTP thật; lỗi transport/DNS/TLS/timeout ghi 0. `HttpErrorTagIndex`: boolean, 1 khi status ≥ 400 hoặc lỗi DNS/TLS/timeout/kết nối. Không retry ngầm trong scan cycle.
+   - `TimeoutSec` 1..30, `PeriodicIntervalSec` 1..65535 (0 không hợp lệ khi Cyclic).
+   - Mã commit 8 = `URL_INVALID`: App đồng ý.
+   Chưa có code cho các điểm trên.
+10. Chứng chỉ khi cả hai cùng có [CHƯA CHỐT]: App đề nghị thử Root CA ở khối TLS trước, nếu thất bại hoặc issuer không khớp thì dùng CA bundle của module. Rủi ro [SUY LUẬN]: hai lần bắt tay TLS liên tiếp trong vòng lặp non-OS có thể chặn lâu hơn gấp đôi; "CA bundle" của module chưa xác minh (App cũng nói là giả định). Phương án khác [ĐỀ XUẤT]: một chính sách cố định (có Root CA thì chỉ dùng nó, không thì dùng bundle), hoặc một bit trong slot chọn nguồn CA (bit 7 đang dành riêng). Cần đo thời gian bắt tay trên board trước khi chọn.
 
 ## 5. Tương thích và sự cố 10/12/2026
 

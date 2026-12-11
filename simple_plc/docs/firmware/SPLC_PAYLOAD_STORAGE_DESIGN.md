@@ -19,7 +19,7 @@ Quy ước đánh dấu: **[ĐỌC]** = lấy từ `#define`/code; **[ĐO]** = �
 7. App giới hạn template **512 B**. Sector Payload chỉ chứa template.
 8. Mã nguồn phải kế thừa được: số sector mỗi vùng là macro.
 9. **Ưu tiên cao nhất cho Retain: PVD hiện hoạt động đúng (rút nguồn vẫn lưu được); thiết kế đổi vai mới không được làm yếu điều đó.** Mọi thay đổi ở §6 được đánh giá theo tiêu chí này.
-10. **Chia vai trò v2.2 [CHỐT 10/12/2026]:** Config = cấu hình *kết nối/cổng* (Broker và cấu hình 128 B của 16 slot Outbound); Rule = *logic* (rule, FB, Sub, Pulse); Payload = template thuần dữ liệu, không header.
+10. **Chia vai trò v2.2 [CHỐT 10/12/2026]:** Config = cấu hình *kết nối/cổng* (Broker, cấu hình 128 B của 16 slot Outbound và Sub; Sub chuyển từ Rule sang Config ngày 10/12/2026 theo chủ dự án); Rule = *logic* (rule, FB, Pulse); Payload = template thuần dữ liệu, không header.
 11. **Bản đồ thanh ghi V3, phương án A [CHỐT 10/12/2026]:** 16 slot Outbound liền từ `0x2000`; Sub `0x3400`, Broker `0x3800`, Will `0x3860`, TLS `0x3880`, Commit `0x38E0`.
 12. **Không migrate:** board lên v2.2 phải Deploy lại.
 
