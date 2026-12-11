@@ -244,6 +244,7 @@ static void rt_prepare(unsigned i)
     }
     rt->need_first = true;
     rt->en_pending = false;                 /* a latched edge belongs to the old config */
+    plc_http_slot_changed(i);
 }
 
 static void rt_prepare_all(void)
@@ -257,6 +258,7 @@ static void rt_prepare_all(void)
 
 void plc_mqtt_init(void)
 {
+    plc_http_init();
     memset(s_pulse_tag, 0, sizeof(s_pulse_tag));
     memset(s_tel, 0, sizeof(s_tel));
     memset(s_brk, 0, sizeof(s_brk));
@@ -1140,6 +1142,21 @@ void plc_mqtt_scan(uint32_t now_ms)
             pulse_set(2U * i + 1U, blk[TB_ERR_TAG]);
         }
         return;
+    }
+}
+
+/* ------------------------------------------------------------------ for plc_http */
+
+const uint16_t *plc_mqtt_slot(unsigned i)
+{
+    return s_tel[(i < BLOCKS) ? i : 0U];
+}
+
+void plc_mqtt_device_name(char out[PLC_MQTT_DEVICE_NAME_MAX + 1U])
+{
+    regs_to_str(&s_brk[BK_CLIENT_ID], SPLC_MQTT_BROKER_CRED_MAX_CHARS, out);
+    if (out[0] == '\0') {
+        memcpy(out, s_default_device, sizeof(s_default_device));
     }
 }
 

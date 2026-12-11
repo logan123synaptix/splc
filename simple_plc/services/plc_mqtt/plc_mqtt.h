@@ -188,6 +188,13 @@ void plc_mqtt_broker_export(uint8_t *out);
  * dropped. */
 bool plc_mqtt_broker_import(const uint8_t *in);
 
+/* The 320 RUNNING registers of Outbound slot i (0..15), for plc_http. */
+const uint16_t *plc_mqtt_slot(unsigned i);
+
+/* The {device} token: the broker client_id, or the default device name while it is empty. */
+#define PLC_MQTT_DEVICE_NAME_MAX   32U
+void plc_mqtt_device_name(char out[PLC_MQTT_DEVICE_NAME_MAX + 1U]);
+
 /* Why the last plc_mqtt_validate_draft() refused (SPLC_MQTT_COMMIT_ERR_*, 0 = it did not). */
 uint8_t plc_mqtt_last_error(void);
 

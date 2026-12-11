@@ -12,6 +12,7 @@
 #include "plc_wdt.h"         /* channel PLC of the watchdog supervisor (SPLC_WDG_ENABLE) */
 #include "plc_fb.h"
 #include "plc_mqtt.h"
+#include "plc_http.h"
 #include "plc_tagtype.h"
 #include "plc_mbm.h"
 #include "plc_mbw.h"
@@ -206,6 +207,7 @@ static void scan_cycle(uint32_t now_ms)
      * Host then, not real data (docs/plc_mqtt_design.md, Q4). */
     if (!suspended) {
         plc_mqtt_scan(now_ms);
+        plc_http_scan(now_ms);
     }
 #endif
 #if SPLC_MBM_ENABLE

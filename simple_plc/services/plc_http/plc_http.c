@@ -1,14 +1,21 @@
-/* plc_http.c - HTTP_CLIENT slot check, docs/firmware/SPLC_LAYOUT_HTTP.md section 5 (phase 1: http only). */
+/* plc_http.c - HTTP_CLIENT slots, docs/firmware/SPLC_LAYOUT_HTTP.md sections 5..7 (phase 1: http only). */
 
 #include "splc_opt.h"
 
 #if SPLC_MQTT_ENABLE
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "board_tag_define.h"
 #include "plc_http.h"
+#include "plc_mqtt.h"
+#include "plc_rtc.h"
+#include "plc_tag.h"
+#if SPLC_REAL_ENABLE
+#include "plc_tagtype.h"
+#endif
 #include "splc_http_wire.h"
 #include "splc_mqtt_fmt.h"
 #include "splc_mqtt_wire.h"
@@ -188,6 +195,327 @@ uint8_t plc_http_slot_check(const uint16_t *regs)
         }
     }
     return SPLC_MQTT_COMMIT_ERR_NONE;
+}
+
+/* ------------------------------------------------------------------ runtime */
+
+#define SLOTS        SPLC_MQTT_MAX_TELEMETRY_BLOCKS
+#define NO_TAG       0xFFFFU
+#define NO_SLOT      0xFFU
+#define HEADERS_MAX  256U   /* 127 input bytes normalised (at most 5 bytes out of 3) + Content-Type */
+
+typedef struct {
+    uint32_t last_ms;       /* Cyclic: when the slot last came due */
+    bool     armed;         /* Cyclic: running */
+    bool     prev_trig;     /* Event: trigger level at the previous scan */
+    bool     pending;       /* due, waiting for the single request to be free */
+} slot_rt_t;
+
+static slot_rt_t s_rt[SLOTS];
+static unsigned  s_rr;
+
+/* The one request in flight. Its tags are copied at send time. */
+static uint8_t  s_flight = NO_SLOT;
+static bool     s_stale;                /* the slot was reconfigured: ignore the result */
+static bool     s_have_result;
+static bool     s_transport_error;
+static uint16_t s_http_status;
+static uint16_t s_busy_tag, s_status_tag, s_done_tag, s_error_tag;
+
+static uint16_t s_pulse[2];             /* tag index + 1 of the Done / Error pulse held for one cycle */
+
+static splc_http_request_fn s_request;  /* NOT cleared by plc_http_init() */
+static void                *s_request_ctx;
+
+static char s_url[STR_BYTES];
+static char s_headers[HEADERS_MAX];
+static char s_body[SPLC_HTTP_BODY_MAX + 1];
+
+bool splc_http_register(splc_http_request_fn fn, void *ctx)
+{
+    if (fn == NULL) {
+        return false;
+    }
+    s_request     = fn;
+    s_request_ctx = ctx;
+    return true;
+}
+
+uint32_t plc_http_capabilities(void)
+{
+    return (s_request != NULL) ? PLC_HTTP_CAP_HTTP_CLIENT : 0U;
+}
+
+void splc_http_complete(uint8_t slot, uint16_t http_status, bool transport_error)
+{
+    if (slot == s_flight && slot != NO_SLOT && !s_have_result) {
+        s_http_status     = http_status;
+        s_transport_error = transport_error;
+        s_have_result     = true;       /* the tags are written by the next scan */
+    }
+}
+
+static void put_tag(uint16_t tag, int32_t v)
+{
+    if (tag_ok(tag)) {
+        tag_write(tag, v);
+    }
+}
+
+static void pulse(unsigned which, uint16_t tag)
+{
+    if (tag_ok(tag)) {
+        tag_write(tag, 1);
+        s_pulse[which] = (uint16_t)(tag + 1U);
+    }
+}
+
+void plc_http_init(void)
+{
+    memset(s_rt, 0, sizeof(s_rt));
+    memset(s_pulse, 0, sizeof(s_pulse));
+    s_flight = NO_SLOT;
+    s_rr = 0U;
+}
+
+void plc_http_slot_changed(unsigned slot)
+{
+    if (slot >= SLOTS) {
+        return;
+    }
+    memset(&s_rt[slot], 0, sizeof(s_rt[slot]));
+    if (s_flight == slot && !s_stale) {
+        put_tag(s_busy_tag, 0);
+        s_stale = true;                 /* still counts as in flight until the host completes it */
+    }
+}
+
+/* Value of a tag as text, by its type in the Tag Catalog. false for NaN / Inf. */
+static bool value_text(uint16_t tag, char *out, size_t cap)
+{
+    const int32_t v = tag_read(tag);
+#if SPLC_REAL_ENABLE
+    const plc_tagtype_t type = plc_tagtype_get(tag);
+    if (type == PLC_TAGTYPE_REAL) {
+        return splc_mqtt_fmt_real_is_finite((uint32_t)v) && splc_mqtt_fmt_real(out, cap, (uint32_t)v) >= 0;
+    }
+    if (type == PLC_TAGTYPE_BOOL) {
+        return snprintf(out, cap, "%d", v != 0) > 0;
+    }
+#endif
+    return splc_mqtt_fmt_number(out, cap, v, 0U) >= 0;
+}
+
+static int render(const splc_http_slot_t *s)
+{
+    const unsigned payload = splc_http_payload(s->control);
+    char           num[16];
+
+    if (payload == SPLC_HTTP_PAYLOAD_JSON) {
+        size_t len = 0U;
+        for (unsigned i = 0; i < s->field_count; i++) {
+            char key[KEY_BYTES + 1];
+            unsigned k = 0;
+            for (; k < KEY_BYTES && reg_char(s->fields[i].key, k) != '\0'; k++) {
+                key[k] = reg_char(s->fields[i].key, k);
+            }
+            key[k] = '\0';
+            if (!value_text(s->fields[i].tag_index, num, sizeof(num))) {
+                return -1;
+            }
+            len += (size_t)snprintf(&s_body[len], sizeof(s_body) - len, "%c\"%s\":%s", i == 0U ? '{' : ',', key, num);
+        }
+        s_body[len++] = '}';
+        s_body[len] = '\0';
+        return (int)len;
+    }
+
+    /* Raw and Custom: one bound tag, DataTagIndex. */
+    if (!value_text(s->data_tag, num, sizeof(num))) {
+        return -1;
+    }
+    if (payload == SPLC_HTTP_PAYLOAD_RAW) {
+        return snprintf(s_body, sizeof(s_body), "%s", num);
+    }
+
+    splc_mqtt_fmt_in_t in;
+    char               device[PLC_MQTT_DEVICE_NAME_MAX + 1U];
+    uint32_t           epoch = 0U;
+    char               tmpl[STR_BYTES];
+
+    memset(&in, 0, sizeof(in));
+    plc_mqtt_device_name(device);
+    in.device = device;
+    in.count  = 1U;
+    in.tag[0] = s->data_tag;
+    in.val[0] = tag_read(s->data_tag);
+#if SPLC_REAL_ENABLE
+    {
+        const plc_tagtype_t type = plc_tagtype_get(s->data_tag);
+        in.kind[0] = (type == PLC_TAGTYPE_REAL) ? SPLC_MQTT_FMT_KIND_REAL :
+                     (type == PLC_TAGTYPE_BOOL) ? SPLC_MQTT_FMT_KIND_BOOL : SPLC_MQTT_FMT_KIND_INT;
+    }
+#endif
+    in.ts = plc_rtc_get_epoch(&epoch) ? epoch : 0U;
+    return get_str(s->body_template, tmpl) ? splc_mqtt_fmt_custom(s_body, sizeof(s_body), tmpl, STR_BYTES, &in) : -1;
+}
+
+static bool is_content_type(const char *line, size_t len)
+{
+    static const char name[] = "content-type";
+    size_t i = 0U;
+    for (; i < sizeof(name) - 1U; i++) {
+        if (i >= len || (char)(line[i] | 0x20) != name[i]) {
+            return false;
+        }
+    }
+    while (i < len && line[i] == ' ') {
+        i++;
+    }
+    return i < len && line[i] == ':';
+}
+
+/* The checked "Name: Value" lines, trimmed, CRLF terminated, plus Content-Type when the App gave none. */
+static void build_headers(const splc_http_slot_t *s)
+{
+    char   in[STR_BYTES];
+    size_t out = 0U;
+    bool   has_type = false;
+
+    if (!get_str(s->headers, in)) {
+        in[0] = '\0';
+    }
+    for (const char *p = in; *p != '\0';) {
+        const char *end = p + strcspn(p, "\r\n");
+        const char *a = p, *z = end;
+        while (a < z && *a == ' ') {
+            a++;
+        }
+        while (z > a && z[-1] == ' ') {
+            z--;
+        }
+        if (a < z) {
+            const char *colon = memchr(a, ':', (size_t)(z - a));
+            if (colon != NULL) {
+                const char *name_end = colon, *value = colon + 1;
+                while (name_end > a && name_end[-1] == ' ') {
+                    name_end--;
+                }
+                while (value < z && *value == ' ') {
+                    value++;
+                }
+                has_type = has_type || is_content_type(a, (size_t)(z - a));
+                out += (size_t)snprintf(&s_headers[out], sizeof(s_headers) - out, "%.*s: %.*s\r\n",
+                                        (int)(name_end - a), a, (int)(z - value), value);
+            }
+        }
+        p = end + strspn(end, "\r\n");
+    }
+    s_headers[out] = '\0';
+    if (!has_type) {
+        snprintf(&s_headers[out], sizeof(s_headers) - out, "Content-Type: %s\r\n",
+                 splc_http_payload(s->control) == SPLC_HTTP_PAYLOAD_RAW ? "text/plain" : "application/json");
+    }
+}
+
+/* Is the slot due? Updates the trigger state. */
+static void update_trigger(const splc_http_slot_t *s, slot_rt_t *rt, uint32_t now_ms)
+{
+    const bool has = tag_ok(s->trig_tag);
+    const bool on  = has && tag_read(s->trig_tag) != 0;
+
+    if ((s->control & SPLC_HTTP_CTRL_CYCLIC) == 0U) {
+        if (on && !rt->prev_trig) {
+            rt->pending = true;
+        }
+        rt->prev_trig = on;
+    } else if (s->trig_tag != NO_TAG && !on) {
+        rt->armed = false;
+        rt->pending = false;
+    } else if (!rt->armed || (uint32_t)(now_ms - rt->last_ms) >= (uint32_t)s->interval_sec * 1000U) {
+        rt->armed = true;               /* first request at once, like a periodic publish */
+        rt->last_ms = now_ms;
+        rt->pending = true;
+    }
+}
+
+static void send(unsigned i, const splc_http_slot_t *s)
+{
+    const int len = render(s);
+    if (len < 0 || !get_str(s->url, s_url)) {
+        put_tag(s->status_tag, 0);
+        pulse(1U, s->error_tag);
+        return;
+    }
+    build_headers(s);
+
+    splc_http_request_t req;
+    memset(&req, 0, sizeof(req));
+    req.slot        = (uint8_t)i;
+    req.method      = (uint8_t)splc_http_method(s->control);
+    req.timeout_sec = s->timeout_sec;
+    req.url         = s_url;
+    req.headers     = s_headers;
+    req.body        = s_body;
+    req.body_len    = (size_t)len;
+
+    /* set before the call: the host may complete from inside it */
+    s_flight      = (uint8_t)i;
+    s_stale       = false;
+    s_have_result = false;
+    s_busy_tag    = s->busy_tag;
+    s_status_tag  = s->status_tag;
+    s_done_tag    = s->done_tag;
+    s_error_tag   = s->error_tag;
+    if (s_request(&req, s_request_ctx) == 0) {
+        put_tag(s_busy_tag, 1);
+    } else {
+        s_flight = NO_SLOT;
+    }
+}
+
+void plc_http_scan(uint32_t now_ms)
+{
+    for (unsigned p = 0; p < 2U; p++) {     /* the rules of this cycle have seen last cycle's pulses */
+        if (s_pulse[p] != 0U) {
+            tag_write((uint16_t)(s_pulse[p] - 1U), 0);
+            s_pulse[p] = 0U;
+        }
+    }
+    if (s_request == NULL) {
+        return;
+    }
+    if (s_flight != NO_SLOT && s_have_result) {
+        if (!s_stale) {
+            put_tag(s_busy_tag, 0);
+            put_tag(s_status_tag, s_transport_error ? 0 : (int32_t)s_http_status);
+            const bool failed = s_transport_error || s_http_status >= 400U;
+            pulse(failed ? 1U : 0U, failed ? s_error_tag : s_done_tag);
+        }
+        s_flight = NO_SLOT;
+    }
+
+    for (unsigned i = 0; i < SLOTS; i++) {
+        const splc_http_slot_t *s = (const splc_http_slot_t *)plc_mqtt_slot(i);
+        const unsigned kind = (s->control & SPLC_OUTBOUND_KIND_MASK) >> SPLC_OUTBOUND_KIND_SHIFT;
+        if ((s->control & SPLC_HTTP_CTRL_ENABLED) == 0U || kind != SPLC_OUTBOUND_KIND_HTTP_CLIENT) {
+            continue;
+        }
+        update_trigger(s, &s_rt[i], now_ms);
+        if (s_flight == i) {
+            s_rt[i].pending = false;        /* a trigger while Busy is dropped */
+        }
+    }
+
+    for (unsigned n = 0; n < SLOTS && s_flight == NO_SLOT; n++) {
+        const unsigned i = (s_rr + n) % SLOTS;
+        if (s_rt[i].pending) {
+            s_rt[i].pending = false;
+            s_rr = (i + 1U) % SLOTS;
+            send(i, (const splc_http_slot_t *)plc_mqtt_slot(i));
+            break;                          /* one attempt per scan */
+        }
+    }
 }
 
 #endif /* SPLC_MQTT_ENABLE */

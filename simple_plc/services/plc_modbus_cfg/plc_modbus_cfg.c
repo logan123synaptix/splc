@@ -12,6 +12,7 @@
 #include "plc_systag.h"     /* System Tags block 0x0820..0x0827 (SPLC_SYSTAG_ENABLE=1 only) */
 #include "plc_rtc.h"        /* RTC block 0x0810..0x0813, see cb_write_multiple_registers() */
 #include "plc_fb.h"         /* FB block 0x0B00..0x0B7F, see cb_write_multiple_registers() */
+#include "plc_http.h"
 #include "plc_mqtt.h"       /* MQTT publish 0x2000..0x33FF / broker 0x3800..0x385F / Last Will 0x3860..0x387F / commit 0x38E0..0x38E5 (SPLC_MQTT_ENABLE=1 only) */
 #include "plc_tagtype.h"    /* Tag DataType Registry 0x0080..0x00BF (SPLC_REAL_ENABLE=1 only) */
 #include "plc_mbm.h"        /* MB_READ blocks 0x1000..0x10FF (SPLC_MBM_ENABLE=1 only) */
@@ -218,6 +219,7 @@ static void read_hw_capabilities(uint16_t offset, uint16_t quantity, uint16_t *r
     uint32_t caps = 0U;
 #if SPLC_MQTT_ENABLE
     caps |= SPLC_CAP_MQTT_PUB;
+    caps |= plc_http_capabilities();      /* 0x1000, only once the host registered its HTTP function */
 #endif
 #if SPLC_MBM_ENABLE
     caps |= PLC_MBM_CAP_MODBUS_MASTER;
