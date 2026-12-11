@@ -62,7 +62,7 @@ static const char *TAG = "PLC_MQTT";
 #define BK_ST_TXBYTE_LO 89U
 #define BK_ST_LAST_ERR  90U
 
-/* ---- Last Will layout (registers inside the 32-register area at 0x2E60; SPLC-SPEC-MQTT-004) ---- */
+/* ---- Last Will layout (registers inside the 32-register area at 0x3860; SPLC-SPEC-MQTT-004) ---- */
 #define WL_CONTROL      0U
 #define WL_TOPIC        1U     /* 16 registers = 32 chars */
 #define WL_PAYLOAD      17U    /* 15 registers = 30 chars */
@@ -95,12 +95,12 @@ static uint16_t s_brk[PLC_MQTT_BROKER_CFG_REGS];
  * (bit i = telemetry block i, bit BLOCKS = broker, bit BLOCKS + 1 = Will). */
 static uint16_t s_tel_draft[BLOCKS][BLOCK_REGS];
 static uint16_t s_brk_draft[PLC_MQTT_BROKER_CFG_REGS];
-static uint16_t s_draft_mask;
-#define DRAFT_BROKER_BIT   (1U << BLOCKS)             /* bit 8 with 8 telemetry blocks */
-#define DRAFT_WILL_BIT     (1U << (BLOCKS + 1U))      /* bit 9 with 8 telemetry blocks */
-_Static_assert(BLOCKS + 1U < 16U, "the draft mask is 16 bits: blocks + broker + Will must fit");
+static uint32_t s_draft_mask;
+#define DRAFT_BROKER_BIT   (1UL << BLOCKS)            /* bit 16 with 16 slots */
+#define DRAFT_WILL_BIT     (1UL << (BLOCKS + 1U))     /* bit 17 with 16 slots */
+_Static_assert(BLOCKS + 1U < 32U, "the draft mask is 32 bits: blocks + broker + Will must fit");
 
-/* Last Will: running image (what FC03 at 0x2E60 returns) and its draft. */
+/* Last Will: running image (what FC03 at 0x3860 returns) and its draft. */
 static uint16_t s_will[PLC_MQTT_WILL_REGS];
 static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 
@@ -108,7 +108,7 @@ static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
 static bool     s_app_configured;
 static uint32_t s_generation;
 
-/* Host-reported status, reflected at 0x2E54.. */
+/* Host-reported status, reflected at 0x3854.. */
 static splc_mqtt_status_t s_status;
 
 /* Message / byte counters (+86..89). Updated by the publish scan (step E.4). */
@@ -322,11 +322,11 @@ void plc_mqtt_broker_read(uint16_t offset, uint16_t quantity, uint16_t *register
 /* One register into the DRAFT of telemetry block `blk` (0..BLOCKS-1). */
 static void tel_draft_set(unsigned blk, unsigned reg, uint16_t value)
 {
-    if ((s_draft_mask & (1U << blk)) == 0U) {
+    if ((s_draft_mask & (1UL << blk)) == 0U) {
         /* First write into this block: start from the running config so a
          * single-register write keeps the block's other fields. */
         memcpy(s_tel_draft[blk], s_tel[blk], sizeof(s_tel_draft[blk]));
-        s_draft_mask |= (uint16_t)(1U << blk);
+        s_draft_mask |= 1UL << blk;
     }
     s_tel_draft[blk][reg] = value;
 }
@@ -336,7 +336,7 @@ plc_mqtt_write_result_t plc_mqtt_telemetry_write(uint16_t offset, uint16_t quant
 {
     log_debug(TAG, "telemetry write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_TELEMETRY_REGS) {
-        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x29FF",
+        log_warn(TAG, "telemetry write rejected: offset=%u quantity=%u runs past 0x33FF",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -352,7 +352,7 @@ plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity
 {
     log_debug(TAG, "broker write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_BROKER_REGS) {
-        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x2E5F",
+        log_warn(TAG, "broker write rejected: offset=%u quantity=%u runs past 0x385F",
                  offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
@@ -363,7 +363,7 @@ plc_mqtt_write_result_t plc_mqtt_broker_write(uint16_t offset, uint16_t quantity
         }
         if ((s_draft_mask & DRAFT_BROKER_BIT) == 0U) {
             memcpy(s_brk_draft, s_brk, sizeof(s_brk_draft));
-            s_draft_mask |= (uint16_t)DRAFT_BROKER_BIT;
+            s_draft_mask |= DRAFT_BROKER_BIT;
         }
         s_brk_draft[idx] = registers[i];
     }
@@ -383,14 +383,14 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
 {
     log_debug(TAG, "will write: offset=%u quantity=%u", offset, quantity);
     if ((uint32_t)offset + quantity > PLC_MQTT_WILL_REGS) {
-        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x2E7F", offset, quantity);
+        log_warn(TAG, "will write rejected: offset=%u quantity=%u runs past 0x387F", offset, quantity);
         return PLC_MQTT_WRITE_BAD_ADDRESS;
     }
     for (uint16_t i = 0; i < quantity; i++) {
         if ((s_draft_mask & DRAFT_WILL_BIT) == 0U) {
             /* First write: start from the running Will so a single-register write keeps the rest. */
             memcpy(s_will_draft, s_will, sizeof(s_will_draft));
-            s_draft_mask |= (uint16_t)DRAFT_WILL_BIT;
+            s_draft_mask |= DRAFT_WILL_BIT;
         }
         s_will_draft[offset + i] = registers[i];
     }
@@ -449,6 +449,12 @@ static bool block_valid(const uint16_t *blk, unsigned index)
 
     if ((ctrl & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U) {
         return true;                        /* disabled: nothing else is checked */
+    }
+
+    /* HTTP slots (kind 1) are refused until services/plc_http exists; kinds 2..7 are reserved. */
+    if ((ctrl & SPLC_OUTBOUND_KIND_MASK) != 0U) {
+        log_warn(TAG, "COMMIT: block %u: BlockKind not supported", index);
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
 
     const uint16_t tag_count = blk[TB_TAG_COUNT];
@@ -631,7 +637,7 @@ bool plc_mqtt_validate_draft(void)
 {
     s_last_err = 0U;
     for (unsigned i = 0; i < BLOCKS; i++) {
-        if ((s_draft_mask & (1U << i)) != 0U && !block_valid(s_tel_draft[i], i)) {
+        if ((s_draft_mask & (1UL << i)) != 0U && !block_valid(s_tel_draft[i], i)) {
             return false;
         }
     }
@@ -673,11 +679,11 @@ static void will_apply(const uint16_t *image)
 
 void plc_mqtt_commit_draft(void)
 {
-    /* Diagnostic: what the COMMIT is about to apply (draft_mask bit 8 = broker, bit 9 = Will, bits 0..7 = blocks). */
-    log_info(TAG, "COMMIT: MQTT draft_mask=0x%03X broker_draft: enabled=%d host_empty=%d",
-             (unsigned)s_draft_mask, (int)broker_enabled(s_brk_draft), (int)broker_host_empty(s_brk_draft));
+    /* Diagnostic: what the COMMIT is about to apply (draft_mask bit 16 = broker, bit 17 = Will, bits 0..15 = slots). */
+    log_info(TAG, "COMMIT: MQTT draft_mask=0x%05lX broker_draft: enabled=%d host_empty=%d",
+             (unsigned long)s_draft_mask, (int)broker_enabled(s_brk_draft), (int)broker_host_empty(s_brk_draft));
     for (unsigned i = 0; i < BLOCKS; i++) {
-        if ((s_draft_mask & (1U << i)) != 0U) {
+        if ((s_draft_mask & (1UL << i)) != 0U) {
             memcpy(s_tel[i], s_tel_draft[i], sizeof(s_tel[i]));
             rt_prepare(i);
         }
@@ -718,12 +724,13 @@ void plc_mqtt_clear_all(void)
 
 #define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 64 per block */
 #define IMG_TMPL_REGS    (BLOCK_REGS - SPLC_MQTT_PUB_HEADER_REGS)  /* 256 per block */
-#define IMG_HDR_BYTES    (BLOCKS * IMG_HDR_REGS * 2U)              /* 1024 */
 #define IMG_BROKER_REGS  PLC_MQTT_BROKER_REGS     /* 96: 84 config + 12 reserved zero */
-_Static_assert(IMG_HDR_BYTES + IMG_BROKER_REGS * 2U == PLC_MQTT_FLASH_SIZE,
-               "PLC_MQTT_FLASH_SIZE must equal the headers + broker register images");
+_Static_assert(BLOCKS * IMG_HDR_REGS * 2U == PLC_MQTT_FLASH_SIZE,
+               "PLC_MQTT_FLASH_SIZE must equal the slot headers");
 _Static_assert(BLOCKS * IMG_TMPL_REGS * 2U == PLC_MQTT_TMPL_FLASH_SIZE,
                "PLC_MQTT_TMPL_FLASH_SIZE must equal the template register images");
+_Static_assert(IMG_BROKER_REGS * 2U == PLC_MQTT_BROKER_FLASH_SIZE,
+               "PLC_MQTT_BROKER_FLASH_SIZE must equal the broker register image");
 
 static void put_regs_be(uint8_t *out, const uint16_t *regs, size_t n)
 {
@@ -740,13 +747,17 @@ static void get_regs_be(const uint8_t *in, uint16_t *regs, size_t n)
     }
 }
 
-void plc_mqtt_export(uint8_t *out)
+void plc_mqtt_outbound_export(uint8_t *out)
 {
     for (unsigned b = 0; b < BLOCKS; b++) {
         put_regs_be(out + b * IMG_HDR_REGS * 2U, s_tel[b], IMG_HDR_REGS);
     }
-    memset(out + IMG_HDR_BYTES, 0, IMG_BROKER_REGS * 2U);
-    put_regs_be(out + IMG_HDR_BYTES, s_brk, PLC_MQTT_BROKER_CFG_REGS);
+}
+
+void plc_mqtt_broker_export(uint8_t *out)
+{
+    memset(out, 0, PLC_MQTT_BROKER_FLASH_SIZE);
+    put_regs_be(out, s_brk, PLC_MQTT_BROKER_CFG_REGS);
 }
 
 void plc_mqtt_tmpl_export(uint8_t *out)
@@ -756,44 +767,52 @@ void plc_mqtt_tmpl_export(uint8_t *out)
     }
 }
 
-bool plc_mqtt_import(const uint8_t *cfg, const uint8_t *tmpl)
+bool plc_mqtt_outbound_import(const uint8_t *hdr, const uint8_t *tmpl)
 {
     s_last_err = 0U;
     /* Decode into the DRAFT arrays (free scratch space), validate everything, and only then touch the
-     * running config. Every block is checked, also the ones the image holds as disabled (block_valid()
-     * returns early for those). */
+     * running config. Every slot is checked, also the disabled ones (block_valid() returns early). */
     for (unsigned b = 0; b < BLOCKS; b++) {
-        get_regs_be(cfg + b * IMG_HDR_REGS * 2U, s_tel_draft[b], IMG_HDR_REGS);
+        get_regs_be(hdr + b * IMG_HDR_REGS * 2U, s_tel_draft[b], IMG_HDR_REGS);
         if (tmpl != NULL) {
             get_regs_be(tmpl + b * IMG_TMPL_REGS * 2U, &s_tel_draft[b][TB_TEMPLATE], IMG_TMPL_REGS);
         } else {
             memset(&s_tel_draft[b][TB_TEMPLATE], 0, IMG_TMPL_REGS * sizeof(uint16_t));
         }
     }
-    get_regs_be(cfg + IMG_HDR_BYTES, s_brk_draft, PLC_MQTT_BROKER_CFG_REGS);
 
     bool ok = true;
     for (unsigned i = 0; i < BLOCKS && ok; i++) {
         ok = block_valid(s_tel_draft[i], i);
     }
-    ok = ok && broker_valid(s_brk_draft);
-    /* The 12 registers after the config are reserved and always written as 0. */
-    for (size_t i = 0; ok && i < (IMG_BROKER_REGS - PLC_MQTT_BROKER_CFG_REGS) * 2U; i++) {
-        ok = (cfg[IMG_HDR_BYTES + PLC_MQTT_BROKER_CFG_REGS * 2U + i] == 0U);
-    }
-
     if (!ok) {
         s_draft_mask = 0U;
-        log_warn(TAG, "Flash MQTT image failed validation -- MQTT config left as it was");
+        log_warn(TAG, "Flash Outbound image failed validation -- slots left as they were");
         return false;
     }
 
     memcpy(s_tel, s_tel_draft, sizeof(s_tel));
-    for (unsigned i = 0; i < BLOCKS; i++) {
-        rt_prepare(i);
+    rt_prepare_all();
+    s_draft_mask = 0U;
+    return true;
+}
+
+bool plc_mqtt_broker_import(const uint8_t *in)
+{
+    s_last_err = 0U;
+    get_regs_be(in, s_brk_draft, PLC_MQTT_BROKER_CFG_REGS);
+
+    bool ok = broker_valid(s_brk_draft);
+    /* The 12 registers after the config are reserved and always written as 0. */
+    for (size_t i = PLC_MQTT_BROKER_CFG_REGS * 2U; ok && i < PLC_MQTT_BROKER_FLASH_SIZE; i++) {
+        ok = (in[i] == 0U);
+    }
+    s_draft_mask = 0U;
+    if (!ok) {
+        log_warn(TAG, "Flash broker image failed validation -- broker left as it was");
+        return false;
     }
     broker_apply(s_brk_draft);
-    s_draft_mask = 0U;
     return true;
 }
 
@@ -825,10 +844,10 @@ bool plc_mqtt_will_is_default(void)
 
 bool plc_mqtt_will_import(const uint8_t *in)
 {
-    /* Same order as plc_mqtt_import(): decode into the Will draft (free scratch), validate, and only
+    /* Same order as plc_mqtt_broker_import(): decode into the Will draft (free scratch), validate, and only
      * then touch the running Will. The draft is dropped either way (it was just used as scratch). */
     get_regs_be(in, s_will_draft, PLC_MQTT_WILL_REGS);
-    s_draft_mask &= (uint16_t)~DRAFT_WILL_BIT;
+    s_draft_mask &= ~DRAFT_WILL_BIT;
 
     if (!will_valid(s_will_draft)) {
         log_warn(TAG, "Flash Will image failed validation -- Last Will left as it was");
@@ -1157,7 +1176,7 @@ void splc_mqtt_set_default_device_name(const char *name)
 }
 
 #endif /* SPLC_MQTT_ENABLE */
-/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x2EE0) */
+/* ------------------------------------------------------------------ MQTT Commit & Status Control (0x38E0) */
 
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
@@ -1177,7 +1196,7 @@ void plc_mqtt_commit_read(uint16_t offset, uint16_t quantity, uint16_t *register
 #if SPLC_MQTT_SUB_ENABLE
         case SPLC_MQTT_COMMIT_REG_ACTIVE_SUB: v = (uint16_t)plc_mqtt_sub_active_count(); break;
 #endif
-        default: break;                       /* +0 (write-only) and +5 (reserved) read 0 */
+        default: break;                       /* +0 (write-only) reads 0; +5 (active HTTP) is 0 until plc_http */
         }
         registers_out[i] = v;
     }

@@ -34,21 +34,21 @@ extern "C" {
 #pragma pack(push, 1)
 
 /* =========================================================================
- * 1. MODBUS HOLDING REGISTER MAP ADDRESSES & LIMITS  (map v2.2, 0x2000..0x2EE5)
+ * 1. MODBUS HOLDING REGISTER MAP ADDRESSES & LIMITS  (map V3, 0x2000..0x38E5)
  *
- *   0x2000..0x29FF  2560  Publish   8 blocks x 320 (header 64 + template 256), stride 0x140
- *   0x2A00..0x2DFF  1024  Subscribe 8 blocks x 128 (88 used + 40 reserved, must be 0), stride 0x80
- *   0x2E00..0x2E5F    96  Broker    84 config + 12 read-only status (0x2E54..0x2E5F)
- *   0x2E60..0x2E7F    32  Last Will
- *   0x2E80..0x2EBF    64  TLS staging (one SPLC_CertChunk_t, 128 B)
- *   0x2EC0..0x2EC6     7  TLS: Ack +0, Status +1, Commit +2 (0xA5A5), ActiveMask +3, CRC Root/Cert/Key +4..+6
- *   0x2EC7..0x2EDF    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
- *   0x2EE0..0x2EE5     6  MQTT Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
- *                         +3 active pub blocks (RO), +4 active sub blocks (RO), +5 reserved (RO, 0)
+ *   0x2000..0x33FF  5120  Outbound 16 slots x 320 (header 64 + payload 256), stride 0x140
+ *   0x3400..0x37FF  1024  Subscribe 8 blocks x 128 (88 used + 40 reserved, must be 0), stride 0x80
+ *   0x3800..0x385F    96  Broker    84 config + 12 read-only status (0x3854..0x385F)
+ *   0x3860..0x387F    32  Last Will
+ *   0x3880..0x38BF    64  TLS staging (one SPLC_CertChunk_t, 128 B)
+ *   0x38C0..0x38C6     7  TLS: Ack +0, Status +1, Commit +2 (0xA5A5), ActiveMask +3, CRC Root/Cert/Key +4..+6
+ *   0x38C7..0x38DF    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
+ *   0x38E0..0x38E5     6  Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
+ *                         +3 active pub slots (RO), +4 active sub blocks (RO), +5 active HTTP slots (RO)
  *
- * The old windows (0x0C00..0x0FFF and 0x1800..0x1AFF) are gone: there is no compatibility with them.
+ * The map V2 windows (0x2000..0x2EE5 layout) are gone: there is no compatibility with them.
  * ========================================================================= */
-#define SPLC_MQTT_MAX_TELEMETRY_BLOCKS        8
+#define SPLC_MQTT_MAX_TELEMETRY_BLOCKS        16
 
 /* Publish blocks. A block is the 64-register header (topic: 32 registers = 64 chars) followed by the payload template (256 registers = 512 chars). */
 #define SPLC_MODBUS_REG_MQTT_PUB_BASE         0x2000
@@ -57,13 +57,13 @@ extern "C" {
 #define SPLC_MQTT_PUB_TEMPLATE_REGS           256
 #define SPLC_MQTT_REGS_PER_BLOCK              (SPLC_MQTT_PUB_HEADER_REGS + SPLC_MQTT_PUB_TEMPLATE_REGS)  /* 320 = 0x140 */
 #define SPLC_MQTT_BYTES_PER_BLOCK             (SPLC_MQTT_REGS_PER_BLOCK * 2)                             /* 640 */
-#define SPLC_MQTT_PUB_REGS                    (SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 2560 */
+#define SPLC_MQTT_PUB_REGS                    (SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 5120 */
 #define SPLC_MQTT_MAX_TOPIC_CHARS             64
 #define SPLC_MQTT_MAX_TEMPLATE_CHARS          512   /* fills all 256 registers: NOT NUL-terminated when full */
 #define SPLC_MQTT_MAX_TAGS_PER_BLOCK          8
 
 /* Subscribe blocks. */
-#define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x2A00
+#define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x3400
 #define SPLC_MQTT_SUB_BLOCKS                  8
 #define SPLC_MQTT_SUB_BLOCK_REGS              128
 #define SPLC_MQTT_SUB_USED_REGS               88    /* offset 0..87 */
@@ -76,27 +76,28 @@ extern "C" {
 #define SPLC_MQTT_SUB_MAX_PINS                4
 
 /* Broker + Last Will. */
-#define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x2E00
+#define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x3800
 #define SPLC_MQTT_BROKER_CONFIG_REGS          96
 #define SPLC_MQTT_BROKER_CONFIG_BYTES         192
 #define SPLC_MQTT_BROKER_HOST_MAX_CHARS       64
 #define SPLC_MQTT_BROKER_CRED_MAX_CHARS       32
-#define SPLC_MODBUS_REG_MQTT_WILL_BASE        0x2E60
+#define SPLC_MODBUS_REG_MQTT_WILL_BASE        0x3860
 #define SPLC_MQTT_WILL_REGS                   32
 
 /* TLS certificate transfer (ICD SPLC-SPEC-MQTT-003): offsets inside the block are unchanged. */
-#define SPLC_MODBUS_REG_MQTT_TLS_BASE         0x2E80
+#define SPLC_MODBUS_REG_MQTT_TLS_BASE         0x3880
 #define SPLC_MQTT_TLS_STAGING_REGS            64
-#define SPLC_MQTT_TLS_READ_REGS               71    /* 0x2E80..0x2EC6 */
+#define SPLC_MQTT_TLS_READ_REGS               71    /* 0x3880..0x38C6 */
 
 /* MQTT Commit & Status Control. */
-#define SPLC_MODBUS_REG_MQTT_COMMIT_BASE      0x2EE0
+#define SPLC_MODBUS_REG_MQTT_COMMIT_BASE      0x38E0
 #define SPLC_MQTT_COMMIT_REGS                 6
 #define SPLC_MQTT_COMMIT_REG_MAGIC            0
 #define SPLC_MQTT_COMMIT_REG_STATUS           1
 #define SPLC_MQTT_COMMIT_REG_ERROR            2
-#define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       3     /* read-only: valid enabled publish blocks, 0..8 */
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       3     /* read-only: valid enabled publish slots, 0..16 */
 #define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       4     /* read-only: valid enabled subscribe blocks, 0..8 */
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_HTTP      5     /* read-only: valid enabled HTTP slots, 0..16 */
 #define SPLC_MQTT_COMMIT_MAGIC                0xA5A5
 
 /* Status (+1) and error code (+2) of the MQTT commit. The numbers are the ones the App listed in its reply
@@ -114,6 +115,7 @@ extern "C" {
 #define SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO 5     /* a reserved subscribe register is not 0 (not in the App's list) */
 #define SPLC_MQTT_COMMIT_ERR_INVALID_FIELD    6     /* any other field out of range (not in the App's list) */
 #define SPLC_MQTT_COMMIT_ERR_FLASH            7     /* applied and running, but the Flash save failed (status stays SUCCESS) */
+#define SPLC_MQTT_COMMIT_ERR_URL_INVALID      8     /* Url of an HTTP slot is empty or not accepted */
 
 /* =========================================================================
  * 2. MQTT TELEMETRY BLOCK BITMASKS & ENUMS (Offset +0 in Block)
@@ -126,6 +128,11 @@ extern "C" {
 #define SPLC_MQTT_CTRL_RETAIN_BIT             0x0020
 #define SPLC_MQTT_CTRL_PAYLOAD_MASK           0x00C0
 #define SPLC_MQTT_CTRL_PAYLOAD_SHIFT          6
+/* Bits 8..10 of +0: what the Outbound slot is. */
+#define SPLC_OUTBOUND_KIND_MASK               0x0700
+#define SPLC_OUTBOUND_KIND_SHIFT              8
+#define SPLC_OUTBOUND_KIND_MQTT_PUB           0
+#define SPLC_OUTBOUND_KIND_HTTP_CLIENT        1
 
 typedef enum {
     SPLC_MQTT_MODE_ON_CHANGE = 0,
@@ -203,7 +210,7 @@ typedef struct SPLC_PACKED {
 typedef SPLC_MqttTelemetryBlock_t splc_mqtt_telemetry_block_t;
 
 /* =========================================================================
- * 4. MQTT BROKER CONFIGURATION BITMASKS (Offset +0 at 0x2E00)
+ * 4. MQTT BROKER CONFIGURATION BITMASKS (Offset +0 at 0x3800)
  * ========================================================================= */
 #define SPLC_BROKER_CTRL_ENABLED_BIT          0x0001
 #define SPLC_BROKER_CTRL_USE_TLS_BIT          0x0002
@@ -263,12 +270,12 @@ _Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == SPLC_MQTT_BYTES_PER_BLOCK, "
 _Static_assert(sizeof(SPLC_MqttBrokerConfig_t)   == 192, "SPLC_MqttBrokerConfig_t must be 192 bytes (96 regs)");
 _Static_assert(SPLC_MQTT_PUB_HEADER_BYTES + SPLC_MQTT_MAX_TEMPLATE_CHARS == SPLC_MQTT_BYTES_PER_BLOCK, "header + template = block");
 _Static_assert(SPLC_MQTT_PUB_TEMPLATE_REGS * 2 == SPLC_MQTT_MAX_TEMPLATE_CHARS, "template regs vs chars");
-/* The map is contiguous from 0x2000 to 0x2E7F and every window starts where the previous one ends. */
-_Static_assert(SPLC_MODBUS_REG_MQTT_PUB_BASE + SPLC_MQTT_PUB_REGS == SPLC_MODBUS_REG_MQTT_SUB_BASE, "pub window ends at 0x29FF");
-_Static_assert(SPLC_MODBUS_REG_MQTT_SUB_BASE + SPLC_MQTT_SUB_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE, "sub window ends at 0x2DFF");
-_Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS == SPLC_MODBUS_REG_MQTT_WILL_BASE, "broker ends at 0x2E5F");
-_Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x2E7F");
-_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == 0x2EC7, "TLS ends at 0x2EC6");
+/* The map is contiguous from 0x2000 to 0x387F and every window starts where the previous one ends. */
+_Static_assert(SPLC_MODBUS_REG_MQTT_PUB_BASE + SPLC_MQTT_PUB_REGS == SPLC_MODBUS_REG_MQTT_SUB_BASE, "pub window ends at 0x33FF");
+_Static_assert(SPLC_MODBUS_REG_MQTT_SUB_BASE + SPLC_MQTT_SUB_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE, "sub window ends at 0x37FF");
+_Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS == SPLC_MODBUS_REG_MQTT_WILL_BASE, "broker ends at 0x385F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x387F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == 0x38C7, "TLS ends at 0x38C6");
 _Static_assert(SPLC_MQTT_SUB_USED_REGS == 8 + SPLC_MQTT_SUB_TOPIC_REGS + SPLC_MQTT_SUB_MAX_PINS * SPLC_MQTT_SUB_PIN_REGS,
                "sub block: 8 header regs + topic + 4 pins x 16 = 88");
 _Static_assert(SPLC_MQTT_SUB_PIN_REGS == 4 + SPLC_MQTT_SUB_KEY_REGS, "pin: tag, type, default x2, key");
