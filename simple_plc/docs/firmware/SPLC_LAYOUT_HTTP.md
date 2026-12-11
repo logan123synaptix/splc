@@ -1,6 +1,6 @@
 # SimplePLC — Layout khối HTTP_CLIENT (slot Outbound BlockKind = 1)
 
-Trạng thái: **phần splc đã có code, 11/12/2026 (`services/plc_http/`); host test PASS trên PC [ĐO]; chưa build ARM, chưa chạy trên board.** Phạm vi tài liệu: phần **splc** (thư viện `simple_plc/`). Phần truyền tải mạng (socket, TLS, driver ST67) thuộc host và nằm ngoài tài liệu này.
+Trạng thái: **giai đoạn 1 đã chạy trên board wifi-io, 11/12/2026: board gửi POST `http://` tới server trong LAN [ĐO, `test/test_http_live.py` qua COM, TOTAL FAIL = 0].** Phạm vi tài liệu: phần **splc** (thư viện `simple_plc/`). Chi tiết truyền tải mạng (socket, TLS, driver ST67) thuộc host.
 
 Nhãn: [ĐỌC] đã đọc trong code/tài liệu; [ĐO] đã đo; [SUY LUẬN]; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH]. Mục chờ App xác nhận vẫn là [ĐỀ XUẤT], chưa phải [CHỐT].
 
@@ -86,7 +86,7 @@ Mã lỗi theo bảng ở mục 9. Mọi dòng dưới đây là [ĐỀ XUẤT] 
 | Cyclic và PeriodicIntervalSec = 0 | 6 |
 | `+7..+14` khác `0xFFFF` và khác `0`; hoặc `+18..+31` ≠ 0 | 5 |
 | JSON: FieldCount ∉ 1..8, hoặc Key rỗng/ký tự không in được, hoặc Key có `"` hay `\` | 3 (Key), 6 (FieldCount) |
-| Raw: DataTagIndex không tồn tại | 6 |
+| Raw hoặc Custom: DataTagIndex không tồn tại (kể cả `0xFFFF`, kể cả khi template không có token) | 6 [ĐỌC `plc_http.c`; ĐO trên board với Custom + `0xFFFF`] |
 | Custom: template sai cú pháp hoặc token | 3 |
 | Custom/JSON: body trường hợp xấu nhất > 512 B | 4 |
 | CustomHeaders: dòng không trống mà thiếu `:`, Name rỗng, hoặc có ký tự điều khiển khác `\r` `\n` | 6 |
@@ -165,6 +165,12 @@ void splc_http_complete(uint8_t slot, uint16_t req_id, uint16_t http_status, boo
 - Chưa có host đăng ký: slot HTTP không chạy, bit 12 không khai, commit vẫn kiểm cấu hình. [ĐỀ XUẤT; mẫu TLS: `use_tls=1` chỉ chấp nhận khi host đã đăng ký, ĐỌC `plc_mqtt_tls.h`]
 - Chứng chỉ (giai đoạn 2): splc không giữ chứng chỉ; khối TLS `0x3880..0x38C6` chuyển chunk cho host qua `splc_mqtt_tls_ops_t` [ĐỌC `plc_mqtt_tls.h`]. HTTPS dùng chung Root CA, Client Cert và Client Key với MQTT TLS [CHỐT, App trả lời 10/12/2026].
 
+**Host wifi-io:** `mesh_wf/SynaptixSDK/services/http/sx_http.c`, máy trạng thái non-OS (RESOLVE, CONNECT, SEND, RECV, CLOSING), chỉ `http://`, đọc 12 byte đầu của phản hồi để lấy mã trạng thái [ĐỌC].
+
+Đã đo trên board [ĐO 11/12/2026]: POST tới IPv4 trong LAN, chế độ Custom, Cyclic 5 s; server nhận 2 yêu cầu, `Content-Type: application/json`, body 25 B đúng template; commit SUCCESS, ActiveHttp tăng 1 rồi giảm lại khi tắt slot; Url `https://` bị từ chối mã 8.
+
+[CHƯA XÁC MINH] trên board: giá trị HttpStatus/Busy/Done/Error, PUT, JSON, Raw, Event, host là tên miền (DNS), timeout, lỗi kết nối.
+
 ## 8. Lưu Flash
 
 Slot HTTP đi cùng đường với Pub [ĐỌC `SPLC_Flash_Layout_New.md` mục 3.1]:
@@ -200,7 +206,7 @@ Slot HTTP đi cùng đường với Pub [ĐỌC `SPLC_Flash_Layout_New.md` mục
 | 7 | FLASH | đã áp dụng và đang chạy, nhưng lưu Flash lỗi |
 | 8 | URL_INVALID | Url slot HTTP sai hoặc rỗng |
 
-[ĐỌC] mã 0..7 trong `splc_mqtt_wire.h` (dòng 109..116); mã 8 [CHỐT], chưa có trong code C. Địa chỉ commit cũ 0x2EE0 chuyển sang 0x38E0 [CHỐT].
+[ĐỌC] mã 0..8 trong `splc_mqtt_wire.h`; mã 8 [CHỐT]. Địa chỉ commit cũ 0x2EE0 chuyển sang 0x38E0 [CHỐT].
 
 **Mã 7** [CHỐT 11/12/2026, chủ dự án chọn phương án A]: Status giữ SUCCESS, mã lỗi = 7. App bắt buộc đọc `+2` sau mỗi commit và hiện lỗi nổi bật: "chưa lưu được Flash, sẽ mất khi khởi động lại". Cùng quy ước với commit Rule `0xA000`.
 
@@ -208,7 +214,9 @@ Slot HTTP đi cùng đường với Pub [ĐỌC `SPLC_Flash_Layout_New.md` mục
 
 - `0x0A08` bit 11 FLOAT32 (`0x0800`), bit 12 HTTP_CLIENT (`0x1000`), bit 13 TRANSPARENT_STREAM (`0x2000`) [CHỐT]. RFC 09/12 ghi HTTP_CLIENT = bit 11 là sai.
 - Bit 12 khai khi host đã đăng ký `splc_http_register()`. [ĐỀ XUẤT]. App bật giao diện HTTP theo bit 12; WireProfile >= 3 chỉ dùng để chọn bản đồ phương án A [CHỐT, App xác nhận 11/12/2026].
-- WireProfile = 3 tại `0x0020` (DEVICE_RESOURCE_INFO[0]): chỉ báo sau cùng, khi Pub 16 slot, Broker tách, Sub ở Config và Commit V3 đã chạy đủ. Hiện firmware báo `SPLC_WIRE_PROFILE_V2` ở cả bốn board; `plc_device.h` chỉ có V1, V2 [ĐỌC].
+- WireProfile = 3 tại `0x0020` (DEVICE_RESOURCE_INFO[0]): chỉ báo sau cùng, khi Pub 16 slot, Broker tách, Sub ở Config và Commit V3 đã chạy đủ. `board_wifi_io.c` báo `SPLC_WIRE_PROFILE_V3`, ba board còn lại V2 [ĐỌC].
+- Đo trên board wifi-io: WireProfile = 3, capability `0x00011FB3` (bit 12 = 1, bit 13 = 0) [ĐO 11/12/2026].
+- Vùng `0x1640..0x16BF` không có trên wifi-io: ghi vào bị exception `0x02` [ĐO log MCU và App]. App chỉ nên ghi vùng này khi MCU khai capability tương ứng [ĐỀ XUẤT, chưa chốt].
 
 ## 11. Giai đoạn 2 (HTTPS): điều kiện mở
 
@@ -230,6 +238,6 @@ Việc mở HTTPS ở splc là bỏ các điều kiện từ chối `https://`, 
 ## 13. Việc còn mở
 
 1. Chờ App xác nhận: không dùng `;` để phân tách CustomHeaders (mục 5).
-2. Build ARM, đo Flash/RAM, chạy trên board.
-3. WireProfile = 3, chỉ cho board wifi-io (board khác giữ 2), sau khi build qua.
+2. Đo trên board các điểm [CHƯA XÁC MINH] ở mục 7; đo Flash/RAM của bản đang chạy.
+3. Chờ App phản hồi về vùng `0x1640..0x16BF` (mục 10).
 4. Cập nhật `SPLC_REGISTER_SYSTEM_FIRMWARE.md`, `SPLC_Flash_Layout_New.md`, `SPLC_PAYLOAD_STORAGE_DESIGN.md` theo các quyết định ngày 11/12/2026 (danh sách trong phản hồi phiên làm việc).
