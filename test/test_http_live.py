@@ -110,7 +110,8 @@ def build_slot(url, headers, template, interval, timeout, payload, tag, key):
     r[6] = 1 if payload == "json" else 0
     for i in range(7, 15):
         r[i] = NONE
-    r[15], r[16], r[17] = NONE, NONE, NONE
+    r[15], r[16] = NONE, NONE
+    r[17] = NONE if payload == "json" else tag        # DataTagIndex: Custom bat buoc tag co that
     r[32:96] = pack_str(url)
     r[96:160] = pack_str(headers)
     r[160:224] = pack_str(template)
