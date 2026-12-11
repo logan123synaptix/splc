@@ -174,11 +174,16 @@ typedef struct {
  * Function Block Timer/Counter subsystem (0x0B00/0x0B40). 100% backward
  * compatible with V1 register layout -- V2 only adds new register ranges,
  * never changes existing ones.
+ *
+ * SPLC_WIRE_PROFILE_V3: communication register map V3 (plan A) -- 16 Outbound
+ * slots (MQTT publish or HTTP client), Subscribe/Broker/Will/TLS/Commit moved
+ * to 0x3400..0x38E5. NOT compatible with the V2 communication addresses.
  */
 typedef enum {
     SPLC_WIRE_PROFILE_UNKNOWN = 0,
     SPLC_WIRE_PROFILE_V1      = 1,
-    SPLC_WIRE_PROFILE_V2      = 2
+    SPLC_WIRE_PROFILE_V2      = 2,
+    SPLC_WIRE_PROFILE_V3      = 3
 } SPLC_WireProfile;
 
 /*

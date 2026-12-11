@@ -1,6 +1,6 @@
 # SimplePLC — Layout khối HTTP_CLIENT (slot Outbound BlockKind = 1)
 
-Trạng thái: **bản nháp thiết kế, 11/12/2026, chưa có code.** Phạm vi tài liệu: phần **splc** (thư viện `simple_plc/`, và bản chép `mesh_wf/SynaptixSDK/libs/simple_plc/` giữ giống hệt). Phần truyền tải mạng (socket, TLS, driver ST67) thuộc host và nằm ngoài tài liệu này.
+Trạng thái: **phần splc đã có code, 11/12/2026 (`services/plc_http/`); host test PASS trên PC [ĐO]; chưa build ARM, chưa chạy trên board.** Phạm vi tài liệu: phần **splc** (thư viện `simple_plc/`). Phần truyền tải mạng (socket, TLS, driver ST67) thuộc host và nằm ngoài tài liệu này.
 
 Nhãn: [ĐỌC] đã đọc trong code/tài liệu; [ĐO] đã đo; [SUY LUẬN]; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH]. Mục chờ App xác nhận vẫn là [ĐỀ XUẤT], chưa phải [CHỐT].
 
@@ -93,7 +93,7 @@ Mã lỗi theo bảng ở mục 9. Mọi dòng dưới đây là [ĐỀ XUẤT] 
 | Url rỗng, không có NUL cuối, không bắt đầu `http://`, host rỗng, port ngoài 1..65535 | 8 |
 | Url bắt đầu `https://` (giai đoạn 1) | 8 |
 
-[CHƯA XÁC MINH] `plc_mqtt_validate_draft()` có kiểm tag tồn tại cho Done/Err tag của Pub hay không, nên HTTP chưa biết có kiểm tag Busy/Status/Done/Error/Trig theo cùng cách.
+[ĐỌC `plc_http.c`] Commit slot HTTP kiểm các tag Trig/Busy/Status/Done/Error bằng `opt_tag_ok()`; sai thì trả mã 6.
 
 Template HTTP dùng chung bộ token với Pub [CHỐT, App xác nhận 11/12/2026].
 
@@ -106,13 +106,18 @@ Một lần commit kiểm cả draft; có một lỗi thì **không áp dụng g
 | Điểm | Hành vi | Trạng thái |
 |---|---|---|
 | Event | gửi khi tag trigger chuyển từ 0 lên khác 0; trigger `0xFFFF` thì slot không tự gửi | [CHỐT, App 11/12] |
+| Event lúc boot hoặc sau commit | gửi ngay nếu tag trigger đã khác 0 | [ĐỀ XUẤT; ĐỌC code] |
 | Cyclic | gửi mỗi PeriodicIntervalSec khi slot Enabled và tag trigger khác 0 (`0xFFFF` = luôn chạy) | [CHỐT, App 11/12] |
+| Cyclic lần đầu | gửi ngay khi bắt đầu chạy, sau đó theo chu kỳ | [ĐỀ XUẤT; ĐỌC code] |
 | Trigger lúc Busy | bỏ qua, không xếp hàng | [CHỐT, App 11/12] |
 | Số yêu cầu đang bay | 1 cùng lúc cho toàn bộ HTTP; slot khác chờ lượt (round-robin) | [ĐỀ XUẤT] |
 | Busy | 1 trong lúc yêu cầu đang bay | [CHỐT, App 11/12] |
 | Done / Error | xung 1 chu kỳ quét (như Pub) | [CHỐT, App 11/12] |
 | HttpStatus | mã HTTP thật của lần gửi gần nhất; 0 khi lỗi transport/DNS/TLS/timeout | [CHỐT, App 11/12] |
-| HttpError | 1 khi status ≥ 400 hoặc lỗi kết nối | [ĐỀ XUẤT] |
+| HttpDone | xung khi không lỗi transport và status < 400 | [ĐỀ XUẤT; ĐỌC code] |
+| HttpError | xung khi status ≥ 400 hoặc lỗi kết nối | [ĐỀ XUẤT; ĐỌC code] |
+| Tag REAL là NaN/Inf | không gửi, HttpStatus = 0, xung Error | [ĐỀ XUẤT; ĐỌC code] |
+| Số nguyên | không có phần thập phân (`+17` của slot HTTP là DataTagIndex, không phải tag_decimals) | [ĐỀ XUẤT; ĐỌC code] |
 | Retry | không retry ngầm | [CHỐT] |
 | Chuyển hướng 3xx | không tự theo; mã 3xx ghi nguyên vào HttpStatus | [CHỐT, App 11/12] |
 | Content-Type | Firmware thêm `application/json` (JSON, Custom) hoặc `text/plain` (Raw), trừ khi CustomHeaders đã có Content-Type | [CHỐT, App 11/12] |
@@ -123,7 +128,9 @@ Một lần commit kiểm cả draft; có một lỗi thì **không áp dụng g
 | Body tối đa | 512 B | [ĐỀ XUẤT] |
 | Url | `http://host[:port]/path?query`; host là tên miền hoặc IPv4; không IPv6 | [CHỐT, App 11/12] |
 
-[CHƯA XÁC MINH] cơ chế ghi tag Busy/Status/Done/Error: dự kiến dùng lại cơ chế xung Done/Err tag của Pub (`s_pulse_tag` trong `plc_mqtt.c`) [ĐỌC tên biến; chưa đọc thân hàm].
+[ĐỌC `plc_http.c`] Xung Done/Error do `plc_http.c` tự giữ (`s_pulse`), xóa ở lần quét kế tiếp. Slot bị cấu hình lại khi đang gửi thì Busy về 0 và kết quả bị bỏ qua.
+
+**Ràng buộc cho host:** host phải tự áp TimeoutSec và luôn gọi `splc_http_complete()`. splc không có timeout dự phòng: thiếu lời gọi này thì mọi slot HTTP đứng. [ĐỌC `plc_http.c`]
 
 ## 7. Giao diện với host
 
@@ -222,6 +229,6 @@ Việc mở HTTPS ở splc là bỏ các điều kiện từ chối `https://`, 
 ## 13. Việc còn mở
 
 1. Chờ App xác nhận: không dùng `;` để phân tách CustomHeaders (mục 5).
-2. Đọc thân `plc_mqtt_validate_draft()` để chốt cách kiểm tag Busy/Status/Done/Error/Trig và cơ chế xung tag.
-3. Test host: kiểm tra từng dòng mục 5, ghép/tách Url qua ranh Config/Payload, `payload_crc32` sai thì tắt Outbound, body JSON/Custom/Raw, trigger Event/Cyclic với host giả.
+2. Build ARM, đo Flash/RAM, chạy trên board.
+3. WireProfile = 3, chỉ cho board wifi-io (board khác giữ 2), sau khi build qua.
 4. Cập nhật `SPLC_REGISTER_SYSTEM_FIRMWARE.md`, `SPLC_Flash_Layout_New.md`, `SPLC_PAYLOAD_STORAGE_DESIGN.md` theo các quyết định ngày 11/12/2026 (danh sách trong phản hồi phiên làm việc).

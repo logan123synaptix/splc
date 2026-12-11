@@ -203,7 +203,7 @@ def run(d, holder, args):
     wire, di, do, ai, vflag, vreg, retain_n, cnt_n = r[0], r[3], r[4], r[5], r[6], r[7], r[8], r[9]
     print(f"  wire_profile={wire} DI={di} DO={do} AI={ai} VFLAG={vflag} VREG={vreg} "
           f"VREG_RETAIN={retain_n} COUNTER={cnt_n}")
-    check(wire == 2, "wire_profile == 2 (FB block is a V2 feature)")
+    check(wire >= 2, "wire_profile >= 2 (FB block is a V2 feature)")
     if wire != 2 or cnt_n < 1 or retain_n < 3 or vreg < 2 or vflag < 2 or do < 1:
         print("need Wire Profile 2, >= 1 COUNTER, >= 3 VREG_RETAIN, >= 2 VREG, >= 2 VFLAG and >= 1 DO tags")
         sys.exit(2)

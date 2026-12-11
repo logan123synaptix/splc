@@ -191,7 +191,7 @@ static void board_device_info_init(void)
     g_device_descriptor.protocol_version    = 2;
     g_device_descriptor.rule_format_version = 7;
 
-    g_device_resource_info.wire_profile         = SPLC_WIRE_PROFILE_V2;
+    g_device_resource_info.wire_profile         = SPLC_WIRE_PROFILE_V3;
     g_device_resource_info.max_rules            = MAX_RULES;
     g_device_resource_info.runtime_tag_count    =
         (uint16_t)(s_tag_layout.di_count + s_tag_layout.do_count +
