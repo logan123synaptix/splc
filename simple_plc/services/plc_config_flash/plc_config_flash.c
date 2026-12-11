@@ -13,7 +13,10 @@
 #include "sx_flash.h"
 #include "plc_modbus_cfg.h"   /* crc16_modbus_update(): the CRC-16/MODBUS every record of this project uses */
 #if SPLC_MQTT_ENABLE
-#include "plc_mqtt.h"         /* plc_mqtt_will_export()/_import()/_is_default() */
+#include "plc_mqtt.h"         /* Will, broker and Outbound export / import */
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+#include "plc_mqtt_sub.h"
 #endif
 #if SPLC_MBM_ENABLE
 #include "plc_mbm.h"
@@ -61,6 +64,11 @@ _Static_assert(SPLC_CONFIG_FLASH_ZIGBEE_SIZE == PLC_ZIGBEE_FLASH_SIZE, "SPLC_CON
 #endif
 #if SPLC_MQTT_ENABLE
 _Static_assert(SPLC_CONFIG_FLASH_WILL_SIZE == PLC_MQTT_WILL_FLASH_SIZE, "SPLC_CONFIG_FLASH_WILL_SIZE out of sync with PLC_MQTT_WILL_FLASH_SIZE");
+_Static_assert(SPLC_CONFIG_FLASH_BROKER_SIZE == PLC_MQTT_BROKER_FLASH_SIZE, "SPLC_CONFIG_FLASH_BROKER_SIZE out of sync with PLC_MQTT_BROKER_FLASH_SIZE");
+_Static_assert(SPLC_CONFIG_FLASH_OUTBOUND_SIZE == SPLC_CONFIG_FLASH_PAYREF_SIZE + PLC_MQTT_FLASH_SIZE, "SPLC_CONFIG_FLASH_OUTBOUND_SIZE out of sync with PLC_MQTT_FLASH_SIZE");
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+_Static_assert(SPLC_CONFIG_FLASH_SUB_SIZE == PLC_MQTT_SUB_FLASH_SIZE, "SPLC_CONFIG_FLASH_SUB_SIZE out of sync with PLC_MQTT_SUB_FLASH_SIZE");
 #endif
 #if SPLC_WIFI_ENABLE
 _Static_assert(SPLC_CONFIG_FLASH_WIFI_SIZE == PLC_WIFI_FLASH_SIZE, "SPLC_CONFIG_FLASH_WIFI_SIZE out of sync with PLC_WIFI_FLASH_SIZE");
@@ -70,11 +78,13 @@ _Static_assert(CFG_CHUNK % CFG_QUAD == 0U, "the write chunk must be whole 16-byt
 _Static_assert(SPLC_CONFIG_FLASH_RECORD_MAX_SIZE <= 0xFFFFU + SPLC_CONFIG_FLASH_HEADER_SIZE,
                "body_len is a 16-bit field");
 
-/* Scratch: one section at a time (the largest is MB_READ, 640 B). Not a whole-record buffer. */
-#define CFG_SCRATCH_SIZE 640U
+/* Scratch: one section at a time (the largest is the Outbound slot headers, 2048 B). Not a whole-record buffer. */
+#define CFG_SCRATCH_SIZE 2048U
 _Static_assert(SPLC_CONFIG_FLASH_MB_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_MBW_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_TYPES_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_ZIGBEE_SIZE <= CFG_SCRATCH_SIZE &&
-               SPLC_CONFIG_FLASH_WILL_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_WIFI_SIZE <= CFG_SCRATCH_SIZE, "every config section must fit the scratch buffer");
+               SPLC_CONFIG_FLASH_WILL_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_WIFI_SIZE <= CFG_SCRATCH_SIZE &&
+               SPLC_CONFIG_FLASH_BROKER_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_SUB_SIZE <= CFG_SCRATCH_SIZE &&
+               SPLC_CONFIG_FLASH_OUTBOUND_SIZE - SPLC_CONFIG_FLASH_PAYREF_SIZE <= CFG_SCRATCH_SIZE, "every config section must fit the scratch buffer");
 static uint8_t s_scratch[CFG_SCRATCH_SIZE];
 
 static uint16_t be16(const uint8_t *p) { return (uint16_t)(((uint16_t)p[0] << 8) | p[1]); }
@@ -99,6 +109,9 @@ static uint32_t cfg_body_size(uint16_t flags)
     if ((flags & SPLC_CONFIG_FLASH_BIT_ZIGBEE) != 0U) { n += SPLC_CONFIG_FLASH_ZIGBEE_SIZE; }
     if ((flags & SPLC_CONFIG_FLASH_BIT_WILL) != 0U)   { n += SPLC_CONFIG_FLASH_WILL_SIZE; }
     if ((flags & SPLC_CONFIG_FLASH_BIT_WIFI) != 0U)   { n += SPLC_CONFIG_FLASH_WIFI_SIZE; }
+    if ((flags & SPLC_CONFIG_FLASH_BIT_BROKER) != 0U)   { n += SPLC_CONFIG_FLASH_BROKER_SIZE; }
+    if ((flags & SPLC_CONFIG_FLASH_BIT_OUTBOUND) != 0U) { n += SPLC_CONFIG_FLASH_OUTBOUND_SIZE; }
+    if ((flags & SPLC_CONFIG_FLASH_BIT_SUB) != 0U)      { n += SPLC_CONFIG_FLASH_SUB_SIZE; }
     return n;
 }
 
@@ -179,7 +192,30 @@ __attribute__((unused)) static const uint8_t *cfg_section(uint32_t *off, uint32_
     return s_scratch;
 }
 
-void plc_config_flash_apply(void)
+/* payload_seq and payload_crc32 of a valid record. */
+static bool cfg_payload_ref(const cfg_info_t *c, uint32_t *seq, uint32_t *crc)
+{
+    *seq = 0U;
+    *crc = 0U;
+    if (!c->valid || (c->flags & SPLC_CONFIG_FLASH_BIT_OUTBOUND) == 0U) {
+        return false;
+    }
+    uint8_t ref[SPLC_CONFIG_FLASH_PAYREF_SIZE];
+    const uint32_t off = SPLC_CONFIG_FLASH_HEADER_SIZE +
+                         cfg_body_size((uint16_t)(c->flags & (SPLC_CONFIG_FLASH_BIT_OUTBOUND - 1U)));
+    sx_flash_read(SPLC_FLASH_CONFIG_ADDR + off, ref, (uint32_t)sizeof(ref));
+    *seq = be32(&ref[0]);
+    *crc = be32(&ref[4]);
+    return true;
+}
+
+bool plc_config_flash_payload_ref(uint32_t *seq_out, uint32_t *crc_out)
+{
+    const cfg_info_t c = cfg_inspect();
+    return cfg_payload_ref(&c, seq_out, crc_out);
+}
+
+void plc_config_flash_apply(const uint8_t *payload)
 {
     const cfg_info_t c = cfg_inspect();   /* flags and length again: cheap, and keeps apply self-contained */
     if (!c.valid) {
@@ -289,7 +325,50 @@ void plc_config_flash_apply(void)
         log_info(TAG, "Config has no Wi-Fi section -- Wi-Fi left at the empty default");
     }
 #endif
+
+    if ((c.flags & SPLC_CONFIG_FLASH_BIT_BROKER) != 0U) {
+#if SPLC_MQTT_ENABLE
+        if (plc_mqtt_broker_import(cfg_section(&off, SPLC_CONFIG_FLASH_BROKER_SIZE))) {
+            log_info(TAG, "MQTT broker restored from Config");
+        } else {
+            log_warn(TAG, "broker section failed validation -- no broker configured");
+        }
+#else
+        off += SPLC_CONFIG_FLASH_BROKER_SIZE;
+#endif
+    }
+
+    if ((c.flags & SPLC_CONFIG_FLASH_BIT_OUTBOUND) != 0U) {
+#if SPLC_MQTT_ENABLE
+        uint32_t seq, crc;
+        (void)cfg_payload_ref(&c, &seq, &crc);
+        off += SPLC_CONFIG_FLASH_PAYREF_SIZE;
+        const uint8_t *hdr = cfg_section(&off, SPLC_CONFIG_FLASH_OUTBOUND_SIZE - SPLC_CONFIG_FLASH_PAYREF_SIZE);
+        if (seq != 0U && payload == NULL) {
+            log_warn(TAG, "Payload missing or CRC differs -- every Outbound slot left DISABLED");
+        } else if (plc_mqtt_outbound_import(hdr, (seq != 0U) ? payload : NULL)) {
+            log_info(TAG, "Outbound slots restored from Config");
+        } else {
+            log_warn(TAG, "Outbound section failed validation -- every slot left DISABLED");
+        }
+#else
+        off += SPLC_CONFIG_FLASH_OUTBOUND_SIZE;
+#endif
+    }
+
+    if ((c.flags & SPLC_CONFIG_FLASH_BIT_SUB) != 0U) {
+#if SPLC_MQTT_SUB_ENABLE
+        if (plc_mqtt_sub_import(cfg_section(&off, SPLC_CONFIG_FLASH_SUB_SIZE))) {
+            log_info(TAG, "MQTT Subscribe blocks restored from Config");
+        } else {
+            log_warn(TAG, "Subscribe section failed validation -- every block left DISABLED");
+        }
+#else
+        off += SPLC_CONFIG_FLASH_SUB_SIZE;
+#endif
+    }
     (void)off;
+    (void)payload;
 }
 
 /* ----------------------------------------------------------------------------------------- write */
@@ -362,10 +441,16 @@ static uint16_t cfg_save_flags(void)
 #if SPLC_WIFI_ENABLE
     f |= SPLC_CONFIG_FLASH_BIT_WIFI;
 #endif
+#if SPLC_MQTT_ENABLE
+    f |= SPLC_CONFIG_FLASH_BIT_BROKER | SPLC_CONFIG_FLASH_BIT_OUTBOUND;
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+    f |= SPLC_CONFIG_FLASH_BIT_SUB;
+#endif
     return f;
 }
 
-static void cfg_stream(uint32_t deploy_id, uint16_t flags)
+static void cfg_stream(uint32_t deploy_id, uint16_t flags, uint32_t payload_seq, uint32_t payload_crc32)
 {
     cfg_wr_t *w = &s_wr;
     w->base = SPLC_FLASH_CONFIG_ADDR;
@@ -411,6 +496,24 @@ static void cfg_stream(uint32_t deploy_id, uint16_t flags)
     plc_wifi_export(s_scratch);
     wr_put(w, s_scratch, SPLC_CONFIG_FLASH_WIFI_SIZE);
 #endif
+#if SPLC_MQTT_ENABLE
+    plc_mqtt_broker_export(s_scratch);
+    wr_put(w, s_scratch, SPLC_CONFIG_FLASH_BROKER_SIZE);
+
+    uint8_t ref[SPLC_CONFIG_FLASH_PAYREF_SIZE];
+    put32(&ref[0], payload_seq);
+    put32(&ref[4], payload_crc32);
+    wr_put(w, ref, sizeof(ref));
+    plc_mqtt_outbound_export(s_scratch);
+    wr_put(w, s_scratch, SPLC_CONFIG_FLASH_OUTBOUND_SIZE - SPLC_CONFIG_FLASH_PAYREF_SIZE);
+#else
+    (void)payload_seq;
+    (void)payload_crc32;
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+    plc_mqtt_sub_export(s_scratch);
+    wr_put(w, s_scratch, SPLC_CONFIG_FLASH_SUB_SIZE);
+#endif
 
     /* Tail, then the header LAST with the CRC patched in. */
     wr_flush(w);
@@ -418,7 +521,7 @@ static void cfg_stream(uint32_t deploy_id, uint16_t flags)
     sx_flash_write(w->base, w->head, CFG_QUAD);
 }
 
-bool plc_config_flash_save(uint32_t deploy_id)
+bool plc_config_flash_save(uint32_t deploy_id, uint32_t payload_seq, uint32_t payload_crc32)
 {
     if (deploy_id == 0U) {
         log_warn(TAG, "deploy_id 0 is reserved -- Config NOT saved");
@@ -430,7 +533,7 @@ bool plc_config_flash_save(uint32_t deploy_id)
     retain_flash_op_begin();
     sx_flash_unlock();
     sx_flash_erase(SPLC_FLASH_CONFIG_ADDR, SPLC_FLASH_CONFIG_SIZE);
-    cfg_stream(deploy_id, flags);
+    cfg_stream(deploy_id, flags, payload_seq, payload_crc32);
     sx_flash_lock();
     retain_flash_op_end();
 

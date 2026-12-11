@@ -425,7 +425,7 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
                "a rule record must fit in SPLC_FLASH_STORE_RULE_NUM sectors");
 
 /*
- * Config record (flash layout v2.1; services/plc_config_flash/plc_config_flash.h)
+ * Config record (flash layout v2.2; services/plc_config_flash/plc_config_flash.h)
  * ---------------------------------------------------------------------------
  * ONE copy in the Config region (SPLC_FLASH_CONFIG_ADDR, config_num sectors). It is written LAST of a
  * Deploy (Payload, then Rule, then Config) and is tied to the Rule record by deploy_id = the Rule
@@ -438,10 +438,13 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
  *   offset 10..11  uint16_t flags      SPLC_CONFIG_FLASH_BIT_*: which sections follow
  *   offset 12..13  uint16_t body_len   bytes after the header (sum of the sections present)
  *   offset 14..15  reserved            written as 0, inside the CRC
- *   offset 16..    sections in flag-bit order: MB_READ | MB_WRITE | TYPES | ZIGBEE | WILL | WIFI
+ *   offset 16..    sections in flag-bit order: MB_READ | MB_WRITE | TYPES | ZIGBEE | WILL | WIFI |
+ *                  BROKER | OUTBOUND | SUB
  *
- * Sections hold the plc_*_export() images the Rule record used to carry. The broker stays in the
- * Rule record (plc_mqtt_export() packs it together with the publish headers). The Last Will section
+ * Sections hold the plc_*_export() images. BROKER (192 B) = plc_mqtt_broker_export(). OUTBOUND
+ * (2056 B) = payload_seq (4 B) + payload_crc32 (4 B, CRC-32/ISO-HDLC of the whole Payload sector;
+ * both 0 when every slot payload is empty) + plc_mqtt_outbound_export() (16 x 128 B). SUB (1408 B)
+ * = plc_mqtt_sub_export(). The Last Will section
  * is written only when a Will is configured (plc_mqtt_will_is_default() == false). A flag bit this
  * build does not know, a ver it does not know, or a body_len that disagrees with the flags makes
  * the record invalid. A section whose feature is compiled out of the build that READS the record
@@ -451,10 +454,10 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
  * big-endian, same mould as the Zigbee and Last Will images) written by plc_wifi_export() and
  * restored by plc_wifi_import(). There is NO default Wi-Fi: everything comes from the App, so the
  * section is written on every Deploy of a build with SPLC_WIFI_ENABLE=1 (also with Enable = 0).
- * It is added without a version bump: SPLC_CONFIG_FLASH_VER stays 1. */
+ * A record of version 1 (layout v2.1) is rejected: there is no migration. */
 #define SPLC_CONFIG_FLASH_HEADER_SIZE     16U
 #define SPLC_CONFIG_FLASH_MAGIC           0x4346U /* 'C' 'F' */
-#define SPLC_CONFIG_FLASH_VER             1U
+#define SPLC_CONFIG_FLASH_VER             2U
 
 #define SPLC_CONFIG_FLASH_BIT_MB          0x0001U /* MB_READ section (plc_mbm.h) */
 #define SPLC_CONFIG_FLASH_BIT_MBW         0x0002U /* MB_WRITE section (plc_mbw.h) */
@@ -462,16 +465,25 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
 #define SPLC_CONFIG_FLASH_BIT_ZIGBEE      0x0008U /* Zigbee port configuration (plc_zigbee.h) */
 #define SPLC_CONFIG_FLASH_BIT_WILL        0x0010U /* MQTT Last Will (plc_mqtt.h) */
 #define SPLC_CONFIG_FLASH_BIT_WIFI        0x0020U /* Wi-Fi configuration (plc_wifi.h), registers 0x1300..0x1338 */
+#define SPLC_CONFIG_FLASH_BIT_BROKER      0x0040U /* MQTT broker (plc_mqtt.h) */
+#define SPLC_CONFIG_FLASH_BIT_OUTBOUND    0x0080U /* Payload reference + 16 Outbound slot headers (plc_mqtt.h) */
+#define SPLC_CONFIG_FLASH_BIT_SUB         0x0100U /* MQTT Subscribe blocks (plc_mqtt_sub.h) */
 #define SPLC_CONFIG_FLASH_KNOWN_BITS      (SPLC_CONFIG_FLASH_BIT_MB | SPLC_CONFIG_FLASH_BIT_MBW | \
                                            SPLC_CONFIG_FLASH_BIT_TYPES | SPLC_CONFIG_FLASH_BIT_ZIGBEE | \
-                                           SPLC_CONFIG_FLASH_BIT_WILL | SPLC_CONFIG_FLASH_BIT_WIFI)
+                                           SPLC_CONFIG_FLASH_BIT_WILL | SPLC_CONFIG_FLASH_BIT_WIFI | \
+                                           SPLC_CONFIG_FLASH_BIT_BROKER | SPLC_CONFIG_FLASH_BIT_OUTBOUND | \
+                                           SPLC_CONFIG_FLASH_BIT_SUB)
 
 #define SPLC_CONFIG_FLASH_MB_SIZE         640U    /* 4 x 128 B blocks + 128 B RS-485 port table; = PLC_MBM_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_MBW_SIZE        512U    /* 4 x 128 B blocks; = PLC_MBW_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_TYPES_SIZE      128U    /* one byte per tag; = PLC_TAGTYPE_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_ZIGBEE_SIZE     64U     /* 32 registers 0x1700..0x171F; = PLC_ZIGBEE_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_WILL_SIZE       64U     /* 32 registers 0x0E60..0x0E7F; = PLC_MQTT_WILL_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_WILL_SIZE       64U     /* 32 registers 0x3860..0x387F; = PLC_MQTT_WILL_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_WIFI_SIZE       114U    /* 57 registers 0x1300..0x1338; = PLC_WIFI_FLASH_SIZE (cross-checked in plc_config_flash.c) */
+#define SPLC_CONFIG_FLASH_BROKER_SIZE     192U    /* = PLC_MQTT_BROKER_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_PAYREF_SIZE     8U      /* payload_seq 4 B + payload_crc32 4 B */
+#define SPLC_CONFIG_FLASH_OUTBOUND_SIZE   2056U   /* PAYREF + PLC_MQTT_FLASH_SIZE (16 x 128 B) */
+#define SPLC_CONFIG_FLASH_SUB_SIZE        1408U   /* = PLC_MQTT_SUB_FLASH_SIZE */
 
 /* Worst-case body bytes of THIS build: the sections of every feature that is compiled in. */
 #if SPLC_MBM_ENABLE
@@ -504,10 +516,21 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
 #else
 #define SPLC_CONFIG_FLASH_WIFI_RESERVE    0U
 #endif
+#if SPLC_MQTT_ENABLE
+#define SPLC_CONFIG_FLASH_MQTT_CONN_RESERVE (SPLC_CONFIG_FLASH_BROKER_SIZE + SPLC_CONFIG_FLASH_OUTBOUND_SIZE)
+#else
+#define SPLC_CONFIG_FLASH_MQTT_CONN_RESERVE 0U
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+#define SPLC_CONFIG_FLASH_SUB_RESERVE     SPLC_CONFIG_FLASH_SUB_SIZE
+#else
+#define SPLC_CONFIG_FLASH_SUB_RESERVE     0U
+#endif
 #define SPLC_CONFIG_FLASH_RECORD_MAX_SIZE (SPLC_CONFIG_FLASH_HEADER_SIZE + SPLC_CONFIG_FLASH_MB_RESERVE + \
                                            SPLC_CONFIG_FLASH_MBW_RESERVE + SPLC_CONFIG_FLASH_TYPES_RESERVE + \
                                            SPLC_CONFIG_FLASH_ZIGBEE_RESERVE + SPLC_CONFIG_FLASH_WILL_RESERVE + \
-                                           SPLC_CONFIG_FLASH_WIFI_RESERVE) /* 1538 with everything on (1424 without Wi-Fi) */
+                                           SPLC_CONFIG_FLASH_WIFI_RESERVE + SPLC_CONFIG_FLASH_MQTT_CONN_RESERVE + \
+                                           SPLC_CONFIG_FLASH_SUB_RESERVE) /* 5194 with everything on (5080 without Wi-Fi) */
 _Static_assert(SPLC_CONFIG_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_CONFIG_SIZE,
                "a config record must fit in SPLC_FLASH_STORE_CONFIG_NUM sectors");
 
