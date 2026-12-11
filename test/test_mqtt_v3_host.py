@@ -14,6 +14,23 @@ void tag_write(uint16_t i, int32_t v) { (void)i; (void)v; }
 static uint8_t hdr[PLC_MQTT_FLASH_SIZE], tmpl[PLC_MQTT_TMPL_FLASH_SIZE], brk[PLC_MQTT_BROKER_FLASH_SIZE];
 static uint16_t rd(unsigned off) { uint16_t v; plc_mqtt_telemetry_read((uint16_t)off, 1, &v); return v; }
 static void wr(unsigned off, uint16_t v) { plc_mqtt_telemetry_write((uint16_t)off, 1, &v); }
+static void str(unsigned off, const char *s)
+{
+    for (unsigned i = 0; i < 64; i++) {
+        size_t n = strlen(s), b = 2u * i;
+        wr(off + i, (uint16_t)(((b < n ? (uint8_t)s[b] : 0) << 8) | (b + 1 < n ? (uint8_t)s[b + 1] : 0)));
+    }
+}
+static int check(void) { return plc_mqtt_validate_draft() ? 0 : plc_mqtt_last_error(); }
+static int http(unsigned base, uint16_t extra, const char *url, const char *hdr_text)
+{
+    plc_mqtt_discard_draft();
+    wr(base, (uint16_t)(0x0103 | extra)); wr(base + 1, 0xFFFF); wr(base + 3, 5); wr(base + 6, 1);
+    wr(base + 4, 0xFFFF); wr(base + 5, 0xFFFF); wr(base + 15, 0xFFFF); wr(base + 16, 0xFFFF);
+    wr(base + 17, 1); wr(base + 224, 0x4100); wr(base + 235, 2);
+    str(base + 32, url); str(base + 96, hdr_text);
+    return check();
+}
 int main(void)
 {
     const unsigned last = 15u * 320u;
@@ -41,8 +58,34 @@ int main(void)
     CHECK("broker restored", v == 1);
     brk[191] = 1;
     CHECK("non-zero reserved broker byte refused", !plc_mqtt_broker_import(brk));
-    wr(0, 0x0101);                          /* enabled, BlockKind 1 */
-    CHECK("HTTP slot refused with code 6 for now", !plc_mqtt_validate_draft() && plc_mqtt_last_error() == 6);
+    plc_mqtt_clear_all();
+    /* HTTP slot 0: POST, JSON, one field */
+    CHECK("good HTTP slot", http(0, 0, "http://a.local:8080/x?y=1", "") == 0);
+    plc_mqtt_commit_draft();
+    plc_mqtt_commit_read(3, 1, &v); CHECK("ActivePub excludes HTTP", v == 0);
+    plc_mqtt_commit_read(5, 1, &v); CHECK("ActiveHttp counts it", v == 1);
+    CHECK("https refused 8", http(0, 0, "https://a.local/", "") == 8);
+    CHECK("empty url 8", http(0, 0, "", "") == 8);
+    CHECK("empty host 8", http(0, 0, "http:///x", "") == 8);
+    CHECK("port 0 refused 8", http(0, 0, "http://a:0/", "") == 8);
+    CHECK("port 65536 refused 8", http(0, 0, "http://a:65536/", "") == 8);
+    CHECK("userinfo refused 8", http(0, 0, "http://u@a/", "") == 8);
+    CHECK("mTLS 6", http(0, 0x40, "http://a/", "") == 6);
+    CHECK("CaSource 6", http(0, 0x80, "http://a/", "") == 6);
+    CHECK("reserved ctrl bit 6", http(0, 0x800, "http://a/", "") == 6);
+    CHECK("headers ok", http(0, 0, "http://a/", "A: 1\r\n\nB:2") == 0);
+    CHECK("header without colon 6", http(0, 0, "http://a/", "A 1") == 6);
+    CHECK("header empty name 6", http(0, 0, "http://a/", " : 1") == 6);
+    CHECK("reserved register 5", (http(0, 0, "http://a/", ""), wr(18, 1), check()) == 5);
+    CHECK("unused 0xFFFF ok", (http(0, 0, "http://a/", ""), wr(7, 0xFFFF), check()) == 0);
+    CHECK("timeout 31 -> 6", (http(0, 0, "http://a/", ""), wr(3, 31), check()) == 6);
+    CHECK("cyclic interval 0 -> 6", http(0, 0x08, "http://a/", "") == 6);
+    CHECK("empty key 3", (http(0, 0, "http://a/", ""), wr(224, 0), check()) == 3);
+    CHECK("field tag out of range 6", (http(0, 0, "http://a/", ""), wr(235, 256), check()) == 6);
+    CHECK("raw needs data tag", (http(0, 0x20, "http://a/", ""), wr(17, 0xFFFF), check()) == 6);
+    CHECK("custom ok", (http(0, 0x10, "http://a/", ""), str(160, "{\"v\":{val}}"), check()) == 0);
+    CHECK("custom bad token 3", (http(0, 0x10, "http://a/", ""), str(160, "{val2}"), check()) == 3);
+    CHECK("kind 2 -> 6", (wr(0, 0x0201), check()) == 6);
     plc_mqtt_discard_draft();
     printf("\nTOTAL FAIL = %d\n", fail);
     return fail != 0;
@@ -59,6 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cmd = ["gcc", "-std=gnu11", "-Wall", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
            "-I" + tmp] + ["-I" + d for d in inc] + [os.path.join(tmp, "main.c"),
            os.path.join(SVC, "plc_mqtt", "plc_mqtt.c"),
+           os.path.join(SVC, "plc_http", "plc_http.c"),
            os.path.join(LIB, "utils", "mqtt_fmt", "splc_mqtt_fmt.c"), "-lm", "-o", os.path.join(tmp, "t.exe")]
     if subprocess.run(cmd).returncode:
         sys.exit("BUILD FAILED")
