@@ -4,7 +4,7 @@ Trạng thái: **bản nháp thiết kế, 11/12/2026, chưa có code.** Phạm 
 
 Nhãn: [ĐỌC] đã đọc trong code/tài liệu; [ĐO] đã đo; [SUY LUẬN]; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH]. Mục chờ App xác nhận vẫn là [ĐỀ XUẤT], chưa phải [CHỐT].
 
-Nguồn: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` (mục 2, 3), `SPLC_Flash_Layout_New.md` (mục 3.1), `SPLC_PAYLOAD_STORAGE_DESIGN.md`, `plc_mqtt.h`, `splc_mqtt_wire.h`, `plc_mqtt_tls.h`, `plc_config_flash.h`, `plc_payload_flash.h`, `plc_rule_flash.c`, thư phản hồi của team App ngày 11/12/2026.
+Nguồn: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` (mục 2, 3), `SPLC_Flash_Layout_New.md` (mục 3.1), `SPLC_PAYLOAD_STORAGE_DESIGN.md`, `plc_mqtt.h`, `splc_mqtt_wire.h`, `plc_mqtt_tls.h`, `plc_config_flash.h`, `plc_payload_flash.h`, `plc_rule_flash.c`, hai thư phản hồi của team App ngày 11/12/2026.
 
 ## 1. Phạm vi từng giai đoạn
 
@@ -16,7 +16,7 @@ Nguồn: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` (mục 2, 3), `SPLC_Flash_Layout_New
 | Cờ capability bit 12 | khai khi host đã đăng ký hàm HTTP | giữ nguyên |
 | Url `https://` | từ chối (mã 8) | chấp nhận |
 
-[CHỐT 11/12/2026, chủ dự án] giai đoạn 1 làm HTTP thường, HTTPS làm sau. Mã trả về cho `https://` ở giai đoạn 1 là mã 8 [ĐỀ XUẤT, chưa gửi App].
+[CHỐT 11/12/2026, chủ dự án] giai đoạn 1 làm HTTP thường, HTTPS làm sau. Giai đoạn 1: `https://` trả mã 8; UseMtls = 1 và CaSource = 1 trả mã 6 [CHỐT, App xác nhận 11/12/2026].
 
 ## 2. Vị trí và quy tắc chung
 
@@ -72,7 +72,7 @@ Chuỗi (Url, CustomHeaders, CustomTemplate): 127 byte UTF-8 + 1 byte NUL; thanh
 
 ## 5. Kiểm tra khi commit (khi Enabled = 1)
 
-Mã lỗi theo bảng ở mục 9. Mọi dòng dưới đây là [ĐỀ XUẤT] trừ khi ghi khác.
+Mã lỗi theo bảng ở mục 9. Mọi dòng dưới đây là [ĐỀ XUẤT] trừ khi ghi khác. Ba dòng UseMtls, CaSource, `https://` là [CHỐT, App xác nhận 11/12/2026].
 
 | Điều kiện | Mã |
 |---|---|
@@ -93,31 +93,33 @@ Mã lỗi theo bảng ở mục 9. Mọi dòng dưới đây là [ĐỀ XUẤT] 
 | Url rỗng, không có NUL cuối, không bắt đầu `http://`, host rỗng, port ngoài 1..65535 | 8 |
 | Url bắt đầu `https://` (giai đoạn 1) | 8 |
 
-[CHƯA XÁC MINH] (a) định dạng CustomHeaders (một hay nhiều header, ký tự phân tách); (b) `plc_mqtt_validate_draft()` có kiểm tag tồn tại cho Done/Err tag của Pub hay không, nên HTTP chưa biết có kiểm tag Busy/Status/Done/Error/Trig theo cùng cách; (c) bộ token của template Pub có dùng nguyên cho HTTP không (đã hỏi App).
+[CHƯA XÁC MINH] (a) định dạng CustomHeaders (một hay nhiều header, ký tự phân tách); (b) `plc_mqtt_validate_draft()` có kiểm tag tồn tại cho Done/Err tag của Pub hay không, nên HTTP chưa biết có kiểm tag Busy/Status/Done/Error/Trig theo cùng cách.
+
+Template HTTP dùng chung bộ token với Pub [CHỐT, App xác nhận 11/12/2026].
 
 Một lần commit kiểm cả draft; có một lỗi thì **không áp dụng gì**, bỏ toàn bộ draft [ĐỌC `plc_mqtt.h`].
 
-## 6. Hành vi lúc chạy (mặc định Firmware, chờ App xác nhận [ĐỀ XUẤT])
+## 6. Hành vi lúc chạy
 
-| Điểm | Mặc định |
-|---|---|
-| Event | gửi khi tag trigger chuyển từ 0 lên khác 0 |
-| Cyclic | gửi mỗi PeriodicIntervalSec khi slot Enabled và tag trigger khác 0 (`0xFFFF` = luôn chạy) |
-| Trigger lúc Busy | bỏ qua, không xếp hàng |
-| Số yêu cầu đang bay | 1 cùng lúc cho toàn bộ HTTP; slot khác chờ lượt (round-robin) |
-| Busy | 1 trong lúc yêu cầu đang bay |
-| Done / Error | xung 1 chu kỳ quét (như Pub) |
-| HttpStatus | mã HTTP thật của lần gửi gần nhất; 0 khi lỗi transport/DNS/TLS/timeout |
-| HttpError | 1 khi status ≥ 400 hoặc lỗi kết nối |
-| Retry | không retry ngầm |
-| Chuyển hướng 3xx | không tự theo; mã 3xx ghi nguyên vào HttpStatus |
-| Content-Type | Firmware thêm `application/json` (JSON, Custom) hoặc `text/plain` (Raw), trừ khi CustomHeaders đã có Content-Type |
-| Body JSON | `{"Key1":giá_trị,"Key2":giá_trị}`; Unit không đưa vào body |
-| Body Raw | giá trị của DataTagIndex dạng văn bản |
-| Body Custom | CustomTemplate đã thay token |
-| Số thập phân | theo kiểu tag trong Tag Catalog; số thực in tối giản |
-| Body tối đa | 512 B |
-| Url | `http://host[:port]/path?query`; host là tên miền hoặc IPv4; không IPv6 |
+| Điểm | Hành vi | Trạng thái |
+|---|---|---|
+| Event | gửi khi tag trigger chuyển từ 0 lên khác 0; trigger `0xFFFF` thì slot không tự gửi | [CHỐT, App 11/12] |
+| Cyclic | gửi mỗi PeriodicIntervalSec khi slot Enabled và tag trigger khác 0 (`0xFFFF` = luôn chạy) | [CHỐT, App 11/12] |
+| Trigger lúc Busy | bỏ qua, không xếp hàng | [CHỐT, App 11/12] |
+| Số yêu cầu đang bay | 1 cùng lúc cho toàn bộ HTTP; slot khác chờ lượt (round-robin) | [ĐỀ XUẤT] |
+| Busy | 1 trong lúc yêu cầu đang bay | [CHỐT, App 11/12] |
+| Done / Error | xung 1 chu kỳ quét (như Pub) | [CHỐT, App 11/12] |
+| HttpStatus | mã HTTP thật của lần gửi gần nhất; 0 khi lỗi transport/DNS/TLS/timeout | [CHỐT, App 11/12] |
+| HttpError | 1 khi status ≥ 400 hoặc lỗi kết nối | [ĐỀ XUẤT] |
+| Retry | không retry ngầm | [CHỐT] |
+| Chuyển hướng 3xx | không tự theo; mã 3xx ghi nguyên vào HttpStatus | [CHỐT, App 11/12] |
+| Content-Type | Firmware thêm `application/json` (JSON, Custom) hoặc `text/plain` (Raw), trừ khi CustomHeaders đã có Content-Type | [CHỐT, App 11/12] |
+| Body JSON | `{"Key1":giá_trị,"Key2":giá_trị}`; Unit không đưa vào body | [CHỐT, App 11/12] |
+| Body Raw | giá trị của DataTagIndex dạng văn bản | [ĐỀ XUẤT] |
+| Body Custom | CustomTemplate đã thay token | [ĐỀ XUẤT] |
+| Số thập phân | theo kiểu tag trong Tag Catalog; số thực in tối giản | [CHỐT, App 11/12] |
+| Body tối đa | 512 B | [ĐỀ XUẤT] |
+| Url | `http://host[:port]/path?query`; host là tên miền hoặc IPv4; không IPv6 | [CHỐT, App 11/12] |
 
 [CHƯA XÁC MINH] cơ chế ghi tag Busy/Status/Done/Error: dự kiến dùng lại cơ chế xung Done/Err tag của Pub (`s_pulse_tag` trong `plc_mqtt.c`) [ĐỌC tên biến; chưa đọc thân hàm].
 
@@ -195,7 +197,7 @@ Slot HTTP đi cùng đường với Pub [ĐỌC `SPLC_Flash_Layout_New.md` mục
 ## 10. Cờ capability và WireProfile
 
 - `0x0A08` bit 11 FLOAT32 (`0x0800`), bit 12 HTTP_CLIENT (`0x1000`), bit 13 TRANSPARENT_STREAM (`0x2000`) [CHỐT]. RFC 09/12 ghi HTTP_CLIENT = bit 11 là sai.
-- Bit 12 khai khi host đã đăng ký `splc_http_register()`. App bật giao diện HTTP theo bit 12, không theo WireProfile. [ĐỀ XUẤT, đã đưa vào tin gửi App]
+- Bit 12 khai khi host đã đăng ký `splc_http_register()`. [ĐỀ XUẤT]. App bật giao diện HTTP theo bit 12; WireProfile >= 3 chỉ dùng để chọn bản đồ phương án A [CHỐT, App xác nhận 11/12/2026].
 - WireProfile = 3 tại `0x0020` (DEVICE_RESOURCE_INFO[0]): chỉ báo sau cùng, khi Pub 16 slot, Broker tách, Sub ở Config và Commit V3 đã chạy đủ. Hiện firmware báo `SPLC_WIRE_PROFILE_V2` ở cả bốn board; `plc_device.h` chỉ có V1, V2 [ĐỌC].
 
 ## 11. Giai đoạn 2 (HTTPS): điều kiện mở
@@ -217,7 +219,7 @@ Việc mở HTTPS ở splc là bỏ các điều kiện từ chối `https://`, 
 
 ## 13. Việc còn mở
 
-1. Chờ App xác nhận bảy điểm hành vi mục 6 và hai điểm: vị trí TagIndex trong Field (mục 3), định dạng CustomHeaders (mục 5).
+1. Chờ App xác nhận hai điểm: vị trí TagIndex trong Field (mục 3), định dạng CustomHeaders (mục 5).
 2. Đọc thân `plc_mqtt_validate_draft()` để chốt cách kiểm tag Busy/Status/Done/Error/Trig và cơ chế xung tag.
 3. Test host: kiểm tra từng dòng mục 5, ghép/tách Url qua ranh Config/Payload, `payload_crc32` sai thì tắt Outbound, body JSON/Custom/Raw, trigger Event/Cyclic với host giả.
 4. Cập nhật `SPLC_REGISTER_SYSTEM_FIRMWARE.md`, `SPLC_Flash_Layout_New.md`, `SPLC_PAYLOAD_STORAGE_DESIGN.md` theo các quyết định ngày 11/12/2026 (danh sách trong phản hồi phiên làm việc).
