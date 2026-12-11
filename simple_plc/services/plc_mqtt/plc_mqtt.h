@@ -163,9 +163,9 @@ void plc_mqtt_discard_draft(void);
 #define PLC_MQTT_BROKER_FLASH_SIZE   192U
 
 /* Last Will image: 32 registers x 2 B, big-endian, exactly the words FC03 returns. It is a
- * SEPARATE section of the Rule Table record (SPLC_RULE_FLASH_WILL_FLAG, the last section) and
+ * SEPARATE section of the Config record (SPLC_CONFIG_FLASH_BIT_WILL) and
  * is not part of the broker image above.
- * plc_rule_flash.c cross-checks the size with SPLC_RULE_FLASH_WILL_SIZE. */
+ * plc_config_flash.c cross-checks the size with SPLC_CONFIG_FLASH_WILL_SIZE. */
 #define PLC_MQTT_WILL_FLASH_SIZE   64U
 
 /* Serialise the RUNNING slot headers (never the draft) into `out` (PLC_MQTT_FLASH_SIZE bytes). */

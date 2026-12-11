@@ -49,7 +49,8 @@
  * on a plain PC against stub plc_rule_flash_save()/retain_snapshot_write().
  *
  * The backups below are static (no heap, no big stack frames): about
- * 3.2 KB for the rule table and 0.5 KB for the tag values. Only one
+ * 3.2 KB for the rule table, 0.5 KB for the tag values and, with MQTT, about 10.5 KB for the Outbound
+ * headers, payloads, broker and Will. Only one
  * clear runs at a time (single-threaded scan loop), so sharing them
  * between the three entry points is safe.
  */
@@ -60,8 +61,10 @@ static SPLC_RuleRecord s_rules_backup[MAX_RULES];
 static int32_t         s_retain_backup[MAX_TAGS];
 static uint8_t         s_fb_backup[PLC_FB_FLASH_SIZE];
 #if SPLC_MQTT_ENABLE
-static uint8_t         s_mqtt_backup[PLC_MQTT_FLASH_SIZE];   /* holds the broker password: cleared right after use */
-static uint8_t         s_mqtt_tmpl_backup[PLC_MQTT_TMPL_FLASH_SIZE];   /* the 8 publish templates (4 KB): cleared with the rules too */
+static uint8_t         s_mqtt_backup[PLC_MQTT_FLASH_SIZE];            /* the 16 Outbound slot headers (2 KB) */
+static uint8_t         s_mqtt_tmpl_backup[PLC_MQTT_TMPL_FLASH_SIZE];  /* the 16 slot payloads (8 KB): cleared with the rules too */
+static uint8_t         s_broker_backup[PLC_MQTT_BROKER_FLASH_SIZE];   /* holds the broker password: cleared right after use */
+static uint8_t         s_will_backup[PLC_MQTT_WILL_FLASH_SIZE];       /* the Last Will: cleared with the rest of the MQTT config */
 #endif
 #if SPLC_MBM_ENABLE
 static uint8_t         s_mb_backup[PLC_MBM_FLASH_SIZE];
@@ -87,8 +90,10 @@ bool plc_clear_rules(void)
     memcpy(s_rules_backup, g_rule_table, sizeof(s_rules_backup));
     plc_fb_export(s_fb_backup);   /* FB config is part of the program being cleared */
 #if SPLC_MQTT_ENABLE
-    plc_mqtt_export(s_mqtt_backup);   /* so is the MQTT config (publish block headers + broker) */
-    plc_mqtt_tmpl_export(s_mqtt_tmpl_backup);   /* ... and the publish templates */
+    plc_mqtt_outbound_export(s_mqtt_backup);    /* so is the MQTT config: Outbound slot headers, */
+    plc_mqtt_tmpl_export(s_mqtt_tmpl_backup);   /* ... their payloads, */
+    plc_mqtt_broker_export(s_broker_backup);    /* ... the broker */
+    plc_mqtt_will_export(s_will_backup);        /* ... and the Last Will */
 #endif
 #if SPLC_MBM_ENABLE
     plc_mbm_export(s_mb_backup);          /* and the MB_READ blocks */
@@ -150,7 +155,7 @@ bool plc_clear_rules(void)
         log_info(TAG, "CLEAR_RULES done: empty rule table and FB config saved to Flash (was %u rule(s))",
                  (unsigned)old_count);
 #if SPLC_MQTT_ENABLE
-        memset(s_mqtt_backup, 0, sizeof(s_mqtt_backup));
+        memset(s_broker_backup, 0, sizeof(s_broker_backup));
 #endif
         return true;
     }
@@ -163,8 +168,10 @@ bool plc_clear_rules(void)
     (void)rule_table_commit((const uint8_t *)s_rules_backup, old_count);
     (void)plc_fb_import(s_fb_backup);   /* valid before, tag layout unchanged */
 #if SPLC_MQTT_ENABLE
-    (void)plc_mqtt_import(s_mqtt_backup, s_mqtt_tmpl_backup);
-    memset(s_mqtt_backup, 0, sizeof(s_mqtt_backup));
+    (void)plc_mqtt_outbound_import(s_mqtt_backup, s_mqtt_tmpl_backup);   /* valid before */
+    (void)plc_mqtt_broker_import(s_broker_backup);
+    (void)plc_mqtt_will_import(s_will_backup);
+    memset(s_broker_backup, 0, sizeof(s_broker_backup));
 #endif
 #if SPLC_MBM_ENABLE
     (void)plc_mbm_import(s_mb_backup);          /* valid before, tag layout unchanged */

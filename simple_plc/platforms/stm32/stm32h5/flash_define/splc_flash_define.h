@@ -25,7 +25,7 @@
  *     that Hard-Faults on STM32H5 and must NOT be used.
  *
  * ---------------------------------------------------------------------------
- * Layout (flash layout v2.1, docs/firmware/SPLC_PAYLOAD_STORAGE_DESIGN.md section 2)
+ * Layout (flash layout v2.2, docs/firmware/SPLC_PAYLOAD_STORAGE_DESIGN.md section 2)
  * ---------------------------------------------------------------------------
  * The product states how many sectors each region gets, in splcopts.h:
  *
@@ -85,7 +85,8 @@
  * sectors). plc_rule_flash.c writes and validates a record in chunks (header
  * programmed last), so rule_num > 1 is supported on the host test only.
  *
- * Payload region: the MQTT publish and HTTP payload templates, ONE copy.
+ * Payload region: the 16 Outbound (MQTT publish / HTTP) payload templates, 16 x 512 B, ONE copy, referenced from
+ * the Config record by payload_seq + payload_crc32.
  * Config region: ONE copy (no backup) of the Config record, see "Config record" at the end of this file
  * and services/plc_config_flash/plc_config_flash.h.
  *
@@ -309,9 +310,8 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
  *       // then, only if the FB flag is set: the Function Block config
  *       // image (plc_fb_export(): 128 bytes, or 112 bytes in a record
  *       // written before Step 8d), covered by the same crc16.
- *       // then, only if the MQTT flag (bit 13) is set: the MQTT config
- *       // section (SPLC_RULE_FLASH_MQTT_SIZE = 1220 bytes: payload_seq(4) + the
- *       // plc_mqtt_export() image, 1216 bytes), covered by the same crc16.
+ *       // then, only if the PULSE flags say so: the EXT section (4 B header + segments), same crc16.
+       // (flash layout v2.2: the MQTT and Subscribe sections are gone from this record, they are in Config.)
  *   };
  *
  * As with the Retain record layout above, this file intentionally does
@@ -333,40 +333,17 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
 #define SPLC_RULE_FLASH_FB_SIZE_V1        112U  /* Legacy image (before Step 8d: no Timer rule binding), read-only (plc_fb.h PLC_FB_FLASH_SIZE_V1) */
 #define SPLC_RULE_FLASH_FB_FLAG           0x8000U /* bit 15 of the rule_count field: FB section present */
 #define SPLC_RULE_FLASH_FB_V2_FLAG        0x4000U /* bit 14 of the rule_count field: the FB section is the 128-byte image (else 112) */
-/* Bit 13 of the rule_count field: an MQTT section (SPLC_RULE_FLASH_MQTT_SIZE
- * bytes, docs/plc_mqtt_design.md section 6) follows the FB section. Only a
- * build with SPLC_MQTT_ENABLE=1 knows this flag. A build with it 0 keeps the
- * old 14-bit count mask, so it reads such a record as "count > MAX_RULES" and
- * rejects it exactly like any other record it does not understand (the same
- * downgrade rule as for the FB flags: a fresh Deploy is needed). That keeps
- * the MQTT=0 build byte-for-byte the same size as before.
- *
- * MQTT section (MQTT map v2) = payload_seq (4 B, big-endian) followed by the plc_mqtt_export() image
- * (1216 B): the 64-register HEADER of the 8 publish blocks (8 x 128 B = 1024 B: topic, tags, interval,
- * ...) and the broker image (96 registers = 192 B). The publish TEMPLATES (8 x 512 B) are NOT in the
- * record: they live in the Payload sector (services/plc_payload_flash), and `payload_seq` names the
- * generation of that sector these headers belong to (0 = every template empty). */
-#define SPLC_RULE_FLASH_MQTT_FLAG         0x2000U /* bit 13 of the rule_count field: MQTT section present */
-#define SPLC_RULE_FLASH_MQTT_SEQ_SIZE     4U      /* payload_seq at the start of the MQTT section */
-#define SPLC_RULE_FLASH_MQTT_SIZE         1220U    /* payload_seq 4 B + 8 publish headers x 128 B + broker 192 B; cross-checked against PLC_MQTT_FLASH_SIZE in plc_rule_flash.c */
+/* Flash layout v2.2: the MQTT section (bit 13) and the MQTT Subscribe section (bit 10) are NOT part of the
+ * Rule record any more: broker, Outbound slot headers and Subscribe blocks are in the Config record
+ * (see "Config record" at the end of this file), the slot payloads in the Payload sector. Bits 13 and 10
+ * of the rule_count field are no longer flags: the count mask includes them, so a record that still has
+ * one set reads as "count > MAX_RULES" and is rejected (v2.2 has no migration: erase the chip). */
 
-/* Flag bits 12, 11, 9, 8 and 7 of the rule_count field (MB_READ, tag types, MB_WRITE, Zigbee, Last Will)
- * were the flags of sections that now live in the Config record (see "Config record" at the end of this
- * file). They are no longer flags: the count mask below includes them, so a record that still has one set
- * reads as "count > MAX_RULES" and is rejected (flash layout v2.1 has no migration: erase the chip). */
+/* Flag bits 12, 11, 9, 8 and 7 of the rule_count field (MB_READ, tag types, MB_WRITE, Zigbee, Last Will) were
+ * the flags of sections that also live in the Config record now. Same rule as above. */
 
-/* Bit 10 of the rule_count field: an MQTT Subscribe section (SPLC_RULE_FLASH_SUB_SIZE
- * bytes = 8 blocks x 88 used registers, big-endian as on the wire, the 40 reserved registers of a
- * block are not stored; plc_mqtt_sub.h) follows
- * the tag-type section -- the LAST section, so a build with SPLC_MQTT_SUB_ENABLE=0
- * moves no offset (layout: header | rules | FB | MQTT | SUB | EXT). Only a
- * build with SPLC_MQTT_SUB_ENABLE=1 knows this flag; a build with it 0 keeps bit 10
- * in its count mask (same downgrade rule as the other flags). */
-#define SPLC_RULE_FLASH_SUB_FLAG          0x0400U /* bit 10 of the rule_count field: MQTT Subscribe section present */
-#define SPLC_RULE_FLASH_SUB_SIZE          1408U   /* 8 x 88 registers x 2 B; cross-checked against PLC_MQTT_SUB_FLASH_SIZE in plc_rule_flash.c */
-
-/* Phase 2 EXTENSION section (NOT built, NOT run on a board yet). It sits after the SUB section, i.e. at
- * the very end of the record (layout: header | rules | FB | MQTT | SUB | EXT). It has no flag bit of its own: the rule_count field has none left. It is announced by the
+/* Phase 2 EXTENSION section (NOT built, NOT run on a board yet). It sits after the FB section, i.e. at
+ * the very end of the record (layout: header | rules | FB | EXT). It has no flag bit of its own: the rule_count field has none left. It is announced by the
  * combination (bit 15, bit 14) = (0, 1) of the rule_count field:
  *     (1,0)  FB present, legacy 112-byte image     (old records)
  *     (1,1)  FB present, V2 128-byte image         (every record written so far, 0xC000)
@@ -391,22 +368,6 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
 #define SPLC_RULE_FLASH_EXT_KNOWN_BITS    (SPLC_RULE_FLASH_EXT_BIT_PULSE)
 #define SPLC_RULE_FLASH_EXT_PULSE_SIZE    256U    /* 8 x 32 B; cross-checked against PLC_PULSE_FLASH_SIZE in plc_rule_flash.c */
 
-/* The flag bits THIS build owns (0 for a feature that is compiled out): they are
- * taken out of the count mask. */
-#if SPLC_MQTT_ENABLE
-#define SPLC_RULE_FLASH_MQTT_RESERVE      SPLC_RULE_FLASH_MQTT_SIZE
-#define SPLC_RULE_FLASH_MQTT_OWNED_FLAG   SPLC_RULE_FLASH_MQTT_FLAG
-#else
-#define SPLC_RULE_FLASH_MQTT_RESERVE      0U
-#define SPLC_RULE_FLASH_MQTT_OWNED_FLAG   0U
-#endif
-#if SPLC_MQTT_SUB_ENABLE
-#define SPLC_RULE_FLASH_SUB_RESERVE       SPLC_RULE_FLASH_SUB_SIZE
-#define SPLC_RULE_FLASH_SUB_OWNED_FLAG    SPLC_RULE_FLASH_SUB_FLAG
-#else
-#define SPLC_RULE_FLASH_SUB_RESERVE       0U
-#define SPLC_RULE_FLASH_SUB_OWNED_FLAG    0U
-#endif
 /* Worst-case bytes of the EXT section for THIS build: the header plus every segment whose feature is
  * compiled in (0 when none is: then the build has no EXT section at all). The section itself is optional
  * per record. It owns no bit of the count mask (it uses the bit 15/14 combination, see above). */
@@ -417,10 +378,9 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
 #endif
 #define SPLC_RULE_FLASH_EXT_SEGS_RESERVE  (SPLC_RULE_FLASH_EXT_PULSE_RESERVE)
 #define SPLC_RULE_FLASH_EXT_RESERVE       ((SPLC_RULE_FLASH_EXT_SEGS_RESERVE) != 0U ? (SPLC_RULE_FLASH_EXT_HDR_SIZE + SPLC_RULE_FLASH_EXT_SEGS_RESERVE) : 0U)
-/* The real rule count: bits 0..13 minus the flags this build owns (0x3FFF; minus bit 13 with MQTT, bit 10 with
- * MQTT SUB; 0x1BFF at most, MAX_RULES is at most 100). */
-#define SPLC_RULE_FLASH_COUNT_MASK        ((uint16_t)(0x3FFFU & ~(SPLC_RULE_FLASH_MQTT_OWNED_FLAG | SPLC_RULE_FLASH_SUB_OWNED_FLAG)))
-#define SPLC_RULE_FLASH_RECORD_MAX_SIZE   (SPLC_RULE_FLASH_HEADER_SIZE + (uint32_t)MAX_RULES * SPLC_RULE_FLASH_RECORD_WIRE_SIZE + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_MQTT_RESERVE + SPLC_RULE_FLASH_SUB_RESERVE + SPLC_RULE_FLASH_EXT_RESERVE) /* 3336 bytes at MAX_RULES = 100 (+1220 with SPLC_MQTT_ENABLE=1, +1408 with SPLC_MQTT_SUB_ENABLE=1, +260 for the optional EXT section with SPLC_PULSE_ENABLE=1: 4 B header + 256 PULSE; 6224 with everything on) */
+/* The real rule count: bits 0..13 (0x3FFF). Bits 15 and 14 are the FB flags (and the EXT announcement). */
+#define SPLC_RULE_FLASH_COUNT_MASK        ((uint16_t)0x3FFFU)
+#define SPLC_RULE_FLASH_RECORD_MAX_SIZE   (SPLC_RULE_FLASH_HEADER_SIZE + (uint32_t)MAX_RULES * SPLC_RULE_FLASH_RECORD_WIRE_SIZE + SPLC_RULE_FLASH_FB_SIZE + SPLC_RULE_FLASH_EXT_RESERVE) /* 3336 bytes at MAX_RULES = 100, 3596 with SPLC_PULSE_ENABLE=1 (+260 for the optional EXT section: 4 B header + 256 PULSE) */
 _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
                "a rule record must fit in SPLC_FLASH_STORE_RULE_NUM sectors");
 
