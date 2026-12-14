@@ -12,8 +12,8 @@
 #include <stdint.h>
 
 enum {
-    SPLC_HTTP_URL_REGS      = 40,      /* +24..+63: 79 characters + NUL */
-    SPLC_HTTP_URL_MAX_CHARS = 79,
+    SPLC_HTTP_URL_REGS      = 44,      /* +20..+63: 87 characters + NUL */
+    SPLC_HTTP_URL_MAX_CHARS = 87,
     SPLC_HTTP_TMPL_REGS     = 256,     /* +64..+319: 512 characters, NOT NUL-terminated when full */
     SPLC_HTTP_TMPL_CHARS    = 512,
     SPLC_HTTP_BODY_MAX      = 512,
@@ -58,8 +58,8 @@ typedef struct {
     uint16_t done_tag;                              /* +15 */
     uint16_t error_tag;                             /* +16 */
     uint16_t tag_decimals;                          /* +17: 2 bits per tag, the App writes 0 */
-    uint16_t reserved[6];                           /* +18..+23: 0 */
-    uint16_t url[SPLC_HTTP_URL_REGS];               /* +24 */
+    uint16_t reserved[2];                           /* +18..+19: 0 */
+    uint16_t url[SPLC_HTTP_URL_REGS];               /* +20 */
     uint16_t body_template[SPLC_HTTP_TMPL_REGS];    /* +64 */
 } splc_http_slot_t;
 
@@ -68,10 +68,10 @@ _Static_assert(offsetof(splc_http_slot_t, tag_indices) == 7U * 2U, "tag_indices 
 _Static_assert(offsetof(splc_http_slot_t, done_tag) == 15U * 2U, "done_tag at +15");
 _Static_assert(offsetof(splc_http_slot_t, tag_decimals) == 17U * 2U, "tag_decimals at +17");
 _Static_assert(offsetof(splc_http_slot_t, reserved) == 18U * 2U, "reserved at +18");
-_Static_assert(offsetof(splc_http_slot_t, url) == 24U * 2U, "url at +24");
+_Static_assert(offsetof(splc_http_slot_t, url) == 20U * 2U, "url at +20");
 _Static_assert(offsetof(splc_http_slot_t, body_template) == 64U * 2U, "template at +64");
 _Static_assert(sizeof(splc_http_slot_t) == 320U * 2U, "slot = 320 registers");
-_Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 == SPLC_HTTP_URL_REGS * 2, "url: 79 characters + NUL in 80 bytes");
+_Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 == SPLC_HTTP_URL_REGS * 2, "url: 87 characters + NUL in 88 bytes");
 _Static_assert(SPLC_HTTP_HEADERS_CHARS + 1 == SPLC_HTTP_HEADERS_REGS * 2, "headers: 95 characters + NUL in 96 bytes");
 
 #endif /* SPLC_HTTP_WIRE_H */

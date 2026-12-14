@@ -52,8 +52,8 @@ static void slot(unsigned k, uint16_t extra, const char *u, const char *h, unsig
     wr(b + 5, 30 + k); wr(b + 6, cnt);
     for (unsigned j = 0; j < 8; j++) wr(b + 7 + j, j < cnt ? (j == 0 ? 2 : j == 1 ? 3 : 4) : 0xFFFF);
     wr(b + 15, 40 + k); wr(b + 16, 50 + k); wr(b + 17, 0);
-    for (unsigned j = 18; j < 24; j++) wr(b + j, 0);
-    str(b + 24, u, 40); str(b + 64, t, 256); hw(k, h);
+    for (unsigned j = 18; j < 20; j++) wr(b + j, 0);
+    str(b + 20, u, 44); str(b + 64, t, 256); hw(k, h);
 }
 static void commit(void) { CHECK("commit", plc_mqtt_validate_draft()); plc_mqtt_commit_draft(); }
 /* the code COMMIT would refuse with, 0 = accepted; the draft is dropped either way */
@@ -149,12 +149,12 @@ int main(void)
     CHECK("tag_count 0: {vals} is empty, accepted", bad() == 0);
     slot(2, 0, "http://c/", "", 0, "{unit}");
     CHECK("{unit} refused (3)", bad() == 3);
-    memset(u, 'a', sizeof u); memcpy(u, "http://", 7); u[79] = 0;
+    memset(u, 'a', sizeof u); memcpy(u, "http://", 7); u[87] = 0;
     slot(2, 0, u, "", 1, "{val1}");
-    CHECK("Url of 79 characters accepted", bad() == 0);
-    u[79] = 'a'; u[80] = 0;
+    CHECK("Url of 87 characters accepted", bad() == 0);
+    u[87] = 'a'; u[88] = 0;
     slot(2, 0, u, "", 1, "{val1}");
-    CHECK("Url of 80 characters refused (8)", bad() == 8);
+    CHECK("Url of 88 characters refused (8)", bad() == 8);
     slot(2, 0, "https://c/", "", 1, "{val1}");
     CHECK("https:// refused (8)", bad() == 8);
     memset(t, 'x', sizeof t); t[512] = 0;
@@ -172,7 +172,7 @@ int main(void)
     CHECK("UseMtls refused (6)", bad() == 6);
     wr(640 + 0, 0x0123 | 0x0080);
     CHECK("CaSource refused (6)", bad() == 6);
-    slot(2, 0, "http://c/", "", 1, "{val1}"); wr(640 + 20, 1);
+    slot(2, 0, "http://c/", "", 1, "{val1}"); wr(640 + 19, 1);
     CHECK("reserved register not 0 refused (5)", bad() == 5);
 
     /* ---- Headers window */
