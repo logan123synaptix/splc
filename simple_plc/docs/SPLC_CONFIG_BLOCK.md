@@ -1,6 +1,6 @@
 # SimplePLC — Cơ chế khối cấu hình (splc_config_block)
 
-Trạng thái: **bản nháp [ĐỀ XUẤT] để bàn với team App, 14/12/2026. Chưa có code.** Mục 2, 3, 4 là số liệu đọc từ code firmware (splc `main` `cedbf24`). Mục 5, 6, 7 là đề xuất, chưa chốt. Không mục nào ở đây đã được App xác nhận.
+Trạng thái: **bản nháp [ĐỀ XUẤT], cập nhật 14/12/2026 sau thư phản hồi cùng ngày của team App. Chưa có code.** Mục 2, 3, 4 là số liệu đọc từ code firmware (splc `main` `b013217`, không đổi `.c`/`.h` so với `cedbf24`). App đã đồng thuận hướng V4 chạy song song V3 (mục 7). Bố cục bảng mô tả (mục 9) và slot HTTP mới (mục 10) là đề xuất của firmware, App chưa xác nhận.
 
 Nhãn: [ĐỌC] đã đọc trong code firmware; [ĐO] đã đo; [SUY LUẬN] tính từ số đã đọc, chưa đo; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH].
 
@@ -60,7 +60,7 @@ Flash [ĐỌC macro]. RAM [SUY LUẬN từ khai báo mảng tĩnh, chưa đo b�
 | Pulse | 32 B ở Rule | 64 B (32 + 32) | `uint8_t`, có assert ≤ 8 |
 | Timer + Counter | 128 B tổng ở Rule | chưa đo | `uint16_t` (8 + 8 bit), chưa thấy assert |
 
-Tổng các mảng tĩnh đã đọc của wifi-io (MQTT 20.944 B gồm broker và Will, MB_READ 1.088 B gồm bảng cổng 1 cổng, MB_WRITE 1.024 B, Pulse 512 B, Sub 7.328 B) là khoảng **30.896 B** [SUY LUẬN]. Con số này chưa gồm trạng thái chạy của từng khối (`block_rt_t`), Timer/Counter và bộ đệm HTTP. So với RAM bản build ARM gần nhất 112.736 B [ĐO, số do chủ dự án báo], các mảng này chiếm khoảng 27%. Khoản lớn nhất là 16 slot Pub/HTTP (20.480 B hai bản).
+Tổng các mảng tĩnh đã đọc của wifi-io (MQTT 20.944 B gồm broker và Will, MB_READ 1.088 B gồm bảng cổng 1 cổng, MB_WRITE 1.024 B, Pulse 512 B, Sub 7.328 B) là khoảng **30.896 B** [SUY LUẬN]. Con số này chưa gồm trạng thái chạy của từng khối (`block_rt_t`), Timer/Counter và bộ đệm HTTP. So với RAM bản build ARM gần nhất 115.144 B (41,34% của 272 KB) [ĐO, số do chủ dự án báo], các mảng này chiếm khoảng 27%. Flash cùng bản đó: 185.544 B (90,60% của 200 KB), còn 19.256 B [ĐO]. So bản trước (180.088 B, 112.736 B) tăng 5.456 B Flash và 2.408 B RAM, nguyên nhân [CHƯA XÁC MINH]. Khoản lớn nhất là 16 slot Pub/HTTP (20.480 B hai bản).
 
 ## 4. Flash: sức chứa còn lại [ĐỌC]
 
@@ -187,14 +187,21 @@ Hiện tại mỗi `board_<sku>.c` cài `board_hw_init()`, `board_get_tag_layout
 
 Rule tham chiếu theo **chỉ số tag**, không theo địa chỉ khối [ĐỌC], nên đổi số khối không làm rule lệch. Rule chỉ lệch khi đổi bố cục tag của board hoặc `rule_ref` của Timer.
 
-## 7. Câu hỏi cho team App
+## 7. Phản hồi của team App (thư 14/12/2026)
 
-1. Chấp nhận đọc bảng mô tả khối chỉ đọc mỗi lần kết nối không? Firmware chưa chọn địa chỉ cho bảng này.
-2. V4 chạy song song với V3 (wifi-io giữ V3), hay thay hẳn?
-3. Chỗ trong bản đồ cho khối TCP client và DTU: App dự kiến vùng địa chỉ và kích thước khối nào? Firmware đang giữ `0x1640..0x16BF`.
-4. Timer, Counter, Rule có cần vào cơ chế cấu hình không? Firmware nghiêng về không ở giai đoạn đầu.
-5. App hiện hỗ trợ tối đa bao nhiêu khối mỗi loại, và số đó lấy từ đâu?
-6. Khi layout lệch phiên bản (chữ ký không khớp), App muốn nhận mã lỗi nào và hiển thị ra sao?
+Cột "Firmware" ghi trạng thái phía firmware; chưa mục nào chuyển thành [CHỐT] chỉ vì App đề nghị.
+
+| App trả lời / đề nghị | Firmware |
+|---|---|
+| Đọc bảng mô tả mỗi lần kết nối. Một địa chỉ cố định, ≤ 80..100 thanh ghi, đọc trong 1 request (FC `0x64` tối đa 105 thanh ghi) | [ĐỀ XUẤT] mục 9: 60 thanh ghi |
+| V4 song song V3; wifi-io và board hiện hành giữ WireProfile 3 | Khớp đề xuất firmware. Lưu ý: ba board còn lại đang là V2 [ĐỌC] |
+| TCP_CLIENT và DTU bàn riêng sau | Khớp, vẫn giữ chỗ `0x1640..0x16BF` [CHỐT] |
+| Timer, Counter, Rule giữ địa chỉ cố định | Khớp đề xuất firmware |
+| Số khối App hỗ trợ (V3): Rule 100, Timer 8, Counter 8, Pulse 8, MB_READ 4, MB_WRITE 4 (4 pin), Pub + HTTP 16 (8 tag/field), Sub 8 (4 pin) | Trùng số đã đọc ở mục 2 |
+| Mã lỗi riêng khi lệch layout, ví dụ 9 = LAYOUT_MISMATCH | [ĐỀ XUẤT] mục 9.3 |
+| Bảng trả base của cả 5 loại chuỗi 1 và của Sub, Broker, Will, TLS, Commit; cấu trúc trong khối giữ cố định | [ĐỀ XUẤT] mục 9.2 |
+| Chốt Pub/HTTP chung hay tách, mặt nạ, độ dài từng trường chuỗi | [ĐỀ XUẤT] mục 9.4 và 10 |
+| Giữ preset mặc định để vẽ offline. Trần 128 tag, 100 rule có thể hết trước số khối | Ghi nhận; trần không đổi |
 
 ## 8. Chưa xác minh
 
@@ -203,3 +210,78 @@ Rule tham chiếu theo **chỉ số tag**, không theo địa chỉ khối [Đ�
 - Tổng Config 5.130 B của wifi-io tính từ macro, chưa đo trên board. [CHƯA XÁC MINH]
 - Chuỗi sinh địa chỉ ở mục 5.6 mới kiểm bằng script Python trên PC; chưa có code `splc_config_block.h`, chưa có test C, chưa build ARM, chưa chạy trên board. [CHƯA XÁC MINH]
 - Quy tắc căn `0x100` và thứ tự trong chuỗi là lựa chọn của firmware, chưa bàn với App. [ĐỀ XUẤT]
+- Địa chỉ `0x0A40` và `0x6000`: đã tìm trong bảng block và `.c`/`.h` của thư viện, chưa thấy ai dùng; chưa thử trên board. [CHƯA XÁC MINH]
+- Bảng mô tả, cửa sổ HTTP mở rộng, mã lỗi 9, capability bit 18: chưa có code. [CHƯA XÁC MINH]
+- Chỗ lưu chữ ký trong header Config (4 byte dự trữ hay tăng `ver`): chưa kiểm header. [CHƯA XÁC MINH]
+
+## 9. Bảng mô tả khối [ĐỀ XUẤT]
+
+### 9.1 Địa chỉ và đầu bảng
+
+Vùng `0x0A40..0x0AA3` (100 thanh ghi), chỉ đọc, địa chỉ không đổi ở mọi cấu hình. Đang dùng `0x0A40..0x0A7B` (60 thanh ghi), phần còn lại đọc 0 để dự phòng. Có trên cả board V3. Giá trị 32 bit: word cao trước.
+
+| Offset | Nội dung | Mặc định |
+|---|---|---|
+| +0 | Magic | `0x5342` |
+| +1 | Phiên bản bảng | 1 |
+| +2..+3 | Chữ ký layout (32 bit) | tính từ bảng |
+| +4 | Số mục | 12 |
+| +5 | Số thanh ghi mỗi mục | 4 |
+| +6 | Url HTTP tối đa (ký tự) | 127 |
+| +7 | CustomHeaders tối đa | 95 |
+| +8 | Body Custom của HTTP tối đa | 512 |
+| +9 | CustomTemplate của MQTT_PUB tối đa | 512 |
+| +10..+11 | Dự trữ | 0 |
+
+### 9.2 Các mục (từ +12, mỗi mục `base, count, max_pins, stride`)
+
+Thứ tự mục cố định. Loại khối bị tắt khi build: cả `base` và `count` bằng 0.
+
+| Mục | Offset | Khối | base | count | max_pins | stride |
+|---|---|---|---|---|---|---|
+| 0 | +12 | MB_READ | `0x1000` | 4 | 4 | 64 |
+| 1 | +16 | MB_WRITE | `0x1100` | 4 | 4 | 64 |
+| 2 | +20 | Pulse | `0x1200` | 8 | 0 | 16 |
+| 3 | +24 | Wi-Fi | `0x1300` | 1 | 0 | 57 |
+| 4 | +28 | Cổng RS-485 (dung lượng wire; số cổng thật ở `0x0A0A`) | `0x1400` | 4 | 0 | 16 |
+| 5 | +32 | Pub / HTTP | `0x2000` | 16 | 8 | 320 |
+| 6 | +36 | Sub | `0x3400` | 8 | 4 | 128 |
+| 7 | +40 | Broker | `0x3800` | 1 | 0 | 96 |
+| 8 | +44 | Last Will | `0x3860` | 1 | 0 | 32 |
+| 9 | +48 | TLS | `0x3880` | 1 | 0 | 71 |
+| 10 | +52 | Commit | `0x38E0` | 1 | 0 | 6 |
+| 11 | +56 | Cửa sổ HTTP mở rộng | `0x6000` | 16 | 0 | 80 |
+
+Đặt cửa sổ HTTP ở `0x6000` để chuỗi 2 còn chỗ dài ra. `_Static_assert`: cuối chuỗi 2 ≤ `0x6000`.
+
+### 9.3 Chữ ký layout và mã lỗi 9
+
+- Chữ ký = CRC-32/ISO-HDLC của các thanh ghi +0..+1 và +4..+59, byte cao trước.
+- Firmware lưu chữ ký cùng bản ghi Config. Lúc khởi động, chữ ký lưu khác chữ ký hiện tại: không nạp cấu hình, Commit +1 = 3 (ERROR), +2 = **9 (LAYOUT_MISMATCH)**, giữ tới khi có commit thành công.
+- App đọc chữ ký trong bảng để biết preset đang dùng có khớp board không. Firmware không nhận chữ ký từ App trong đợt này.
+
+### 9.4 Pub và HTTP: chung một bảng
+
+Giữ chung 16 slot, stride 320, phân biệt bằng BlockKind. Tách bảng sẽ tốn thêm địa chỉ, RAM và đường code trong khi Flash firmware chỉ còn 19.256 B. MQTT_PUB đã dùng CustomTemplate 512 ký tự từ V3 [ĐỌC]. Mặt nạ nháp `uint32_t` chứa được tối đa 30 slot (cộng broker và Will) [ĐỌC assert]; trên 30 slot phải đổi sang 64 bit. Vùng Payload hiện hết chỗ ở 16 slot (mục 4).
+
+## 10. Slot HTTP với body 512 B (phương án 2) [ĐỀ XUẤT]
+
+Áp dụng mặc định vì chủ dự án chưa chọn phương án khác. Đổi nghĩa một phần slot HTTP **trên cả wifi-io (V3)**, nên khai capability mới bit 18 (`0x00040000`) để App nhận ra. Bit 17 đã được đề xuất cho việc khác trong `SPLC_SPEC_MQTT_001` nên không dùng.
+
+Slot chính (`0x2000 + k × 0x140`):
+
+| Offset | JSON | Custom | Raw |
+|---|---|---|---|
+| +0..+31 | cờ, tag như cũ | như cũ; +7..+14 là 8 TagIndex | như cũ |
+| +32..+63 | Url ký tự 0..63 | như JSON | như JSON |
+| +64..+223 | phải bằng 0 | body (cùng +224..+319) | phải bằng 0 |
+| +224..+319 | Fields 8 × 12 | body | phải bằng 0 |
+
+Cửa sổ mở rộng (`0x6000 + k × 0x50`): +0..+31 Url ký tự 64..127; +32..+79 CustomHeaders (95 ký tự + NUL).
+
+- Body Custom: tối đa 512 byte, không cần NUL khi đầy. Body sau khi thay giá trị cũng ≤ 512 byte, quá thì mã 4.
+- `{val1}..{val8}` lấy theo +7..+14, tính liên tiếp tới ô đầu tiên bằng `0xFFFF`. Nếu +7 = `0xFFFF` thì `{val1}` lấy DataTagIndex (+17) như hiện nay.
+- Vùng ghi "phải bằng 0" mà khác 0: mã 5. Nhờ vậy App theo bố cục cũ bị từ chối rõ khi Url > 64 ký tự hoặc có Headers, không bị cắt ngầm.
+- Raw vẫn gửi giá trị một tag như hiện nay.
+
+Chi phí [SUY LUẬN]: Config 5.194 → 7.754 B bật hết (còn 438 B trong 1 sector; wifi-io 7.690 B, còn 502 B); Payload giữ 1 sector; RAM +5.120 B; Flash code chưa đo. Vì Config gần đầy, board V4 tăng số khối sẽ cần `SPLC_FLASH_STORE_CONFIG_NUM = 2`. Cấu hình lưu theo bố cục cũ không được chuyển đổi: cập nhật firmware xong phải Deploy lại.
