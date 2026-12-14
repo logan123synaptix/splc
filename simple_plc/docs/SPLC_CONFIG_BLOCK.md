@@ -1,6 +1,6 @@
 # SimplePLC — Cơ chế khối cấu hình (splc_config_block)
 
-Trạng thái: **bản nháp [ĐỀ XUẤT], cập nhật 14/12/2026 sau thư phản hồi cùng ngày của team App. Chưa có code.** Mục 2, 3, 4 là số liệu đọc từ code firmware (splc `main` `b013217`, không đổi `.c`/`.h` so với `cedbf24`). App đã đồng thuận hướng V4 chạy song song V3 (mục 7). Bố cục bảng mô tả (mục 9) và slot HTTP mới (mục 10) là đề xuất của firmware, App chưa xác nhận.
+Trạng thái: **bản nháp [ĐỀ XUẤT], cập nhật 14/12/2026 sau thư phản hồi cùng ngày của team App. Chưa có code.** Mục 2, 3, 4 là số liệu đọc từ code firmware (splc `main` `75df1a1`, chỉ đổi tài liệu so với `b013217`; không đổi `.c`/`.h` so với `cedbf24`). App đã đồng thuận hướng V4 chạy song song V3 (mục 7). Bố cục bảng mô tả (mục 9) là đề xuất của firmware, App chưa xác nhận. Slot HTTP với body 512 B (mục 10) được chủ dự án chốt 14/12/2026 và App đã xác nhận ba điểm (bỏ bảng Fields, bỏ Raw, mã PayloadMode theo Pub); các điểm còn lại chờ App. Mục 10 thay phương án 2 của bản trước (cửa sổ `0x6000`, capability bit 18). Code chưa sửa theo.
 
 Nhãn: [ĐỌC] đã đọc trong code firmware; [ĐO] đã đo; [SUY LUẬN] tính từ số đã đọc, chưa đo; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH].
 
@@ -30,7 +30,7 @@ Số khối, số pin và địa chỉ thanh ghi của từng loại khối đan
 | TLS | `0x3880..0x38C6` | 1 | | cửa sổ chunk + trạng thái | `SPLC_MQTT_TLS_CERT_ENABLE` |
 | Commit | `0x38E0..0x38E5` | 1 | 6 | magic, Status, mã lỗi, ActivePub, ActiveSub, ActiveHttp | `SPLC_MQTT_ENABLE` |
 
-Số pin tối đa [ĐỌC]: MB_READ 4, MB_WRITE 4, Sub 4. Pulse không có pin (`PLC_PULSE_MAX_PIN` = 7 là chỉ số chân DO đích). Một khối Pub có tối đa 8 tag (`SPLC_MQTT_MAX_TAGS_PER_BLOCK`); một slot HTTP có 8 field × 12 thanh ghi nằm trong vùng chuỗi.
+Số pin tối đa [ĐỌC]: MB_READ 4, MB_WRITE 4, Sub 4. Pulse không có pin (`PLC_PULSE_MAX_PIN` = 7 là chỉ số chân DO đích). Một khối Pub có tối đa 8 tag (`SPLC_MQTT_MAX_TAGS_PER_BLOCK`); một slot HTTP có 8 field × 12 thanh ghi nằm trong vùng chuỗi (hiện trạng code `75df1a1`; từ 14/12/2026 slot HTTP đổi sang template 512 B và 8 tag như Pub, mục 10).
 
 Kiểm công thức `stride = đầu + max_pins × pin_regs + dự_trữ` với số đã đọc: MB_READ 16 + 4×12 = 64; MB_WRITE 16 + 4×12 = 64; Sub 24 + 4×16 + 40 = 128. Cả ba khớp. Pub/HTTP không áp công thức này (stride 320 cố định, pin/field nằm trong vùng chuỗi).
 
@@ -54,6 +54,7 @@ Flash [ĐỌC macro]. RAM [SUY LUẬN từ khai báo mảng tĩnh, chưa đo b�
 | Khối | Flash mỗi khối | RAM mỗi khối | Mặt nạ nháp |
 |---|---|---|---|
 | Pub / HTTP (slot) | 128 B ở Config + 512 B ở Payload | 1.280 B (640 chạy + 640 nháp) | `uint32_t`, có `_Static_assert` (số slot + 1 < 32) |
+| HTTP Headers (mới 14/12/2026) | 96 B ở Config, section riêng (mục 10) | 192 B (96 chạy + 96 nháp) [SUY LUẬN, chưa đo] | đi theo cờ nháp của slot [ĐỀ XUẤT, chưa đọc `plc_mqtt.c`] |
 | Sub | 176 B ở Config | 916 B (176 chạy + 256 nháp + 484 hàng đợi, `SPLC_MQTT_SUB_FIFO_DEPTH` = 1) | `uint8_t`, có assert ≤ 8 |
 | MB_READ | 128 B ở Config | 256 B (128 + 128) | `uint8_t`, chưa thấy assert số khối ≤ 8 |
 | MB_WRITE | 128 B ở Config | 256 B (128 + 128) | `uint8_t`, chưa thấy assert |
@@ -80,9 +81,10 @@ Flash 256 KB, firmware 200 KB, sector 8 KB. Phần dữ liệu có 6 vùng (Rule
 | Broker | `0x0040` | 192 |
 | Outbound (payload_seq 4 + payload_crc32 4 + 16 × 128) | `0x0080` | 2.056 |
 | Sub | `0x0100` | 1.408 |
-| **Tổng, bật hết** | | **5.194** |
+| Headers HTTP (16 × 96) [ĐỀ XUẤT, mới 14/12/2026] | `0x0200` | 1.536 |
+| **Tổng, bật hết (gồm Headers; code hiện tại chưa có Headers: 5.194)** | | **6.730** |
 
-Sector Config là 8.192 B, còn 2.998 B khi bật hết. wifi-io không bật Zigbee nên tổng 5.130 B, còn 3.062 B [SUY LUẬN từ macro `RESERVE`]. Firmware từ chối bản ghi có bit lạ, `ver` lạ hoặc `body_len` không khớp cờ; kích thước từng phần được `_Static_assert` đối chiếu với header module.
+Sector Config là 8.192 B. Hiện trạng code: còn 2.998 B khi bật hết (5.194 B); wifi-io không bật Zigbee nên tổng 5.130 B, còn 3.062 B [SUY LUẬN từ macro `RESERVE`]. Sau khi thêm Headers 1.536 B (mục 10): bật hết 6.730 B, còn 1.462 B; wifi-io 6.666 B, còn 1.526 B [SUY LUẬN, cộng từ số đã đọc, chưa đo, chưa cộng phần đầu mục nếu có]. `ver` Config tăng 2 lên 3. Firmware từ chối bản ghi có bit lạ, `ver` lạ hoặc `body_len` không khớp cờ; kích thước từng phần được `_Static_assert` đối chiếu với header module.
 
 **Bản ghi Rule**: 8 + 100 × 32 + 128 (Timer/Counter) + 4 + 256 (Pulse) = 3.596 B trong 8.192 B, còn 4.596 B.
 
@@ -138,7 +140,7 @@ Firmware khai ở `splc_config_block.h`; App lấy cùng giá trị từ **bản
 | Pulse | `BLOCKS` 8, `BLOCK_REGS` 16, `WINDOW` 256 | `SPAN` = `WINDOW`, Flash = 8 × 32 = 256 B (ở Rule) |
 | Wi-Fi | `REGS` 57, `WINDOW` 256 | `SPAN` = `WINDOW`, Flash 114 B |
 | Bảng cổng RS-485 | `PORTS_WIRE` 4, `PORT_REGS` 16 | `SPAN` = 64, Flash 128 B (nằm trong phần MB_READ) |
-| Pub / HTTP | `SLOTS` 16, `HDR` 64, `TMPL` 256 | `STRIDE` = 320, Flash 128 B (Config) + 512 B (Payload) mỗi slot |
+| Pub / HTTP | `SLOTS` 16, `HDR` 64, `TMPL` 256 | `STRIDE` = 320, Flash 128 B (Config) + 512 B (Payload) mỗi slot; HTTP thêm 96 B Headers ở Config (mục 10) |
 | Sub | `BLOCKS` 8, `HDR` 24, `PIN_REGS` 16, `MAX_PINS` 4, `RSV` 40 | `STRIDE` = 128, Flash mỗi khối = (`HDR` + `MAX_PINS` × `PIN_REGS`) × 2 = 176 B |
 | Broker, Will, TLS, Commit | độ lệch cố định so với đầu cụm: `+0x00`, `+0x60`, `+0x80`, `+0xE0` | cụm 0x100 thanh ghi |
 
@@ -153,7 +155,7 @@ Công thức dẫn xuất (một chỗ duy nhất, mọi module dùng lại):
 | Chuỗi | Thứ tự | Công thức đầu mục |
 |---|---|---|
 | 1 | MB_READ, MB_WRITE, Pulse, Wi-Fi, bảng cổng | `0x1000`; mục sau = `ALIGN(đầu + SPAN)` của mục trước |
-| 2 | Pub/HTTP, Sub, cụm Broker/Will/TLS/Commit | `0x2000`; mục sau = `ALIGN(đầu + SLOTS × STRIDE)` của mục trước |
+| 2 | Pub/HTTP, Sub, cụm Broker/Will/TLS/Commit, cửa sổ Headers HTTP [ĐỀ XUẤT 14/12/2026, chưa kiểm lại bằng script] | `0x2000`; mục sau = `ALIGN(đầu + SLOTS × STRIDE)` của mục trước |
 
 Mốc cố định, không sinh: `0x1640..0x16BF` giữ chỗ DTU/TCP client [CHỐT], Zigbee `0x1700`, và các vùng cố định ở mục 2. `_Static_assert`: cuối chuỗi 1 ≤ `0x1640`, cuối chuỗi 2 ≤ `0x8FFF`, không chạm mốc cố định.
 
@@ -200,7 +202,7 @@ Cột "Firmware" ghi trạng thái phía firmware; chưa mục nào chuyển th�
 | Số khối App hỗ trợ (V3): Rule 100, Timer 8, Counter 8, Pulse 8, MB_READ 4, MB_WRITE 4 (4 pin), Pub + HTTP 16 (8 tag/field), Sub 8 (4 pin) | Trùng số đã đọc ở mục 2 |
 | Mã lỗi riêng khi lệch layout, ví dụ 9 = LAYOUT_MISMATCH | [ĐỀ XUẤT] mục 9.3 |
 | Bảng trả base của cả 5 loại chuỗi 1 và của Sub, Broker, Will, TLS, Commit; cấu trúc trong khối giữ cố định | [ĐỀ XUẤT] mục 9.2 |
-| Chốt Pub/HTTP chung hay tách, mặt nạ, độ dài từng trường chuỗi | [ĐỀ XUẤT] mục 9.4 và 10 |
+| Chốt Pub/HTTP chung hay tách, mặt nạ, độ dài từng trường chuỗi | [ĐỀ XUẤT] mục 9.4; độ dài trường HTTP [CHỐT chủ dự án 14/12/2026] mục 10 |
 | Giữ preset mặc định để vẽ offline. Trần 128 tag, 100 rule có thể hết trước số khối | Ghi nhận; trần không đổi |
 
 ## 8. Chưa xác minh
@@ -210,8 +212,9 @@ Cột "Firmware" ghi trạng thái phía firmware; chưa mục nào chuyển th�
 - Tổng Config 5.130 B của wifi-io tính từ macro, chưa đo trên board. [CHƯA XÁC MINH]
 - Chuỗi sinh địa chỉ ở mục 5.6 mới kiểm bằng script Python trên PC; chưa có code `splc_config_block.h`, chưa có test C, chưa build ARM, chưa chạy trên board. [CHƯA XÁC MINH]
 - Quy tắc căn `0x100` và thứ tự trong chuỗi là lựa chọn của firmware, chưa bàn với App. [ĐỀ XUẤT]
-- Địa chỉ `0x0A40` và `0x6000`: đã tìm trong bảng block và `.c`/`.h` của thư viện, chưa thấy ai dùng; chưa thử trên board. [CHƯA XÁC MINH]
-- Bảng mô tả, cửa sổ HTTP mở rộng, mã lỗi 9, capability bit 18: chưa có code. [CHƯA XÁC MINH]
+- Địa chỉ `0x0A40`: đã tìm trong bảng block và `.c`/`.h` của thư viện, chưa thấy ai dùng; chưa thử trên board. [CHƯA XÁC MINH]
+- Địa chỉ `0x3900..0x3BFF` (cửa sổ Headers): bảng block không có dòng nào và không file firmware nào (trừ `libs/`) dùng [ĐỌC 14/12/2026]; chưa thử trên board, chưa thử qua secure link FC `0x64`. [CHƯA XÁC MINH]
+- Bảng mô tả, mã lỗi 9, cửa sổ Headers và slot HTTP mới (mục 10): chưa có code. [CHƯA XÁC MINH]
 - Chỗ lưu chữ ký trong header Config (4 byte dự trữ hay tăng `ver`): chưa kiểm header. [CHƯA XÁC MINH]
 
 ## 9. Bảng mô tả khối [ĐỀ XUẤT]
@@ -227,7 +230,7 @@ Vùng `0x0A40..0x0AA3` (100 thanh ghi), chỉ đọc, địa chỉ không đổi
 | +2..+3 | Chữ ký layout (32 bit) | tính từ bảng |
 | +4 | Số mục | 12 |
 | +5 | Số thanh ghi mỗi mục | 4 |
-| +6 | Url HTTP tối đa (ký tự) | 127 |
+| +6 | Url HTTP tối đa (ký tự) | 79 |
 | +7 | CustomHeaders tối đa | 95 |
 | +8 | Body Custom của HTTP tối đa | 512 |
 | +9 | CustomTemplate của MQTT_PUB tối đa | 512 |
@@ -250,9 +253,9 @@ Thứ tự mục cố định. Loại khối bị tắt khi build: cả `base` v
 | 8 | +44 | Last Will | `0x3860` | 1 | 0 | 32 |
 | 9 | +48 | TLS | `0x3880` | 1 | 0 | 71 |
 | 10 | +52 | Commit | `0x38E0` | 1 | 0 | 6 |
-| 11 | +56 | Cửa sổ HTTP mở rộng | `0x6000` | 16 | 0 | 80 |
+| 11 | +56 | Cửa sổ Headers HTTP | `0x3900` | 16 | 0 | 48 |
 
-Đặt cửa sổ HTTP ở `0x6000` để chuỗi 2 còn chỗ dài ra. `_Static_assert`: cuối chuỗi 2 ≤ `0x6000`.
+Cửa sổ Headers là mục cuối của chuỗi 2, nằm ngay sau cụm Commit: với mặc định V3, `ALIGN(0x38E6)` = `0x3900`, 16 × 48 = `0x300` thanh ghi, tới `0x3BFF`. `_Static_assert`: cuối chuỗi 2 ≤ `0x8FFF`. Ví dụ DTU-B (Sub 16): Commit `0x3CE0`, Headers `0x3D00` [SUY LUẬN, tính tay].
 
 ### 9.3 Chữ ký layout và mã lỗi 9
 
@@ -264,24 +267,27 @@ Thứ tự mục cố định. Loại khối bị tắt khi build: cả `base` v
 
 Giữ chung 16 slot, stride 320, phân biệt bằng BlockKind. Tách bảng sẽ tốn thêm địa chỉ, RAM và đường code trong khi Flash firmware chỉ còn 19.256 B. MQTT_PUB đã dùng CustomTemplate 512 ký tự từ V3 [ĐỌC]. Mặt nạ nháp `uint32_t` chứa được tối đa 30 slot (cộng broker và Will) [ĐỌC assert]; trên 30 slot phải đổi sang 64 bit. Vùng Payload hiện hết chỗ ở 16 slot (mục 4).
 
-## 10. Slot HTTP với body 512 B (phương án 2) [ĐỀ XUẤT]
+## 10. Slot HTTP với body 512 B [CHỐT chủ dự án 14/12/2026; App xác nhận a, b, c, phần còn lại chờ App]
 
-Áp dụng mặc định vì chủ dự án chưa chọn phương án khác. Đổi nghĩa một phần slot HTTP **trên cả wifi-io (V3)**, nên khai capability mới bit 18 (`0x00040000`) để App nhận ra. Bit 17 đã được đề xuất cho việc khác trong `SPLC_SPEC_MQTT_001` nên không dùng.
+Thay hoàn toàn "phương án 2" của bản trước (cửa sổ mở rộng `0x6000`, capability bit 18), đã lỗi thời. Tài liệu chuẩn là `firmware/SPLC_LAYOUT_HTTP.md` (mục 3 đến 8); mục này tóm tắt phần ảnh hưởng tới cơ chế khối.
 
 Slot chính (`0x2000 + k × 0x140`):
 
-| Offset | JSON | Custom | Raw |
-|---|---|---|---|
-| +0..+31 | cờ, tag như cũ | như cũ; +7..+14 là 8 TagIndex | như cũ |
-| +32..+63 | Url ký tự 0..63 | như JSON | như JSON |
-| +64..+223 | phải bằng 0 | body (cùng +224..+319) | phải bằng 0 |
-| +224..+319 | Fields 8 × 12 | body | phải bằng 0 |
+| Offset | Nội dung |
+|---|---|
+| +0..+5 | ControlFlags, trig, interval, timeout, busy, status |
+| +6 | TagCount (1..8) |
+| +7..+14 | TagIndices[8], `0xFFFF` nếu không dùng |
+| +15, +16 | done, error |
+| +17 | TagDecimals, như Pub (App ghi 0) |
+| +18..+23 | dành riêng, phải 0 |
+| +24..+63 | Url: 79 ký tự + NUL (40 thanh ghi), nằm trong Config |
+| +64..+319 | CustomTemplate: 512 ký tự (256 thanh ghi), nằm trong Payload |
 
-Cửa sổ mở rộng (`0x6000 + k × 0x50`): +0..+31 Url ký tự 64..127; +32..+79 CustomHeaders (95 ký tự + NUL).
+Cửa sổ Headers: slot k ở `0x3900 + 0x30 × k`, 48 thanh ghi = 95 ký tự + NUL, 16 slot tới `0x3BFF`; lưu ở section Config mới (cờ `0x0200`, 16 × 96 B = 1.536 B).
 
-- Body Custom: tối đa 512 byte, không cần NUL khi đầy. Body sau khi thay giá trị cũng ≤ 512 byte, quá thì mã 4.
-- `{val1}..{val8}` lấy theo +7..+14, tính liên tiếp tới ô đầu tiên bằng `0xFFFF`. Nếu +7 = `0xFFFF` thì `{val1}` lấy DataTagIndex (+17) như hiện nay.
-- Vùng ghi "phải bằng 0" mà khác 0: mã 5. Nhờ vậy App theo bố cục cũ bị từ chối rõ khi Url > 64 ký tự hoặc có Headers, không bị cắt ngầm.
-- Raw vẫn gửi giá trị một tag như hiện nay.
-
-Chi phí [SUY LUẬN]: Config 5.194 → 7.754 B bật hết (còn 438 B trong 1 sector; wifi-io 7.690 B, còn 502 B); Payload giữ 1 sector; RAM +5.120 B; Flash code chưa đo. Vì Config gần đầy, board V4 tăng số khối sẽ cần `SPLC_FLASH_STORE_CONFIG_NUM = 2`. Cấu hình lưu theo bố cục cũ không được chuyển đổi: cập nhật firmware xong phải Deploy lại.
+- Mã PayloadMode: chỉ nhận 2 = Custom; vị trí bit 4..5 giữ nguyên (bit 6..7 của HTTP là mTLS và CaSource). Raw và bảng Fields bỏ hẳn.
+- Body: tối đa 512 byte sau khi thay token, quá thì mã 4. `{val1}..{val8}` lấy theo TagIndices (+7..+14), số tag theo TagCount.
+- Content-Type: firmware tự thêm `application/json` khi Headers không có dòng Content-Type.
+- Không thêm bit capability và không đổi WireProfile; App và firmware đi cùng phiên bản. `ver` Config tăng 2 lên 3; board nạp firmware mới phải Deploy lại qua đường cục bộ.
+- Với cơ chế khối (V4): stride Pub/HTTP vẫn 320; cửa sổ Headers là mục 11 của bảng mô tả (mục 9.2); Config thêm section Headers (mục 4); Payload vẫn đúng 8.192 B.
