@@ -60,6 +60,7 @@ Không có trong bảng [ĐỌC]: `0x1600..0x16BF` (DTU, HTTP, TCP). Firmware ch
 | Last Will (32 reg) | `0x2E60..0x2E7F` | `0x3860..0x387F` |
 | TLS certificate (71 reg) | `0x2E80..0x2EC6` | `0x3880..0x38C6` |
 | MQTT Commit & Status (6 reg) | `0x2EE0..0x2EE5` | `0x38E0..0x38E5` |
+| HTTP Headers, 16 × 48 reg (14/12/2026) | chưa có | `0x3900..0x3BFF` (commit chung `0x38E0`) |
 | Rule transfer, mọi dải ngoài `0x2000..0x2EE5` | không đổi | không đổi |
 
 Công thức slot: `base(k) = 0x2000 + k × 0x0140`, k = 0..15. Mỗi slot 320 reg (640 B): `+0..+63` là phần cấu hình (128 B), `+64..+319` là payload (512 B). Các địa chỉ TLS con (staging, ack, status, commit, mask, 3 CRC) dịch cùng `+0x0A00`, khớp hằng số App (`0x3880`, `0x38C0..0x38C6`) [ĐỌC].
@@ -74,6 +75,7 @@ Ràng buộc: Pub + HTTP ≤ 16, Sub ≤ 8 riêng.
 | Slot Outbound `+64..+319` (template/payload) | Payload sector | 512 B/slot, thuần dữ liệu |
 | Broker | Config, section Broker | |
 | Sub (88 reg mỗi khối, có pin gắn tag) | Config | [CHỐT 10/12/2026, đảo quyết định đầu ngày] chuyển từ Rule sang Config vì App nạp và commit cùng đợt truyền thông |
+| HTTP Headers (`0x3900..0x3BFF`, 96 B/slot) | Config, section Headers (cờ `0x0200`, 1.536 B) | [CHỐT 14/12/2026] `ver` Config 3 |
 | Last Will, Wi-Fi, MB, MBW, kiểu tag, Zigbee | Config | như hiện nay |
 | Rule, FB, Pulse | Rule | |
 
@@ -107,7 +109,7 @@ Chi tiết offset, thứ tự ghi và kiểm khi khởi động: `SPLC_Flash_Lay
 - **Runtime HTTP:** `HttpStatusTagIndex` ghi mã HTTP thật (0 khi lỗi transport/DNS/TLS/timeout); `HttpErrorTagIndex` boolean (1 khi status ≥ 400 hoặc lỗi kết nối); không retry ngầm; `TimeoutSec` 1..30; `PeriodicIntervalSec` 1..65535 (0 không hợp lệ khi Cyclic). [CHỐT]
 - **mTLS:** Phase 2; Phase 1 firmware trả INVALID_FIELD nếu bit 6 = 1. [CHỐT]
 - **Kiểm trường:** chỉ khi `Enabled = 1`; slot tắt App ghi `0x0000` vào `+0`. [CHỐT]
-- **Bit `+0` của slot HTTP (layout của App):** bit 0 Enabled; bit 1..2 Method (1 POST, 2 PUT; 0 và 3 dự phòng); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls; **bit 7 CaSource**; bit 8..10 BlockKind = 1; bit 11..15 = 0. [CHỐT]
+- **Bit `+0` của slot HTTP (layout của App):** bit 0 Enabled; bit 1..2 Method (1 POST, 2 PUT; 0 và 3 dự phòng); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (**14/12/2026: chỉ nhận mã 2 = Custom; 0 JSON và 1 Raw bị từ chối, bỏ Raw và bảng Fields**; mã cũ ở đây: 0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls; **bit 7 CaSource**; bit 8..10 BlockKind = 1; bit 11..15 = 0. [CHỐT]
 - **CaSource (bit 7), chính sách CA:** `0` = có Root CA ở khối TLS thì dùng nó, chưa nạp thì dùng CA bundle của module; `1` = bỏ qua Root CA, chỉ dùng CA bundle. Mỗi kết nối một lần bắt tay, không thử rồi fallback. Thay đề nghị "thử Root CA rồi fallback" của App. [CHỐT bởi chủ dự án; chưa gửi App xác nhận. Việc module có CA bundle: CHƯA XÁC MINH; nếu không có, bit 7 = 1 bị từ chối.]
 - **Từ chối khi `Enabled = 1`:** Method 0 hoặc 3; PayloadMode 3; UseMtls = 1 (Phase 1); bit 11..15 khác 0; BlockKind 2..7; Url rỗng hoặc sai (mã 8). Các lỗi trường trả mã 6 (INVALID_FIELD). [ĐỀ XUẤT firmware, chưa có code]
 
@@ -122,28 +124,30 @@ Chi tiết offset, thứ tự ghi và kiểm khi khởi động: `SPLC_Flash_Lay
 - [CHƯA XÁC MINH] Firmware hiện tại có từ chối bit 8..10 ≠ 0 hay không; nếu không, board V2 sẽ coi slot HTTP là Pub (Topic là nửa đầu URL).
 
 ### 3.2 Bit của `+0` cho HTTP
-**Layout của App 10/12 [CHỐT 10/12/2026, thay đề nghị cũ của firmware bên dưới; bit 7 nay là `CaSource`, xem mục 2]:** bit 0 Enabled; bit 1..2 Method (1 = POST, 2 = PUT; 0 và 3 dự phòng, để mở rộng GET/PATCH); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls (0 = HTTPS một chiều, 1 = dùng Client Cert + Key đã nạp ở khối TLS); bit 7 = 0 theo bản App gửi (nay CaSource); bit 8..10 BlockKind = 1. [ĐỀ XUẤT firmware] từ chối Method 0 và 3, PayloadMode 3, UseMtls = 1 ở Phase 1, bit 11..15 khác 0 (commit lỗi 5 hoặc 6).
+**Layout của App 10/12 [CHỐT 10/12/2026, thay đề nghị cũ của firmware bên dưới; bit 7 nay là `CaSource`, xem mục 2]:** bit 0 Enabled; bit 1..2 Method (1 = POST, 2 = PUT; 0 và 3 dự phòng, để mở rộng GET/PATCH); bit 3 TriggerMode (0 Event, 1 Cyclic); bit 4..5 PayloadMode (**14/12/2026: chỉ nhận mã 2 = Custom; 0 JSON và 1 Raw bị từ chối, bỏ Raw và bảng Fields**; mã cũ ở đây: 0 JSON, 1 CustomTemplate, 2 Raw); bit 6 UseMtls (0 = HTTPS một chiều, 1 = dùng Client Cert + Key đã nạp ở khối TLS); bit 7 = 0 theo bản App gửi (nay CaSource); bit 8..10 BlockKind = 1. [ĐỀ XUẤT firmware] từ chối Method 0 và 3, PayloadMode 3, UseMtls = 1 ở Phase 1, bit 11..15 khác 0 (commit lỗi 5 hoặc 6).
 
 Đề nghị cũ của firmware (nay bị thay nếu chấp nhận phương án App): RFC nêu Method, TriggerMode, PayloadMode nhưng không có vị trí bit. [ĐỀ XUẤT]: bit 0 Enabled (cùng vị trí với Pub để mã dùng chung kiểm được); bit 1 Method (0 POST, 1 PUT); bit 2 TriggerMode (0 Event, 1 Cyclic); bit 3..4 PayloadMode (0 JSON theo Fields, 1 CustomTemplate, 2 Raw); bit 5..7 dành riêng, ghi 0; bit 8..10 BlockKind.
 
-### 3.3 Layout 320 reg của slot (theo RFC 09/12, firmware chưa triển khai)
+### 3.3 Layout 320 reg của slot
 
-| Offset | Reg | `MQTT_PUB` (V2, đang chạy) | `HTTP_CLIENT` (RFC) |
+**Cập nhật 14/12/2026:** cột `HTTP_CLIENT` dưới đây đã thay bằng layout mới (body 512 B, Url 79, Headers ra cửa sổ `0x3900..0x3BFF`, `TagCount` 0..8). Tài liệu chuẩn: `SPLC_LAYOUT_HTTP.md` mục 3. Code chưa sửa theo (tài liệu đi trước code).
+
+| Offset | Reg | `MQTT_PUB` (V2, đang chạy) | `HTTP_CLIENT` (14/12/2026) |
 |---|---:|---|---|
 | `+0` | 1 | `ControlFlags` | `ControlFlags` (mục 3.2) |
 | `+1` | 1 | `EnTagIndex` | `HttpTrigTagIndex` |
 | `+2..+3` | 2 | `IntervalMs` (uint32) | `PeriodicIntervalSec`, `TimeoutSec` |
 | `+4..+5` | 2 | `Deadband` (float32) | `HttpBusyTagIndex`, `HttpStatusTagIndex` |
-| `+6..+14` | 9 | `TagCount` + `TagIndices[8]` | `FieldCount` + `+7..+14` bỏ (App 10/12 không ghi `TagIndices[8]`, ghi 0) |
+| `+6..+14` | 9 | `TagCount` + `TagIndices[8]` | `TagCount` (0..8) + `TagIndices[8]` (`0xFFFF` nếu không dùng) |
 | `+15` | 1 | `DoneTagIndex` | `HttpDoneTagIndex` |
 | `+16` | 1 | `ErrTagIndex` | `HttpErrorTagIndex` |
-| `+17..+31` | 15 | `+17` = `tag_decimals`; còn lại trống | `+17` = `DataTagIndex` (Raw/Custom, theo App 10/12); còn lại dành riêng |
-| `+32..+95` | 64 | Topic (`+32..+63`, 64 ký tự) + Template[0..63] | `Url` (≤ 128 ký tự) |
-| `+96..+159` | 64 | Template[64..191] | `CustomHeaders` (≤ 128 ký tự) |
-| `+160..+223` | 64 | Template[192..319] | `CustomTemplate` (≤ 128 ký tự) |
-| `+224..+319` | 96 | Template[320..511] | 8 Fields × (Key 16 B + Unit 6 B + TagIndex 2 B) = 192 B |
+| `+17..+31` | 15 | `+17` = `tag_decimals`; còn lại trống | `+17` = `tag_decimals` (App ghi 0); `+18..+23` dành riêng (0); `+24..+31` = `Url` (phần đầu) |
+| `+32..+95` | 64 | Topic (`+32..+63`, 64 ký tự) + Template[0..63] | `+32..+63` = `Url` (tiếp; tổng 79 ký tự + NUL ở `+24..+63`); `+64..+95` = `CustomTemplate[0..63]` |
+| `+96..+159` | 64 | Template[64..191] | `CustomTemplate` (tiếp) |
+| `+160..+223` | 64 | Template[192..319] | `CustomTemplate` (tiếp) |
+| `+224..+319` | 96 | Template[320..511] | `CustomTemplate` (tiếp, tới `+319`; tổng 512 ký tự). Bảng 8 Fields, Raw, Unit bỏ; Headers ở cửa sổ `0x3900 + 0x30 × k` |
 
-Url (`+32..+95`) vắt qua ranh `+64` giữa Config và Payload; firmware ghép/tách, App không thấy. Chỗ trống ở `+17` của Pub: firmware đã định nghĩa `+17` là `tag_decimals` (số chữ số thập phân của tag k, 2 bit mỗi tag; App ghi 0) [ĐỌC `splc_mqtt_wire.h`], còn RFC ghi "trống": RFC cần sửa. Với slot HTTP, App 10/12 dùng `+17` làm `DataTagIndex`; JSON lấy tag từ `Fields[0..7].TagIndex` (`+224..+319`) [APP XÁC NHẬN 10/12]. Đây là hai ý nghĩa khác nhau của cùng offset theo `BlockKind`; firmware cần tách phân tích theo kind.
+Url (`+24..+63`) nằm trọn trong Config (`+0..+63`), không còn vắt qua ranh `+64` [CHỐT 14/12/2026]. `+17` của Pub và HTTP đều là `tag_decimals` [ĐỌC `splc_mqtt_wire.h`]; `DataTagIndex` của layout cũ đã bỏ. Hai loại slot vẫn khác nhau từ `+18` trở đi nên firmware tách phân tích theo `BlockKind`.
 
 ### 3.4 Khối Commit & Status `0x38E0..0x38E5`
 Ghi `0xA5A5` vào `+0` để commit; commit chạy đồng bộ [ĐỌC `splc_mqtt_wire.h`].

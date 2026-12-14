@@ -276,7 +276,7 @@ Slot chính (`0x2000 + k × 0x140`):
 | Offset | Nội dung |
 |---|---|
 | +0..+5 | ControlFlags, trig, interval, timeout, busy, status |
-| +6 | TagCount (1..8) |
+| +6 | TagCount (0..8 với HTTP, 0 = webhook tĩnh; Pub giữ 1..8 đến V4) |
 | +7..+14 | TagIndices[8], `0xFFFF` nếu không dùng |
 | +15, +16 | done, error |
 | +17 | TagDecimals, như Pub (App ghi 0) |
@@ -287,7 +287,7 @@ Slot chính (`0x2000 + k × 0x140`):
 Cửa sổ Headers: slot k ở `0x3900 + 0x30 × k`, 48 thanh ghi = 95 ký tự + NUL, 16 slot tới `0x3BFF`; lưu ở section Config mới (cờ `0x0200`, 16 × 96 B = 1.536 B).
 
 - Mã PayloadMode: chỉ nhận 2 = Custom; vị trí bit 4..5 giữ nguyên (bit 6..7 của HTTP là mTLS và CaSource). Raw và bảng Fields bỏ hẳn.
-- Body: tối đa 512 byte sau khi thay token, quá thì mã 4. `{val1}..{val8}` lấy theo TagIndices (+7..+14), số tag theo TagCount.
+- Body: tối đa 512 byte sau khi thay token, quá thì mã 4. `{val1}..{val8}` lấy theo TagIndices (+7..+14), số tag theo TagCount (0 tag thì không có giá trị để thay).
 - Content-Type: firmware tự thêm `application/json` khi Headers không có dòng Content-Type.
 - Không thêm bit capability và không đổi WireProfile; App và firmware đi cùng phiên bản. `ver` Config tăng 2 lên 3; board nạp firmware mới phải Deploy lại qua đường cục bộ.
 - Với cơ chế khối (V4): stride Pub/HTTP vẫn 320; cửa sổ Headers là mục 11 của bảng mô tả (mục 9.2); Config thêm section Headers (mục 4); Payload vẫn đúng 8.192 B.

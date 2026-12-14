@@ -70,6 +70,8 @@ Chi tiết dung lượng và phương pháp lưu payload nằm ở `SPLC_PAYLOAD
 
 ### 3.1 Layout v2.2: chia theo vai trò ([CHỐT] cách chia 10/12/2026; chi tiết kỹ thuật chưa chốt; chưa có code)
 
+**Cập nhật 14/12/2026 (HTTP body 512 B, [CHỐT] chủ dự án, App xác nhận; chưa có code):** Url HTTP (79 ký tự) nằm trọn trong 128 B Config của slot; Headers HTTP ra cửa sổ riêng và lưu ở section Config mới `Headers` (cờ `0x0200`, 1.536 B); `ver` Config tăng 2 lên 3. Chi tiết: `SPLC_LAYOUT_HTTP.md` mục 3.1 và 8. Các số Config bên dưới là số TRƯỚC thay đổi này, cộng 1.536 B khi có Headers.
+
 Nguyên tắc chia [CHỐT theo ý chủ dự án, 10/12/2026]:
 - **Config** là cấu hình *kết nối/cổng* của một khối truyền thông (giống role, baudrate, databits của Modbus): Broker, 16 slot Outbound (Pub hoặc HTTP: topic/URL, tag, trigger, chu kỳ...) và Sub (topic nhận). [CHỐT 10/12/2026, theo chủ dự án: Sub chuyển từ Rule sang Config; lý do: App nạp và commit Sub cùng đợt truyền thông `0x38E0`, nên commit truyền thông chỉ chạm Config và Payload.]
 - **Rule** là phần *logic*: rule, FB, Pulse. (Quyết định đầu ngày 10/12 để Sub ở Rule vì Sub gắn pin vào tag; đã đảo.)
@@ -77,11 +79,11 @@ Nguyên tắc chia [CHỐT theo ý chủ dự án, 10/12/2026]:
 
 **Rule (tối đa 3.596 B, dư 4.596 B).** Header 8 B | rule_count × 32 B | FB V2 128 B | EXT/PULSE 260 B (chỉ khi Pulse có nội dung). Cờ bit 13 (MQTT) không còn dùng. Bản ghi cũ mang section MQTT phải bị từ chối: khi bit 13 trở thành một phần của `rule_count` thì `count > MAX_RULES` loại nó, đúng cơ chế build `SPLC_MQTT_ENABLE=0` đang dùng [ĐỌC `plc_rule_flash.h`; SUY LUẬN cho việc áp vào v2.2].
 
-**Config (tối đa 5.194 B, dư 2.998 B).** Section xếp theo thứ tự bit, không padding [ĐỌC `plc_config_flash.c`]. Offset dưới đây tính khi có đủ mọi section; thiếu Last Will (chỉ ghi khi có cấu hình) thì mọi section sau nó lùi 64 B.
+**Config (tối đa 5.194 B, dư 2.998 B trước 14/12/2026; sau khi thêm Headers: tối đa 6.730 B, dư 1.462 B [SUY LUẬN, chưa đo]).** Section xếp theo thứ tự bit, không padding [ĐỌC `plc_config_flash.c`]. Offset dưới đây tính khi có đủ mọi section; thiếu Last Will (chỉ ghi khi có cấu hình) thì mọi section sau nó lùi 64 B.
 
 | Offset | Byte | Section | Cờ | Ghi chú |
 |---:|---:|---|:-:|---|
-| 0 | 16 | Header | | `deploy_id`, magic `0x4346`, crc, `ver = 2`, flags, len |
+| 0 | 16 | Header | | `deploy_id`, magic `0x4346`, crc, `ver = 2` (3 từ 14/12/2026), flags, len |
 | 16 | 640 | MB_READ | `0x01` | có sẵn |
 | 656 | 512 | MB_WRITE | `0x02` | có sẵn |
 | 1168 | 128 | Kiểu tag | `0x04` | có sẵn |
@@ -90,14 +92,14 @@ Nguyên tắc chia [CHỐT theo ý chủ dự án, 10/12/2026]:
 | 1424 | 114 | Wi-Fi | `0x20` | có sẵn |
 | 1538 | 192 | **Broker** | `0x40` | mới; chứa mật khẩu broker dạng rõ (như trong Rule hiện nay) |
 | 1730 | 2.056 | **Outbound** | `0x80` | mới (bảng dưới) |
-
 | 3786 | 1.408 | **Sub** | `0x0100` | mới ở Config (chuyển từ Rule); nội dung giữ như section Sub hiện có; cờ là `uint16` nên còn bit [ĐỌC `plc_config_flash.c`] |
+| 5194 | 1.536 | **Headers** | `0x0200` | mới 14/12/2026: 16 × 96 B, slot k là cửa sổ `0x3900 + 0x30·k` (vị trí section trong bản ghi chưa chốt) |
 
 **Section Outbound (2.056 B):** `payload_seq` 4 B | `payload_crc32` 4 B | 16 × 128 B. Slot k chiếm byte `8 + 128·k` của section; 128 B này là đúng 64 thanh ghi `+0..+63` của slot trên dây, loại Pub hay HTTP do `BlockKind` quyết định. `payload_seq = 0` nghĩa là mọi template rỗng, không có Payload để đọc.
 
 **Payload (8.192 B).** Slot k chiếm `512·k .. 512·k + 511` và là vùng `+64..+319` của slot trên dây. Không có header. Tính hợp lệ: CRC-32 của cả 8.192 B phải bằng `payload_crc32` trong Config.
 
-Hệ quả cần biết: URL của HTTP (`+32..+95`) vắt qua ranh `+64`, nên 64 ký tự đầu nằm ở Config và phần còn lại cùng Headers, Template, Fields nằm ở Payload; firmware ghép/tách khi export/import, App không thấy.
+Hệ quả cần biết (14/12/2026): Url của HTTP (`+24..+63`, 79 ký tự) nằm trọn trong 128 B Config của slot, không còn vắt qua ranh `+64`. Payload chỉ chứa CustomTemplate 512 ký tự (`+64..+319`). Headers (95 ký tự + NUL) nằm ở section Headers của Config.
 
 **Thứ tự ghi và kiểm khi khởi động** (giữ nguyên chuỗi hiện có):
 1. Payload (chỉ khi template đổi): `payload_seq` tăng 1, tính `payload_crc32`.
