@@ -68,7 +68,7 @@ extern "C" {
 #endif
 
 typedef struct {
-    uint8_t     count;                          /* bound tags, 1..8 */
+    uint8_t     count;                          /* bound tags, 1..8 (Custom also 0) */
     uint16_t    tag[SPLC_MQTT_FMT_MAX_TAGS];    /* tag index of each bound tag */
     int32_t     val[SPLC_MQTT_FMT_MAX_TAGS];    /* raw tag value */
     uint8_t     dec[SPLC_MQTT_FMT_MAX_TAGS];    /* decimal digits 0..3 (larger is clamped to 3) */
@@ -81,7 +81,7 @@ typedef struct {
 
 typedef enum {
     SPLC_MQTT_FMT_OK = 0,
-    SPLC_MQTT_FMT_ERR_ARG,          /* NULL pointer or tag_count outside 1..8 */
+    SPLC_MQTT_FMT_ERR_ARG,          /* NULL pointer or tag_count > 8 */
     SPLC_MQTT_FMT_ERR_UNBALANCED,   /* "{name" without a closing '}' */
     SPLC_MQTT_FMT_ERR_BAD_TOKEN,    /* unknown token, bad ":N" */
     SPLC_MQTT_FMT_ERR_TAG_RANGE,    /* K = 0, K > 8 or K > tag_count */

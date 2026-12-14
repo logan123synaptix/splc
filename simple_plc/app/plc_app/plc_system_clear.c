@@ -65,6 +65,7 @@ static uint8_t         s_mqtt_backup[PLC_MQTT_FLASH_SIZE];            /* the 16 
 static uint8_t         s_mqtt_tmpl_backup[PLC_MQTT_TMPL_FLASH_SIZE];  /* the 16 slot payloads (8 KB): cleared with the rules too */
 static uint8_t         s_broker_backup[PLC_MQTT_BROKER_FLASH_SIZE];   /* holds the broker password: cleared right after use */
 static uint8_t         s_will_backup[PLC_MQTT_WILL_FLASH_SIZE];       /* the Last Will: cleared with the rest of the MQTT config */
+static uint8_t         s_headers_backup[PLC_MQTT_HEADERS_FLASH_SIZE];  /* HTTP Custom Headers (may hold tokens) */
 #endif
 #if SPLC_MBM_ENABLE
 static uint8_t         s_mb_backup[PLC_MBM_FLASH_SIZE];
@@ -94,6 +95,7 @@ bool plc_clear_rules(void)
     plc_mqtt_tmpl_export(s_mqtt_tmpl_backup);   /* ... their payloads, */
     plc_mqtt_broker_export(s_broker_backup);    /* ... the broker */
     plc_mqtt_will_export(s_will_backup);        /* ... and the Last Will */
+    plc_mqtt_headers_export(s_headers_backup);  /* ... and the HTTP Headers */
 #endif
 #if SPLC_MBM_ENABLE
     plc_mbm_export(s_mb_backup);          /* and the MB_READ blocks */
@@ -156,6 +158,7 @@ bool plc_clear_rules(void)
                  (unsigned)old_count);
 #if SPLC_MQTT_ENABLE
         memset(s_broker_backup, 0, sizeof(s_broker_backup));
+        memset(s_headers_backup, 0, sizeof(s_headers_backup));
 #endif
         return true;
     }
@@ -169,6 +172,8 @@ bool plc_clear_rules(void)
     (void)plc_fb_import(s_fb_backup);   /* valid before, tag layout unchanged */
 #if SPLC_MQTT_ENABLE
     (void)plc_mqtt_outbound_import(s_mqtt_backup, s_mqtt_tmpl_backup);   /* valid before */
+    (void)plc_mqtt_headers_import(s_headers_backup);                     /* after the slots */
+    memset(s_headers_backup, 0, sizeof(s_headers_backup));
     (void)plc_mqtt_broker_import(s_broker_backup);
     (void)plc_mqtt_will_import(s_will_backup);
     memset(s_broker_backup, 0, sizeof(s_broker_backup));

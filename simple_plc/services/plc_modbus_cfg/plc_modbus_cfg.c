@@ -1526,6 +1526,7 @@ static const modbus_block_t s_blocks[] = {
     { 0x3800, 0x385F, true,  plc_mqtt_broker_read,        NULL },   /* 0x3854..0x385F read-only status; FC16 writes handled in cb_write_multiple_registers */
     { 0x3860, 0x387F, true,  plc_mqtt_will_read,          NULL },   /* Last Will; RUNNING config; FC16/FC06 writes go to the draft in cb_write_multiple_registers */
     { 0x38E0, 0x38E5, true,  plc_mqtt_commit_read,        NULL },   /* MQTT commit + status; FC16/FC06 write of +0 handled in cb_write_multiple_registers */
+    { 0x3900, 0x3BFF, true,  plc_mqtt_headers_read,       NULL },   /* HTTP Custom Headers, 16 x 48; RUNNING; FC16/FC06 writes go to the draft */
 #endif
 #if SPLC_MQTT_TLS_CERT_ENABLE
     { 0x3880, 0x38C6, true,  plc_mqtt_tls_read,           NULL },   /* TLS certificate: chunk + ack/status/commit/mask + 3 CRC-16; FC16/FC06 writes (0x3880..0x38C3 only) handled in cb_write_multiple_registers */
@@ -1567,6 +1568,7 @@ static const modbus_block_t s_blocks[] = {
 _Static_assert(PLC_MQTT_TELEMETRY_BASE == 0x2000U && PLC_MQTT_TELEMETRY_BASE + PLC_MQTT_TELEMETRY_REGS - 1U == 0x33FFU, "outbound window = 0x2000..0x33FF");
 _Static_assert(PLC_MQTT_BROKER_BASE == 0x3800U && PLC_MQTT_BROKER_BASE + PLC_MQTT_BROKER_REGS - 1U == 0x385FU, "broker window = 0x3800..0x385F");
 _Static_assert(PLC_MQTT_WILL_BASE == 0x3860U && PLC_MQTT_WILL_BASE + PLC_MQTT_WILL_REGS - 1U == 0x387FU, "Will window = 0x3860..0x387F");
+_Static_assert(PLC_MQTT_HEADERS_BASE == 0x3900U && PLC_MQTT_HEADERS_BASE + PLC_MQTT_HEADERS_REGS - 1U == 0x3BFFU, "Headers window = 0x3900..0x3BFF");
 _Static_assert(PLC_MQTT_COMMIT_BASE == 0x38E0U && PLC_MQTT_COMMIT_BASE + PLC_MQTT_COMMIT_REGS - 1U == 0x38E5U, "commit window = 0x38E0..0x38E5");
 #endif
 #if SPLC_MQTT_SUB_ENABLE
@@ -1748,6 +1750,13 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
     if (address >= PLC_MQTT_WILL_BASE &&
         address < PLC_MQTT_WILL_BASE + PLC_MQTT_WILL_REGS) {
         return (plc_mqtt_will_write((uint16_t)(address - PLC_MQTT_WILL_BASE), quantity, registers)
+                == PLC_MQTT_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
+    }
+    /* HTTP Custom Headers 0x3900..0x3BFF: same draft / COMMIT path; only a request that runs past
+     * 0x3BFF is rejected (0x02). */
+    if (address >= PLC_MQTT_HEADERS_BASE &&
+        address < PLC_MQTT_HEADERS_BASE + PLC_MQTT_HEADERS_REGS) {
+        return (plc_mqtt_headers_write((uint16_t)(address - PLC_MQTT_HEADERS_BASE), quantity, registers)
                 == PLC_MQTT_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
     }
     /*

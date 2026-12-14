@@ -28,13 +28,24 @@ static void str(unsigned off, const char *s)
     }
 }
 static int check(void) { return plc_mqtt_validate_draft() ? 0 : plc_mqtt_last_error(); }
+/* HTTP slot 0: URL at +24 (40 registers), template at +64, Headers in their own window. */
+static void strn(unsigned off, const char *s, unsigned regs, int to_headers)
+{
+    for (unsigned i = 0; i < regs; i++) {
+        size_t n = strlen(s), b = 2u * i;
+        uint16_t v = (uint16_t)(((b < n ? (uint8_t)s[b] : 0) << 8) | (b + 1 < n ? (uint8_t)s[b + 1] : 0));
+        if (to_headers) plc_mqtt_headers_write((uint16_t)(off + i), 1, &v);
+        else wr(off + i, v);
+    }
+}
 static int http(unsigned base, uint16_t extra, const char *url, const char *hdr_text)
 {
     plc_mqtt_discard_draft();
-    wr(base, (uint16_t)(0x0103 | extra)); wr(base + 1, 0xFFFF); wr(base + 3, 5); wr(base + 6, 1);
-    wr(base + 4, 0xFFFF); wr(base + 5, 0xFFFF); wr(base + 15, 0xFFFF); wr(base + 16, 0xFFFF);
-    wr(base + 17, 1); wr(base + 224, 0x4100); wr(base + 235, 2);
-    str(base + 32, url); str(base + 96, hdr_text);
+    wr(base, (uint16_t)(0x0123 | extra)); wr(base + 1, 0xFFFF); wr(base + 3, 5); wr(base + 6, 1);
+    wr(base + 4, 0xFFFF); wr(base + 5, 0xFFFF); wr(base + 7, 2); wr(base + 15, 0xFFFF); wr(base + 16, 0xFFFF);
+    for (unsigned j = 8; j < 15; j++) wr(base + j, 0xFFFF);
+    for (unsigned j = 17; j < 24; j++) wr(base + j, 0);
+    strn(base + 24, url, 40, 0); strn(base + 64, "{val1}", 8, 0); strn(0, hdr_text, 48, 1);
     return check();
 }
 int main(void)
@@ -65,7 +76,7 @@ int main(void)
     brk[191] = 1;
     CHECK("non-zero reserved broker byte refused", !plc_mqtt_broker_import(brk));
     plc_mqtt_clear_all();
-    /* HTTP slot 0: POST, JSON, one field */
+    /* HTTP slot 0: POST, Custom, one tag */
     CHECK("good HTTP slot", http(0, 0, "http://a.local:8080/x?y=1", "") == 0);
     plc_mqtt_commit_draft();
     plc_mqtt_commit_read(3, 1, &v); CHECK("ActivePub excludes HTTP", v == 0);
@@ -83,14 +94,12 @@ int main(void)
     CHECK("header without colon 6", http(0, 0, "http://a/", "A 1") == 6);
     CHECK("header empty name 6", http(0, 0, "http://a/", " : 1") == 6);
     CHECK("reserved register 5", (http(0, 0, "http://a/", ""), wr(18, 1), check()) == 5);
-    CHECK("unused 0xFFFF ok", (http(0, 0, "http://a/", ""), wr(7, 0xFFFF), check()) == 0);
+    CHECK("unused tag cell not 0xFFFF 6", (http(0, 0, "http://a/", ""), wr(8, 0), check()) == 6);
     CHECK("timeout 31 -> 6", (http(0, 0, "http://a/", ""), wr(3, 31), check()) == 6);
     CHECK("cyclic interval 0 -> 6", http(0, 0x08, "http://a/", "") == 6);
-    CHECK("empty key 3", (http(0, 0, "http://a/", ""), wr(224, 0), check()) == 3);
-    CHECK("field tag out of range 6", (http(0, 0, "http://a/", ""), wr(235, 256), check()) == 6);
-    CHECK("raw needs data tag", (http(0, 0x20, "http://a/", ""), wr(17, 0xFFFF), check()) == 6);
-    CHECK("custom ok", (http(0, 0x10, "http://a/", ""), str(160, "{\"v\":{val}}"), check()) == 0);
-    CHECK("custom bad token 3", (http(0, 0x10, "http://a/", ""), str(160, "{val2}"), check()) == 3);
+    CHECK("bound tag out of range 6", (http(0, 0, "http://a/", ""), wr(7, 256), check()) == 6);
+    CHECK("PayloadMode 0 refused 6", (http(0, 0, "http://a/", ""), wr(0, 0x0103), check()) == 6);
+    CHECK("custom bad token 3", (http(0, 0, "http://a/", ""), strn(64, "{val2}", 8, 0), check()) == 3);
     CHECK("kind 2 -> 6", (wr(0, 0x0201), check()) == 6);
     plc_mqtt_discard_draft();
     printf("\nTOTAL FAIL = %d\n", fail);

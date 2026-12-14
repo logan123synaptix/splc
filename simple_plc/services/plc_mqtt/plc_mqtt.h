@@ -20,6 +20,7 @@
  *   0x3800..0x3853               Broker config, 84 registers       R/W
  *   0x3854..0x385F               Broker status, 12 registers       RO
  *   0x3860..0x387F               Last Will (LWT), 32 registers     R/W   (SPLC-SPEC-MQTT-004, see below)
+ *   0x3900 + i*0x30 (i = 0..15)  HTTP Custom Headers of slot i, 48 registers, up to 0x3BFF   R/W
  * The old windows (0x0C00, 0x0E00, 0x1800) are gone, with no compatibility. The commit of ALL the MQTT
  * configuration (publish, subscribe, broker, Will) is 0x38E0, handled by plc_modbus_cfg.c.
  *
@@ -136,6 +137,21 @@ void plc_mqtt_will_read(uint16_t offset, uint16_t quantity, uint16_t *registers_
 plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
                                             const uint16_t *registers);
 
+/* HTTP Custom Headers of the 16 slots: 0x3900..0x3BFF, 48 registers per slot (95 characters + NUL).
+ * Same draft / COMMIT (0x38E0) path as the slots. A slot that is not an enabled HTTP slot must have all
+ * 48 registers at 0, otherwise COMMIT refuses with code 5 (SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO). */
+#define PLC_MQTT_HEADERS_BASE        0x3900U
+#define PLC_MQTT_HEADERS_REGS        768U
+
+/* FC03, offset 0..767: the RUNNING Headers. */
+void plc_mqtt_headers_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
+
+/* FC16 (FC06 as quantity 1) into the DRAFT. A request that runs past 0x3BFF is BAD_ADDRESS. */
+plc_mqtt_write_result_t plc_mqtt_headers_write(uint16_t offset, uint16_t quantity, const uint16_t *registers);
+
+/* The 48 RUNNING Headers registers of slot i (0..15), for plc_http. */
+const uint16_t *plc_mqtt_headers(unsigned i);
+
 /* ------------------------------------------------------------------ COMMIT */
 
 /* Check the whole draft (blocks/broker the Host wrote this time; the rest of
@@ -167,6 +183,16 @@ void plc_mqtt_discard_draft(void);
  * is not part of the broker image above.
  * plc_config_flash.c cross-checks the size with SPLC_CONFIG_FLASH_WILL_SIZE. */
 #define PLC_MQTT_WILL_FLASH_SIZE   64U
+
+/* Headers image: 16 slots x 96 B, a separate section of the Config record (bit 0x0200). */
+#define PLC_MQTT_HEADERS_FLASH_SIZE   1536U
+
+/* Serialise the RUNNING Headers into `out` (PLC_MQTT_HEADERS_FLASH_SIZE bytes). */
+void plc_mqtt_headers_export(uint8_t *out);
+
+/* Load plc_mqtt_headers_export(); call AFTER plc_mqtt_outbound_import() (which empties the Headers).
+ * Checked like COMMIT against the running slots; on failure nothing changes and false is returned. */
+bool plc_mqtt_headers_import(const uint8_t *in);
 
 /* Serialise the RUNNING slot headers (never the draft) into `out` (PLC_MQTT_FLASH_SIZE bytes). */
 void plc_mqtt_outbound_export(uint8_t *out);

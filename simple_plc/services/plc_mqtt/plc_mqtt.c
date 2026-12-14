@@ -1,5 +1,6 @@
 #include "plc_mqtt.h"
 #include "plc_http.h"
+#include "splc_http_wire.h"
 
 #if SPLC_MQTT_ENABLE
 
@@ -99,11 +100,19 @@ static uint16_t s_brk_draft[PLC_MQTT_BROKER_CFG_REGS];
 static uint32_t s_draft_mask;
 #define DRAFT_BROKER_BIT   (1UL << BLOCKS)            /* bit 16 with 16 slots */
 #define DRAFT_WILL_BIT     (1UL << (BLOCKS + 1U))     /* bit 17 with 16 slots */
-_Static_assert(BLOCKS + 1U < 32U, "the draft mask is 32 bits: blocks + broker + Will must fit");
+_Static_assert(BLOCKS + 2U < 32U, "the draft mask is 32 bits: blocks + broker + Will + Headers must fit");
 
 /* Last Will: running image (what FC03 at 0x3860 returns) and its draft. */
 static uint16_t s_will[PLC_MQTT_WILL_REGS];
 static uint16_t s_will_draft[PLC_MQTT_WILL_REGS];
+
+/* HTTP Custom Headers window 0x3900 + 0x30 x slot: running and draft. One draft bit for the whole window. */
+#define HDR_REGS         SPLC_HTTP_HEADERS_REGS
+#define DRAFT_HDR_BIT    (1UL << (BLOCKS + 2U))       /* bit 18 with 16 slots */
+static uint16_t s_hdr[BLOCKS][HDR_REGS];
+static uint16_t s_hdr_draft[BLOCKS][HDR_REGS];
+_Static_assert(BLOCKS * HDR_REGS == PLC_MQTT_HEADERS_REGS, "Headers window size");
+_Static_assert(PLC_MQTT_HEADERS_REGS * 2U == PLC_MQTT_HEADERS_FLASH_SIZE, "Headers Flash image is 2 bytes per register");
 
 /* Broker bookkeeping (docs/plc_mqtt_design.md decision 31). */
 static bool     s_app_configured;
@@ -266,6 +275,8 @@ void plc_mqtt_init(void)
     memset(s_brk_draft, 0, sizeof(s_brk_draft));
     memset(s_will, 0, sizeof(s_will));
     memset(s_will_draft, 0, sizeof(s_will_draft));
+    memset(s_hdr, 0, sizeof(s_hdr));
+    memset(s_hdr_draft, 0, sizeof(s_hdr_draft));
     memset(&s_status, 0, sizeof(s_status));
     s_draft_mask     = 0U;
     s_app_configured = false;
@@ -400,6 +411,37 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
     return PLC_MQTT_WRITE_OK;
 }
 
+void plc_mqtt_headers_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
+{
+    for (uint16_t i = 0; i < quantity; i++) {
+        const unsigned idx = (unsigned)offset + i;
+        registers_out[i] = (idx < PLC_MQTT_HEADERS_REGS) ? s_hdr[idx / HDR_REGS][idx % HDR_REGS] : 0U;
+    }
+}
+
+plc_mqtt_write_result_t plc_mqtt_headers_write(uint16_t offset, uint16_t quantity, const uint16_t *registers)
+{
+    log_debug(TAG, "headers write: offset=%u quantity=%u", offset, quantity);
+    if ((uint32_t)offset + quantity > PLC_MQTT_HEADERS_REGS) {
+        log_warn(TAG, "headers write rejected: offset=%u quantity=%u runs past 0x3BFF", offset, quantity);
+        return PLC_MQTT_WRITE_BAD_ADDRESS;
+    }
+    for (uint16_t i = 0; i < quantity; i++) {
+        const unsigned idx = (unsigned)offset + i;
+        if ((s_draft_mask & DRAFT_HDR_BIT) == 0U) {
+            memcpy(s_hdr_draft, s_hdr, sizeof(s_hdr_draft));
+            s_draft_mask |= DRAFT_HDR_BIT;
+        }
+        s_hdr_draft[idx / HDR_REGS][idx % HDR_REGS] = registers[i];
+    }
+    return PLC_MQTT_WRITE_OK;
+}
+
+const uint16_t *plc_mqtt_headers(unsigned i)
+{
+    return s_hdr[(i < BLOCKS) ? i : 0U];
+}
+
 /* ------------------------------------------------------------------ validation (COMMIT time) */
 
 static bool topic_valid(const uint16_t *blk)
@@ -437,9 +479,28 @@ static unsigned slot_kind(const uint16_t *blk)
     return (blk[TB_CONTROL] & SPLC_OUTBOUND_KIND_MASK) >> SPLC_OUTBOUND_KIND_SHIFT;
 }
 
-static bool block_valid(const uint16_t *blk, unsigned index)
+static bool headers_blank(const uint16_t *hdr)
+{
+    for (unsigned r = 0; r < HDR_REGS; r++) {
+        if (hdr[r] != 0U) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* `hdr` = the slot's Headers registers, NULL = not checked here (the Flash import of the slot headers;
+ * the Headers section is checked by its own import). */
+static bool block_valid(const uint16_t *blk, const uint16_t *hdr, unsigned index)
 {
     const uint16_t ctrl = blk[TB_CONTROL];
+
+    /* Only an enabled HTTP slot may have Headers. */
+    if (hdr != NULL && !headers_blank(hdr) &&
+        (slot_kind(blk) != SPLC_OUTBOUND_KIND_HTTP_CLIENT || (ctrl & SPLC_MQTT_CTRL_ENABLED_BIT) == 0U)) {
+        log_warn(TAG, "COMMIT: slot %u: Headers must be 0 unless the slot is an enabled HTTP slot", index);
+        return fail(SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO);
+    }
 
     /* The other bits of +0 mean something else for each kind, so branch first. Kinds 2..7 are reserved. */
     if (slot_kind(blk) != SPLC_OUTBOUND_KIND_MQTT_PUB) {
@@ -447,7 +508,7 @@ static bool block_valid(const uint16_t *blk, unsigned index)
             return true;
         }
         const uint8_t err = (slot_kind(blk) == SPLC_OUTBOUND_KIND_HTTP_CLIENT)
-                                ? plc_http_slot_check(blk) : SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
+                                ? plc_http_slot_check(blk, hdr) : SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
         if (err != SPLC_MQTT_COMMIT_ERR_NONE) {
             log_warn(TAG, "COMMIT: slot %u (BlockKind %u) refused, code %u", index, slot_kind(blk), (unsigned)err);
             return fail(err);
@@ -652,8 +713,12 @@ static bool will_valid(uint16_t *w)
 bool plc_mqtt_validate_draft(void)
 {
     s_last_err = 0U;
+    const bool hdr_draft = (s_draft_mask & DRAFT_HDR_BIT) != 0U;
     for (unsigned i = 0; i < BLOCKS; i++) {
-        if ((s_draft_mask & (1UL << i)) != 0U && !block_valid(s_tel_draft[i], i)) {
+        const bool blk_drafted = (s_draft_mask & (1UL << i)) != 0U;
+        const bool hdr_changed = hdr_draft && memcmp(s_hdr_draft[i], s_hdr[i], sizeof(s_hdr[i])) != 0;
+        if ((blk_drafted || hdr_changed) &&
+            !block_valid(blk_drafted ? s_tel_draft[i] : s_tel[i], hdr_draft ? s_hdr_draft[i] : s_hdr[i], i)) {
             return false;
         }
     }
@@ -695,13 +760,20 @@ static void will_apply(const uint16_t *image)
 
 void plc_mqtt_commit_draft(void)
 {
-    /* Diagnostic: what the COMMIT is about to apply (draft_mask bit 16 = broker, bit 17 = Will, bits 0..15 = slots). */
+    /* Diagnostic: what the COMMIT is about to apply (draft_mask bit 16 = broker, bit 17 = Will, bit 18 = Headers, bits 0..15 = slots). */
     log_info(TAG, "COMMIT: MQTT draft_mask=0x%05lX broker_draft: enabled=%d host_empty=%d",
              (unsigned long)s_draft_mask, (int)broker_enabled(s_brk_draft), (int)broker_host_empty(s_brk_draft));
     for (unsigned i = 0; i < BLOCKS; i++) {
+        const bool hdr_changed = (s_draft_mask & DRAFT_HDR_BIT) != 0U &&
+                                 memcmp(s_hdr_draft[i], s_hdr[i], sizeof(s_hdr[i])) != 0;
+        if (hdr_changed) {
+            memcpy(s_hdr[i], s_hdr_draft[i], sizeof(s_hdr[i]));
+        }
         if ((s_draft_mask & (1UL << i)) != 0U) {
             memcpy(s_tel[i], s_tel_draft[i], sizeof(s_tel[i]));
             rt_prepare(i);
+        } else if (hdr_changed) {
+            plc_http_slot_changed(i);
         }
     }
     if ((s_draft_mask & DRAFT_BROKER_BIT) != 0U) {
@@ -730,6 +802,7 @@ void plc_mqtt_clear_all(void)
     static const uint16_t zero_will[PLC_MQTT_WILL_REGS];        /* all zero */
 
     memset(s_tel, 0, sizeof(s_tel));
+    memset(s_hdr, 0, sizeof(s_hdr));
     rt_prepare_all();
     broker_apply(zero_brk);
     will_apply(zero_will);
@@ -799,7 +872,7 @@ bool plc_mqtt_outbound_import(const uint8_t *hdr, const uint8_t *tmpl)
 
     bool ok = true;
     for (unsigned i = 0; i < BLOCKS && ok; i++) {
-        ok = block_valid(s_tel_draft[i], i);
+        ok = block_valid(s_tel_draft[i], NULL, i);
     }
     if (!ok) {
         s_draft_mask = 0U;
@@ -808,8 +881,39 @@ bool plc_mqtt_outbound_import(const uint8_t *hdr, const uint8_t *tmpl)
     }
 
     memcpy(s_tel, s_tel_draft, sizeof(s_tel));
+    memset(s_hdr, 0, sizeof(s_hdr));        /* plc_mqtt_headers_import() fills them next */
     rt_prepare_all();
     s_draft_mask = 0U;
+    return true;
+}
+
+void plc_mqtt_headers_export(uint8_t *out)
+{
+    for (unsigned b = 0; b < BLOCKS; b++) {
+        put_regs_be(out + b * HDR_REGS * 2U, s_hdr[b], HDR_REGS);
+    }
+}
+
+bool plc_mqtt_headers_import(const uint8_t *in)
+{
+    /* Call after plc_mqtt_outbound_import(): every slot's Headers are checked against the RUNNING slot. */
+    s_last_err = 0U;
+    s_draft_mask &= ~DRAFT_HDR_BIT;
+    bool ok = true;
+    for (unsigned b = 0; b < BLOCKS && ok; b++) {
+        get_regs_be(in + b * HDR_REGS * 2U, s_hdr_draft[b], HDR_REGS);
+        ok = headers_blank(s_hdr_draft[b]) || block_valid(s_tel[b], s_hdr_draft[b], b);
+    }
+    if (!ok) {
+        log_warn(TAG, "Flash Headers image failed validation -- Headers left as they were");
+        return false;
+    }
+    for (unsigned b = 0; b < BLOCKS; b++) {
+        if (memcmp(s_hdr[b], s_hdr_draft[b], sizeof(s_hdr[b])) != 0) {
+            memcpy(s_hdr[b], s_hdr_draft[b], sizeof(s_hdr[b]));
+            plc_http_slot_changed(b);
+        }
+    }
     return true;
 }
 

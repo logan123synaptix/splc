@@ -470,7 +470,7 @@ static size_t token_worst(const tok_t *t, uint8_t count)
     switch (t->kind) {
     case TK_VAL:    return SPLC_MQTT_FMT_NUM_MAX;
     case TK_TAG:    return SPLC_MQTT_FMT_TAG_MAX;
-    case TK_VALS:   return ((size_t)count * SPLC_MQTT_FMT_NUM_MAX) + (size_t)(count - 1U);
+    case TK_VALS:   return ((size_t)count * SPLC_MQTT_FMT_NUM_MAX) + (size_t)(count > 0U ? count - 1U : 0U);   /* count 0: {vals} is empty */
     case TK_TS:     return SPLC_MQTT_FMT_TS_MAX;
     case TK_DEVICE: return SPLC_MQTT_FMT_DEVICE_MAX;
     default:        return 0U;
@@ -480,7 +480,7 @@ static size_t token_worst(const tok_t *t, uint8_t count)
 splc_mqtt_fmt_err_t splc_mqtt_fmt_check_template(const char *tmpl, size_t tmpl_max,
                                                  uint8_t tag_count, size_t payload_max)
 {
-    if ((tmpl == NULL) || (tag_count < 1U) || (tag_count > SPLC_MQTT_FMT_MAX_TAGS)) {
+    if ((tmpl == NULL) || (tag_count > SPLC_MQTT_FMT_MAX_TAGS)) {
         return SPLC_MQTT_FMT_ERR_ARG;
     }
     size_t n     = tmpl_len(tmpl, tmpl_max);
@@ -522,7 +522,8 @@ splc_mqtt_fmt_err_t splc_mqtt_fmt_check_template(const char *tmpl, size_t tmpl_m
 int splc_mqtt_fmt_custom(char *buf, size_t cap, const char *tmpl, size_t tmpl_max,
                          const splc_mqtt_fmt_in_t *in)
 {
-    if ((buf == NULL) || (tmpl == NULL) || !in_valid(in)) {
+    /* Custom also takes count 0 (static webhook); compact and raw need a tag. */
+    if ((buf == NULL) || (tmpl == NULL) || (in == NULL) || (in->count > SPLC_MQTT_FMT_MAX_TAGS)) {
         return -1;
     }
     fmt_w_t w;

@@ -10,7 +10,7 @@
  * record" in platforms/stm32/stm32h5/flash_define/splc_flash_define.h.
  *
  * Sections: MB_READ, MB_WRITE, tag types, Zigbee, MQTT Last Will, Wi-Fi, MQTT broker, Outbound slot
- * headers (with the reference to the Payload sector), MQTT Subscribe. Each is the image its module's
+ * headers (with the reference to the Payload sector), MQTT Subscribe, HTTP Custom Headers. Each is the image its module's
  * plc_*_export() produces and plc_*_import() accepts, so this file only moves bytes. This file does
  * not read or write the Payload sector: the caller (plc_rule_flash.c) does.
  *
