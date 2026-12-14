@@ -20,23 +20,39 @@
 #include "splc_mqtt_fmt.h"
 #include "splc_mqtt_wire.h"
 
-enum { STR_BYTES = SPLC_HTTP_STR_REGS * 2, KEY_BYTES = SPLC_HTTP_FIELD_KEY_REGS * 2 };
+enum { URL_BYTES = SPLC_HTTP_URL_REGS * 2, HDR_BYTES = SPLC_HTTP_HEADERS_REGS * 2 };
 
 static char reg_char(const uint16_t *r, unsigned i)
 {
     return (char)((i % 2U) == 0U ? (r[i / 2U] >> 8) : (r[i / 2U] & 0xFFU));
 }
 
-/* false when the 128 bytes hold no NUL. */
-static bool get_str(const uint16_t *r, char out[STR_BYTES])
+/* false when the `bytes` bytes hold no NUL. */
+static bool get_str(const uint16_t *r, unsigned bytes, char *out)
 {
-    for (unsigned i = 0; i < STR_BYTES; i++) {
+    for (unsigned i = 0; i < bytes; i++) {
         out[i] = reg_char(r, i);
         if (out[i] == '\0') {
             return true;
         }
     }
     return false;
+}
+
+/* The template fills all 256 registers when it is 512 characters long: no NUL is needed. */
+static char s_tmpl[SPLC_HTTP_TMPL_CHARS + 1U];   /* shared by the COMMIT check and render(): never both at once */
+
+static void get_tmpl(const uint16_t *r, char *out)
+{
+    unsigned i = 0U;
+    for (; i < SPLC_HTTP_TMPL_CHARS; i++) {
+        const char c = reg_char(r, i);
+        if (c == '\0') {
+            break;
+        }
+        out[i] = c;
+    }
+    out[i] = '\0';
 }
 
 static bool tag_ok(uint16_t t) { return t < MAX_TAGS; }
@@ -111,23 +127,7 @@ static bool headers_ok(const char *h)
     }
 }
 
-/* Key: 1..16 printable ASCII characters, no quote or backslash (it goes into the JSON as is). */
-static bool key_ok(const uint16_t *r)
-{
-    unsigned i = 0;
-    for (; i < KEY_BYTES; i++) {
-        const char c = reg_char(r, i);
-        if (c == '\0') {
-            break;
-        }
-        if (c < 0x20 || c > 0x7E || c == '"' || c == '\\') {
-            return false;
-        }
-    }
-    return i > 0U;
-}
-
-uint8_t plc_http_slot_check(const uint16_t *regs)
+uint8_t plc_http_slot_check(const uint16_t *regs, const uint16_t *headers)
 {
     const splc_http_slot_t *s = (const splc_http_slot_t *)regs;    /* all uint16_t: same layout */
     const uint16_t ctrl    = s->control;
@@ -135,17 +135,22 @@ uint8_t plc_http_slot_check(const uint16_t *regs)
     const unsigned payload = splc_http_payload(ctrl);
 
     if ((ctrl & (SPLC_HTTP_CTRL_RESERVED_MASK | SPLC_HTTP_CTRL_MTLS | SPLC_HTTP_CTRL_CA_SOURCE)) != 0U ||
-        (method != SPLC_HTTP_METHOD_POST && method != SPLC_HTTP_METHOD_PUT) || payload > SPLC_HTTP_PAYLOAD_RAW) {
+        (method != SPLC_HTTP_METHOD_POST && method != SPLC_HTTP_METHOD_PUT) ||
+        payload != SPLC_HTTP_PAYLOAD_CUSTOM) {
         return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
-    }
-    for (unsigned i = 0; i < sizeof(s->unused) / sizeof(s->unused[0]); i++) {
-        if (s->unused[i] != 0U && s->unused[i] != 0xFFFFU) {
-            return SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO;
-        }
     }
     for (unsigned i = 0; i < sizeof(s->reserved) / sizeof(s->reserved[0]); i++) {
         if (s->reserved[i] != 0U) {
             return SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO;
+        }
+    }
+    if (s->tag_count > SPLC_HTTP_MAX_TAGS) {
+        return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
+    }
+    for (unsigned k = 0; k < SPLC_HTTP_MAX_TAGS; k++) {
+        const uint16_t t = s->tag_indices[k];
+        if (k < s->tag_count ? !tag_ok(t) : (t != 0xFFFFU)) {      /* an unused cell must be 0xFFFF */
+            return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
         }
     }
     if (s->timeout_sec < 1U || s->timeout_sec > 30U ||
@@ -155,44 +160,24 @@ uint8_t plc_http_slot_check(const uint16_t *regs)
         return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
     }
 
-    char str[STR_BYTES];
-    if (!get_str(s->url, str) || !url_ok(str)) {
+    char url[URL_BYTES];                    /* 79 characters + NUL: no NUL in 80 bytes = too long */
+    if (!get_str(s->url, URL_BYTES, url) || !url_ok(url)) {
         return SPLC_MQTT_COMMIT_ERR_URL_INVALID;
     }
-    if (!get_str(s->headers, str) || !headers_ok(str)) {
-        return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
-    }
-
-    if (payload == SPLC_HTTP_PAYLOAD_JSON) {
-        const unsigned n = s->field_count;
-        if (n < 1U || n > SPLC_HTTP_MAX_FIELDS) {
+    if (headers != NULL) {
+        char hdr[HDR_BYTES];                /* 95 characters + NUL */
+        if (!get_str(headers, HDR_BYTES, hdr) || !headers_ok(hdr)) {
             return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
         }
-        for (unsigned i = 0; i < n; i++) {
-            const splc_http_field_t *f = &s->fields[i];
-            if (!key_ok(f->key)) {
-                return SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX;
-            }
-            if (!tag_ok(f->tag_index)) {
-                return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
-            }
-        }
-        return SPLC_MQTT_COMMIT_ERR_NONE;      /* 8 fields at their widest stay below the body limit */
     }
 
-    if (!tag_ok(s->data_tag)) {
-        return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
-    }
-    if (payload == SPLC_HTTP_PAYLOAD_CUSTOM) {
-        if (!get_str(s->body_template, str)) {
-            return SPLC_MQTT_COMMIT_ERR_TOO_LONG;
-        }
-        const splc_mqtt_fmt_err_t e =
-            splc_mqtt_fmt_check_template(str, STR_BYTES, 1U, SPLC_HTTP_BODY_MAX + 1U);
-        if (e != SPLC_MQTT_FMT_OK) {
-            return (e == SPLC_MQTT_FMT_ERR_TOO_LONG) ? SPLC_MQTT_COMMIT_ERR_TOO_LONG
-                                                     : SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX;
-        }
+    /* Worst-case body of this tag_count (0 = static webhook, {vals} is empty) must fit 512 bytes. */
+    get_tmpl(s->body_template, s_tmpl);
+    const splc_mqtt_fmt_err_t e =
+        splc_mqtt_fmt_check_template(s_tmpl, SPLC_HTTP_TMPL_CHARS, (uint8_t)s->tag_count, SPLC_HTTP_BODY_MAX + 1U);
+    if (e != SPLC_MQTT_FMT_OK) {
+        return (e == SPLC_MQTT_FMT_ERR_TOO_LONG) ? SPLC_MQTT_COMMIT_ERR_TOO_LONG
+                                                 : SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX;
     }
     return SPLC_MQTT_COMMIT_ERR_NONE;
 }
@@ -202,7 +187,7 @@ uint8_t plc_http_slot_check(const uint16_t *regs)
 #define SLOTS        SPLC_MQTT_MAX_TELEMETRY_BLOCKS
 #define NO_TAG       0xFFFFU
 #define NO_SLOT      0xFFU
-#define HEADERS_MAX  256U   /* 127 input bytes normalised (at most 5 bytes out of 3) + Content-Type */
+#define HEADERS_MAX  256U   /* 95 input bytes normalised (at most 5 bytes out of 3) + Content-Type */
 
 typedef struct {
     uint32_t last_ms;       /* Cyclic: when the slot last came due */
@@ -229,7 +214,7 @@ static uint16_t s_pulse[2];             /* tag index + 1 of the Done / Error pul
 static splc_http_request_fn s_request;  /* NOT cleared by plc_http_init() */
 static void                *s_request_ctx;
 
-static char s_url[STR_BYTES];
+static char s_url[URL_BYTES];
 static char s_headers[HEADERS_MAX];
 static char s_body[SPLC_HTTP_BODY_MAX + 1];
 
@@ -292,74 +277,43 @@ void plc_http_slot_changed(unsigned slot)
     }
 }
 
-/* Value of a tag as text, by its type in the Tag Catalog. false for NaN / Inf. */
-static bool value_text(uint16_t tag, char *out, size_t cap)
-{
-    const int32_t v = tag_read(tag);
-#if SPLC_REAL_ENABLE
-    const plc_tagtype_t type = plc_tagtype_get(tag);
-    if (type == PLC_TAGTYPE_REAL) {
-        return splc_mqtt_fmt_real_is_finite((uint32_t)v) && splc_mqtt_fmt_real(out, cap, (uint32_t)v) >= 0;
-    }
-    if (type == PLC_TAGTYPE_BOOL) {
-        return snprintf(out, cap, "%d", v != 0) > 0;
-    }
-#endif
-    return splc_mqtt_fmt_number(out, cap, v, 0U) >= 0;
-}
-
+/* The body: the Custom template with the slot's tag_count tags bound. -1 when it does not render
+ * (a REAL tag that is NaN / Inf, a token the template check would have refused). */
 static int render(const splc_http_slot_t *s)
 {
-    const unsigned payload = splc_http_payload(s->control);
-    char           num[16];
-
-    if (payload == SPLC_HTTP_PAYLOAD_JSON) {
-        size_t len = 0U;
-        for (unsigned i = 0; i < s->field_count; i++) {
-            char key[KEY_BYTES + 1];
-            unsigned k = 0;
-            for (; k < KEY_BYTES && reg_char(s->fields[i].key, k) != '\0'; k++) {
-                key[k] = reg_char(s->fields[i].key, k);
-            }
-            key[k] = '\0';
-            if (!value_text(s->fields[i].tag_index, num, sizeof(num))) {
-                return -1;
-            }
-            len += (size_t)snprintf(&s_body[len], sizeof(s_body) - len, "%c\"%s\":%s", i == 0U ? '{' : ',', key, num);
-        }
-        s_body[len++] = '}';
-        s_body[len] = '\0';
-        return (int)len;
-    }
-
-    /* Raw and Custom: one bound tag, DataTagIndex. */
-    if (!value_text(s->data_tag, num, sizeof(num))) {
-        return -1;
-    }
-    if (payload == SPLC_HTTP_PAYLOAD_RAW) {
-        return snprintf(s_body, sizeof(s_body), "%s", num);
-    }
-
     splc_mqtt_fmt_in_t in;
     char               device[PLC_MQTT_DEVICE_NAME_MAX + 1U];
     uint32_t           epoch = 0U;
-    char               tmpl[STR_BYTES];
 
     memset(&in, 0, sizeof(in));
     plc_mqtt_device_name(device);
     in.device = device;
-    in.count  = 1U;
-    in.tag[0] = s->data_tag;
-    in.val[0] = tag_read(s->data_tag);
+    in.count  = (uint8_t)s->tag_count;
+    for (unsigned k = 0; k < SPLC_MQTT_FMT_MAX_TAGS; k++) {
+        in.tag[k] = s->tag_indices[k];
+        in.dec[k] = (uint8_t)((s->tag_decimals >> (2U * k)) & 0x3U);
 #if SPLC_REAL_ENABLE
-    {
-        const plc_tagtype_t type = plc_tagtype_get(s->data_tag);
-        in.kind[0] = (type == PLC_TAGTYPE_REAL) ? SPLC_MQTT_FMT_KIND_REAL :
-                     (type == PLC_TAGTYPE_BOOL) ? SPLC_MQTT_FMT_KIND_BOOL : SPLC_MQTT_FMT_KIND_INT;
-    }
+        in.kind[k] = SPLC_MQTT_FMT_KIND_INT;
 #endif
+        if (k < in.count) {
+            in.val[k] = tag_read(s->tag_indices[k]);
+#if SPLC_REAL_ENABLE
+            const plc_tagtype_t type = plc_tagtype_get(s->tag_indices[k]);
+            if (type == PLC_TAGTYPE_REAL) {
+                if (!splc_mqtt_fmt_real_is_finite((uint32_t)in.val[k])) {
+                    return -1;
+                }
+                in.kind[k] = SPLC_MQTT_FMT_KIND_REAL;
+            } else if (type == PLC_TAGTYPE_BOOL) {
+                in.kind[k] = SPLC_MQTT_FMT_KIND_BOOL;
+            }
+#endif
+        }
+    }
     in.ts = plc_rtc_get_epoch(&epoch) ? epoch : 0U;
-    return get_str(s->body_template, tmpl) ? splc_mqtt_fmt_custom(s_body, sizeof(s_body), tmpl, STR_BYTES, &in) : -1;
+
+    get_tmpl(s->body_template, s_tmpl);
+    return splc_mqtt_fmt_custom(s_body, sizeof(s_body), s_tmpl, SPLC_HTTP_TMPL_CHARS, &in);
 }
 
 static bool is_content_type(const char *line, size_t len)
@@ -377,14 +331,15 @@ static bool is_content_type(const char *line, size_t len)
     return i < len && line[i] == ':';
 }
 
-/* The checked "Name: Value" lines, trimmed, CRLF terminated, plus Content-Type when the App gave none. */
-static void build_headers(const splc_http_slot_t *s)
+/* The checked "Name: Value" lines of the slot's Headers window, trimmed, CRLF terminated. A Content-Type
+ * line the App wrote (even an empty one) is sent as it is; only when there is none, application/json. */
+static void build_headers(const uint16_t *regs)
 {
-    char   in[STR_BYTES];
+    char   in[HDR_BYTES];
     size_t out = 0U;
     bool   has_type = false;
 
-    if (!get_str(s->headers, in)) {
+    if (regs == NULL || !get_str(regs, HDR_BYTES, in)) {
         in[0] = '\0';
     }
     for (const char *p = in; *p != '\0';) {
@@ -415,8 +370,7 @@ static void build_headers(const splc_http_slot_t *s)
     }
     s_headers[out] = '\0';
     if (!has_type) {
-        snprintf(&s_headers[out], sizeof(s_headers) - out, "Content-Type: %s\r\n",
-                 splc_http_payload(s->control) == SPLC_HTTP_PAYLOAD_RAW ? "text/plain" : "application/json");
+        snprintf(&s_headers[out], sizeof(s_headers) - out, "Content-Type: application/json\r\n");
     }
 }
 
@@ -444,12 +398,12 @@ static void update_trigger(const splc_http_slot_t *s, slot_rt_t *rt, uint32_t no
 static void send(unsigned i, const splc_http_slot_t *s, uint32_t now_ms)
 {
     const int len = render(s);
-    if (len < 0 || !get_str(s->url, s_url)) {
+    if (len < 0 || !get_str(s->url, URL_BYTES, s_url)) {
         put_tag(s->status_tag, 0);
         pulse(1U, s->error_tag);
         return;
     }
-    build_headers(s);
+    build_headers(plc_mqtt_headers(i));
 
     splc_http_request_t req;
     memset(&req, 0, sizeof(req));

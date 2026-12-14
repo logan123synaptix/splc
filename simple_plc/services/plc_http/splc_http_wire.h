@@ -4,16 +4,22 @@
 /* HTTP_CLIENT Outbound slot (BlockKind = 1): the 320 registers of the slot.
  * docs/firmware/SPLC_LAYOUT_HTTP.md sections 3 and 4.
  * Every member is a register (uint16_t). Strings hold two characters per register, the FIRST one in
- * the HIGH byte, so they cannot be read as a char array on this little-endian MCU. */
+ * the HIGH byte, so they cannot be read as a char array on this little-endian MCU.
+ * Custom Headers are NOT in the slot: they live in their own window (0x3900 + 0x30 x slot, 48
+ * registers, plc_mqtt.h) and in their own Config section. */
 
 #include <stddef.h>
 #include <stdint.h>
 
 enum {
-    SPLC_HTTP_STR_REGS       = 64,     /* Url, headers, template: 127 bytes + NUL */
-    SPLC_HTTP_MAX_FIELDS     = 8,
-    SPLC_HTTP_FIELD_KEY_REGS = 8,
-    SPLC_HTTP_BODY_MAX       = 512
+    SPLC_HTTP_URL_REGS      = 40,      /* +24..+63: 79 characters + NUL */
+    SPLC_HTTP_URL_MAX_CHARS = 79,
+    SPLC_HTTP_TMPL_REGS     = 256,     /* +64..+319: 512 characters, NOT NUL-terminated when full */
+    SPLC_HTTP_TMPL_CHARS    = 512,
+    SPLC_HTTP_BODY_MAX      = 512,
+    SPLC_HTTP_MAX_TAGS      = 8,
+    SPLC_HTTP_HEADERS_REGS  = 48,      /* per slot, 95 characters + NUL */
+    SPLC_HTTP_HEADERS_CHARS = 95
 };
 
 /* Control register (+0). */
@@ -32,44 +38,40 @@ typedef enum {
     SPLC_HTTP_METHOD_PUT  = 2
 } splc_http_method_t;
 
+/* Only Custom is accepted; 0, 1 and 3 are refused with code 6. Bits 4-5 keep their place. */
 typedef enum {
-    SPLC_HTTP_PAYLOAD_JSON   = 0,
-    SPLC_HTTP_PAYLOAD_CUSTOM = 1,
-    SPLC_HTTP_PAYLOAD_RAW    = 2
+    SPLC_HTTP_PAYLOAD_CUSTOM = 2
 } splc_http_payload_t;
 
 static inline unsigned splc_http_method(uint16_t control)  { return (control & SPLC_HTTP_CTRL_METHOD_MASK) >> 1; }
 static inline unsigned splc_http_payload(uint16_t control) { return (control & SPLC_HTTP_CTRL_PAYLOAD_MASK) >> 4; }
 
 typedef struct {
-    uint16_t key[SPLC_HTTP_FIELD_KEY_REGS];
-    uint16_t unit[3];
-    uint16_t tag_index;
-} splc_http_field_t;
-
-typedef struct {
-    uint16_t control;                           /* +0 */
-    uint16_t trig_tag;                          /* +1 */
-    uint16_t interval_sec;                      /* +2 */
-    uint16_t timeout_sec;                       /* +3 */
-    uint16_t busy_tag;                          /* +4 */
-    uint16_t status_tag;                        /* +5 */
-    uint16_t field_count;                       /* +6 */
-    uint16_t unused[8];                         /* +7..+14: 0 or 0xFFFF */
-    uint16_t done_tag;                          /* +15 */
-    uint16_t error_tag;                         /* +16 */
-    uint16_t data_tag;                          /* +17: Raw and Custom */
-    uint16_t reserved[14];                      /* +18..+31: 0 */
-    uint16_t url[SPLC_HTTP_STR_REGS];           /* +32 */
-    uint16_t headers[SPLC_HTTP_STR_REGS];       /* +96 */
-    uint16_t body_template[SPLC_HTTP_STR_REGS]; /* +160 */
-    splc_http_field_t fields[SPLC_HTTP_MAX_FIELDS]; /* +224 */
+    uint16_t control;                               /* +0 */
+    uint16_t trig_tag;                              /* +1 */
+    uint16_t interval_sec;                          /* +2 */
+    uint16_t timeout_sec;                           /* +3 */
+    uint16_t busy_tag;                              /* +4 */
+    uint16_t status_tag;                            /* +5 */
+    uint16_t tag_count;                             /* +6: 0..8 (0 = static webhook) */
+    uint16_t tag_indices[SPLC_HTTP_MAX_TAGS];       /* +7..+14: 0xFFFF when not used */
+    uint16_t done_tag;                              /* +15 */
+    uint16_t error_tag;                             /* +16 */
+    uint16_t tag_decimals;                          /* +17: 2 bits per tag, the App writes 0 */
+    uint16_t reserved[6];                           /* +18..+23: 0 */
+    uint16_t url[SPLC_HTTP_URL_REGS];               /* +24 */
+    uint16_t body_template[SPLC_HTTP_TMPL_REGS];    /* +64 */
 } splc_http_slot_t;
 
-_Static_assert(sizeof(splc_http_field_t) == 12U * 2U, "field = 12 registers");
+_Static_assert(offsetof(splc_http_slot_t, tag_count) == 6U * 2U, "tag_count at +6");
+_Static_assert(offsetof(splc_http_slot_t, tag_indices) == 7U * 2U, "tag_indices at +7");
 _Static_assert(offsetof(splc_http_slot_t, done_tag) == 15U * 2U, "done_tag at +15");
-_Static_assert(offsetof(splc_http_slot_t, url) == 32U * 2U, "url at +32");
-_Static_assert(offsetof(splc_http_slot_t, fields) == 224U * 2U, "fields at +224");
+_Static_assert(offsetof(splc_http_slot_t, tag_decimals) == 17U * 2U, "tag_decimals at +17");
+_Static_assert(offsetof(splc_http_slot_t, reserved) == 18U * 2U, "reserved at +18");
+_Static_assert(offsetof(splc_http_slot_t, url) == 24U * 2U, "url at +24");
+_Static_assert(offsetof(splc_http_slot_t, body_template) == 64U * 2U, "template at +64");
 _Static_assert(sizeof(splc_http_slot_t) == 320U * 2U, "slot = 320 registers");
+_Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 == SPLC_HTTP_URL_REGS * 2, "url: 79 characters + NUL in 80 bytes");
+_Static_assert(SPLC_HTTP_HEADERS_CHARS + 1 == SPLC_HTTP_HEADERS_REGS * 2, "headers: 95 characters + NUL in 96 bytes");
 
 #endif /* SPLC_HTTP_WIRE_H */
