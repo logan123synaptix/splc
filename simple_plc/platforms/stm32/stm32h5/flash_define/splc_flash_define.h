@@ -399,7 +399,7 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
  *   offset 12..13  uint16_t body_len   bytes after the header (sum of the sections present)
  *   offset 14..15  reserved            written as 0, inside the CRC
  *   offset 16..    sections in flag-bit order: MB_READ | MB_WRITE | TYPES | ZIGBEE | WILL | WIFI |
- *                  BROKER | OUTBOUND | SUB | HEADERS
+ *                  BROKER | OUTBOUND | SUB | HEADERS | TCP
  *
  * Sections hold the plc_*_export() images. BROKER (192 B) = plc_mqtt_broker_export(). OUTBOUND
  * (2056 B) = payload_seq (4 B) + payload_crc32 (4 B, CRC-32/ISO-HDLC of the whole Payload sector;
@@ -415,6 +415,8 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
  * restored by plc_wifi_import(). There is NO default Wi-Fi: everything comes from the App, so the
  * section is written on every Deploy of a build with SPLC_WIFI_ENABLE=1 (also with Enable = 0).
  * HEADERS (bit 0x0200, 1536 B) = plc_mqtt_headers_export() (16 x 96 B, HTTP Custom Headers).
+ * TCP (bit 0x0400, 832 B) = plc_tcp_client_export() (2 blocks x 208 registers x 2 B), written only by a build
+ * with SPLC_TCP_ENABLE = 1; a reader without the feature steps over it.
  * A record of an older version (1 or 2) is rejected: there is no migration. */
 #define SPLC_CONFIG_FLASH_HEADER_SIZE     16U
 #define SPLC_CONFIG_FLASH_MAGIC           0x4346U /* 'C' 'F' */
@@ -430,11 +432,13 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
 #define SPLC_CONFIG_FLASH_BIT_OUTBOUND    0x0080U /* Payload reference + 16 Outbound slot headers (plc_mqtt.h) */
 #define SPLC_CONFIG_FLASH_BIT_SUB         0x0100U /* MQTT Subscribe blocks (plc_mqtt_sub.h) */
 #define SPLC_CONFIG_FLASH_BIT_HEADERS     0x0200U /* HTTP Custom Headers (plc_mqtt.h) */
+#define SPLC_CONFIG_FLASH_BIT_TCP         0x0400U /* TCP Client blocks (plc_tcp_client.h) */
 #define SPLC_CONFIG_FLASH_KNOWN_BITS      (SPLC_CONFIG_FLASH_BIT_MB | SPLC_CONFIG_FLASH_BIT_MBW | \
                                            SPLC_CONFIG_FLASH_BIT_TYPES | SPLC_CONFIG_FLASH_BIT_ZIGBEE | \
                                            SPLC_CONFIG_FLASH_BIT_WILL | SPLC_CONFIG_FLASH_BIT_WIFI | \
                                            SPLC_CONFIG_FLASH_BIT_BROKER | SPLC_CONFIG_FLASH_BIT_OUTBOUND | \
-                                           SPLC_CONFIG_FLASH_BIT_SUB | SPLC_CONFIG_FLASH_BIT_HEADERS)
+                                           SPLC_CONFIG_FLASH_BIT_SUB | SPLC_CONFIG_FLASH_BIT_HEADERS | \
+                                           SPLC_CONFIG_FLASH_BIT_TCP)
 
 #define SPLC_CONFIG_FLASH_MB_SIZE         640U    /* 4 x 128 B blocks + 128 B RS-485 port table; = PLC_MBM_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_MBW_SIZE        512U    /* 4 x 128 B blocks; = PLC_MBW_FLASH_SIZE */
@@ -447,6 +451,7 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
 #define SPLC_CONFIG_FLASH_OUTBOUND_SIZE   2056U   /* PAYREF + PLC_MQTT_FLASH_SIZE (16 x 128 B) */
 #define SPLC_CONFIG_FLASH_SUB_SIZE        1408U   /* = PLC_MQTT_SUB_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_HEADERS_SIZE    1536U   /* = PLC_MQTT_HEADERS_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_TCP_SIZE        832U    /* 2 x 208 registers x 2 B; = PLC_TCP_FLASH_SIZE */
 
 /* Worst-case body bytes of THIS build: the sections of every feature that is compiled in. */
 #if SPLC_MBM_ENABLE
@@ -490,11 +495,16 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
 #else
 #define SPLC_CONFIG_FLASH_SUB_RESERVE     0U
 #endif
+#if SPLC_TCP_ENABLE
+#define SPLC_CONFIG_FLASH_TCP_RESERVE     SPLC_CONFIG_FLASH_TCP_SIZE
+#else
+#define SPLC_CONFIG_FLASH_TCP_RESERVE     0U
+#endif
 #define SPLC_CONFIG_FLASH_RECORD_MAX_SIZE (SPLC_CONFIG_FLASH_HEADER_SIZE + SPLC_CONFIG_FLASH_MB_RESERVE + \
                                            SPLC_CONFIG_FLASH_MBW_RESERVE + SPLC_CONFIG_FLASH_TYPES_RESERVE + \
                                            SPLC_CONFIG_FLASH_ZIGBEE_RESERVE + SPLC_CONFIG_FLASH_WILL_RESERVE + \
                                            SPLC_CONFIG_FLASH_WIFI_RESERVE + SPLC_CONFIG_FLASH_MQTT_CONN_RESERVE + \
-                                           SPLC_CONFIG_FLASH_SUB_RESERVE) /* 6730 with everything on (6616 without Wi-Fi) */
+                                           SPLC_CONFIG_FLASH_SUB_RESERVE + SPLC_CONFIG_FLASH_TCP_RESERVE) /* 6730 with everything on but TCP (6616 without Wi-Fi); 7562 with SPLC_TCP_ENABLE = 1 */
 _Static_assert(SPLC_CONFIG_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_CONFIG_SIZE,
                "a config record must fit in SPLC_FLASH_STORE_CONFIG_NUM sectors");
 

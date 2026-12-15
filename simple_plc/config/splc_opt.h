@@ -393,6 +393,15 @@
 #ifndef SPLC_MQTT_SUB_ENABLE
 #define SPLC_MQTT_SUB_ENABLE             0
 #endif
+/* ======================================================================
+ * TCP Client (0x3C00..0x3D9F, docs/firmware/SPLC_LAYOUT_TCP_CLIENT.md): 2 persistent
+ * connections the host keeps open. Needs SPLC_MQTT_ENABLE = 1 (its commit goes through the
+ * MQTT commit window 0x38E0). The library holds the LOGIC and the data (plc_tcp_client.h);
+ * there is no network client in it.
+ * 0 = nothing changes: no code, no Flash section, the exact baseline binary. */
+#ifndef SPLC_TCP_ENABLE
+#define SPLC_TCP_ENABLE                  0
+#endif
 /* Messages queued per block when the App asks for FIFO delivery (1..8). One is
  * applied per scan. 1 = latest message only (a FIFO request then behaves as such).
  * RAM: 2 blocks x depth x (128 payload + length) bytes. */
@@ -845,6 +854,12 @@
 #endif
 #if SPLC_MQTT_SUB_ENABLE && !SPLC_MQTT_ENABLE
 #error "SPLC_MQTT_SUB_ENABLE = 1 needs SPLC_MQTT_ENABLE = 1"
+#endif
+#if (SPLC_TCP_ENABLE != 0) && (SPLC_TCP_ENABLE != 1)
+#error "SPLC_TCP_ENABLE must be 0 or 1"
+#endif
+#if SPLC_TCP_ENABLE && !SPLC_MQTT_ENABLE
+#error "SPLC_TCP_ENABLE = 1 needs SPLC_MQTT_ENABLE = 1"
 #endif
 #if SPLC_MQTT_SUB_ENABLE && ((SPLC_MQTT_SUB_FIFO_DEPTH < 1) || (SPLC_MQTT_SUB_FIFO_DEPTH > 8))
 #error "SPLC_MQTT_SUB_FIFO_DEPTH must be 1..8"

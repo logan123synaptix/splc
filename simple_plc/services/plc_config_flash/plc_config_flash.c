@@ -18,6 +18,9 @@
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
 #endif
+#if SPLC_TCP_ENABLE
+#include "plc_tcp_client.h"
+#endif
 #if SPLC_MBM_ENABLE
 #include "plc_mbm.h"
 #endif
@@ -71,6 +74,9 @@ _Static_assert(SPLC_CONFIG_FLASH_OUTBOUND_SIZE == SPLC_CONFIG_FLASH_PAYREF_SIZE 
 #if SPLC_MQTT_SUB_ENABLE
 _Static_assert(SPLC_CONFIG_FLASH_SUB_SIZE == PLC_MQTT_SUB_FLASH_SIZE, "SPLC_CONFIG_FLASH_SUB_SIZE out of sync with PLC_MQTT_SUB_FLASH_SIZE");
 #endif
+#if SPLC_TCP_ENABLE
+_Static_assert(SPLC_CONFIG_FLASH_TCP_SIZE == PLC_TCP_FLASH_SIZE, "SPLC_CONFIG_FLASH_TCP_SIZE out of sync with PLC_TCP_FLASH_SIZE");
+#endif
 #if SPLC_WIFI_ENABLE
 _Static_assert(SPLC_CONFIG_FLASH_WIFI_SIZE == PLC_WIFI_FLASH_SIZE, "SPLC_CONFIG_FLASH_WIFI_SIZE out of sync with PLC_WIFI_FLASH_SIZE");
 #endif
@@ -85,7 +91,7 @@ _Static_assert(SPLC_CONFIG_FLASH_MB_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLAS
                SPLC_CONFIG_FLASH_TYPES_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_ZIGBEE_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_WILL_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_WIFI_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_BROKER_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_SUB_SIZE <= CFG_SCRATCH_SIZE &&
-               SPLC_CONFIG_FLASH_HEADERS_SIZE <= CFG_SCRATCH_SIZE &&
+               SPLC_CONFIG_FLASH_HEADERS_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_TCP_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_OUTBOUND_SIZE - SPLC_CONFIG_FLASH_PAYREF_SIZE <= CFG_SCRATCH_SIZE, "every config section must fit the scratch buffer");
 static uint8_t s_scratch[CFG_SCRATCH_SIZE];
 
@@ -115,6 +121,7 @@ static uint32_t cfg_body_size(uint16_t flags)
     if ((flags & SPLC_CONFIG_FLASH_BIT_OUTBOUND) != 0U) { n += SPLC_CONFIG_FLASH_OUTBOUND_SIZE; }
     if ((flags & SPLC_CONFIG_FLASH_BIT_SUB) != 0U)      { n += SPLC_CONFIG_FLASH_SUB_SIZE; }
     if ((flags & SPLC_CONFIG_FLASH_BIT_HEADERS) != 0U)  { n += SPLC_CONFIG_FLASH_HEADERS_SIZE; }
+    if ((flags & SPLC_CONFIG_FLASH_BIT_TCP) != 0U)      { n += SPLC_CONFIG_FLASH_TCP_SIZE; }
     return n;
 }
 
@@ -382,6 +389,17 @@ void plc_config_flash_apply(const uint8_t *payload)
         off += SPLC_CONFIG_FLASH_HEADERS_SIZE;
 #endif
     }
+    if ((c.flags & SPLC_CONFIG_FLASH_BIT_TCP) != 0U) {
+#if SPLC_TCP_ENABLE
+        if (plc_tcp_client_import(cfg_section(&off, SPLC_CONFIG_FLASH_TCP_SIZE))) {
+            log_info(TAG, "TCP Client blocks restored from Config");
+        } else {
+            log_warn(TAG, "TCP section failed validation -- every TCP block left DISABLED");
+        }
+#else
+        off += SPLC_CONFIG_FLASH_TCP_SIZE;
+#endif
+    }
     (void)off;
     (void)payload;
 }
@@ -462,6 +480,9 @@ static uint16_t cfg_save_flags(void)
 #if SPLC_MQTT_SUB_ENABLE
     f |= SPLC_CONFIG_FLASH_BIT_SUB;
 #endif
+#if SPLC_TCP_ENABLE
+    f |= SPLC_CONFIG_FLASH_BIT_TCP;
+#endif
     return f;
 }
 
@@ -532,6 +553,10 @@ static void cfg_stream(uint32_t deploy_id, uint16_t flags, uint32_t payload_seq,
 #if SPLC_MQTT_ENABLE
     plc_mqtt_headers_export(s_scratch);
     wr_put(w, s_scratch, SPLC_CONFIG_FLASH_HEADERS_SIZE);
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_export(s_scratch);
+    wr_put(w, s_scratch, SPLC_CONFIG_FLASH_TCP_SIZE);
 #endif
 
     /* Tail, then the header LAST with the CRC patched in. */
