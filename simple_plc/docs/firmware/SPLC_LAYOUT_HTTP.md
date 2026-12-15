@@ -1,6 +1,6 @@
 # SimplePLC — Layout khối HTTP_CLIENT (slot Outbound BlockKind = 1)
 
-Trạng thái: **giai đoạn 1 đã chạy trên board wifi-io, 11/12/2026, với layout cũ (mục 14): board gửi POST `http://` tới server trong LAN [ĐO, `test/test_http_live.py` qua COM, TOTAL FAIL = 0]. Từ 14/12/2026, mục 3 đến 9 mô tả layout MỚI (body 512 B); code (splc `75df1a1`) chưa sửa theo, nên tài liệu đi trước code.** Phạm vi tài liệu: phần **splc** (thư viện `simple_plc/`). Chi tiết truyền tải mạng (socket, TLS, driver ST67) thuộc host.
+Trạng thái: **giai đoạn 1 đã chạy trên board wifi-io, 11/12/2026, với layout cũ (mục 14): board gửi POST `http://` tới server trong LAN [ĐO, `test/test_http_live.py` qua COM, TOTAL FAIL = 0]. Từ 14/12/2026, mục 3 đến 9 mô tả layout MỚI (body 512 B); ** Phạm vi tài liệu: phần **splc** (thư viện `simple_plc/`). Chi tiết truyền tải mạng (socket, TLS, driver ST67) thuộc host.
 
 Nhãn: [ĐỌC] đã đọc trong code/tài liệu; [ĐO] đã đo; [SUY LUẬN]; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH]. Mục chờ App xác nhận vẫn là [ĐỀ XUẤT], chưa phải [CHỐT]. Với layout mới 14/12/2026: chủ dự án đã chốt; App đã xác nhận bằng văn bản ngày 14/12/2026 (bỏ bảng 8 Fields và Raw, mã PayloadMode theo Pub, vị trí bit 4..5 và chỉ nhận mã 2, bảng offset `+6..+63`, Url 79, Headers ở `0x3900..0x3BFF` commit chung `0x38E0`, quy ước Content-Type, cách tính `{vals}` và bỏ `{unit}`), ghi [CHỐT, App xác nhận 14/12/2026]. Điểm `TagCount = 0` (mục 3) do chủ dự án chốt cùng ngày, App chưa phản hồi: [CHỐT, chủ dự án; chờ App]. Việc không dùng `;` để tách Headers (mục 5) vẫn chờ App.
 
@@ -180,7 +180,7 @@ void splc_http_complete(uint8_t slot, uint16_t req_id, uint16_t http_status, boo
 - Chưa có host đăng ký: slot HTTP không chạy, bit 12 không khai, commit vẫn kiểm cấu hình. [ĐỀ XUẤT; mẫu TLS: `use_tls=1` chỉ chấp nhận khi host đã đăng ký, ĐỌC `plc_mqtt_tls.h`]
 - Chứng chỉ (giai đoạn 2): splc không giữ chứng chỉ; khối TLS `0x3880..0x38C6` chuyển chunk cho host qua `splc_mqtt_tls_ops_t` [ĐỌC `plc_mqtt_tls.h`]. HTTPS dùng chung Root CA, Client Cert và Client Key với MQTT TLS [CHỐT, App trả lời 10/12/2026].
 
-**Host wifi-io:** `mesh_wf/SynaptixSDK/services/http/sx_http.c`, máy trạng thái non-OS (RESOLVE, CONNECT, SEND, RECV, CLOSING), chỉ `http://`, đọc 12 byte đầu của phản hồi để lấy mã trạng thái [ĐỌC].
+**Host wifi-io:** `SynaptixSDK/services/http/sx_http.c`, máy trạng thái non-OS (RESOLVE, CONNECT, SEND, RECV, CLOSING), chỉ `http://`, đọc 12 byte đầu của phản hồi để lấy mã trạng thái [ĐỌC].
 
 Đã đo trên board với layout cũ [ĐO 11/12/2026]: POST tới IPv4 trong LAN, chế độ Custom, Cyclic 5 s; server nhận 2 yêu cầu, `Content-Type: application/json`, body 25 B đúng template; commit SUCCESS, ActiveHttp tăng 1 rồi giảm lại khi tắt slot; Url `https://` bị từ chối mã 8.
 
@@ -241,7 +241,7 @@ Slot HTTP đi cùng đường với Pub [ĐỌC `SPLC_Flash_Layout_New.md` mục
 | Việc | Trạng thái |
 |---|---|
 | Module ST67 có sẵn CA bundle không | [CHƯA XÁC MINH] (không thấy trong driver) |
-| Số socket còn lại cho HTTP (tối đa 5; Modbus TCP chiếm tối đa 2, MQTT chiếm ít nhất 1) | [CHƯA XÁC MINH], chưa đếm chính xác |
+| Số socket còn lại cho HTTP (tối đa 5 link; trừ 1 listener Modbus, 1 MQTT, 2 TCP Client giữ mở) | [ĐO 15/12/2026, mỗi điều kiện một lần, một board] 5 − 1 − 1 − 2 = 1 link. Chưa đo lặp lại, chưa đo khi có client Modbus nối vào. Xem `SPLC_LAYOUT_TCP_CLIENT.md` mục 6 |
 | Thời gian chặn của kết nối + bắt tay TLS đồng bộ (timeout AT 6000 ms) | [SUY LUẬN] có thể chặn vòng lặp vài giây; chưa đo |
 | Đẩy chứng chỉ từ sector Cert sang module khi mở HTTPS | [ĐỌC driver ST67]; chưa đọc nơi MQTT làm việc này |
 | Thứ tự ưu tiên khi vừa có Root CA nội bộ vừa dùng CA bundle | [CHỐT] bit 7 CaSource; một lần bắt tay một nguồn, không thử rồi fallback |
@@ -256,13 +256,13 @@ Việc mở HTTPS ở splc là bỏ các điều kiện từ chối `https://`, 
 
 ## 13. Việc còn mở
 
-1. App đã xác nhận layout mới 14/12/2026 (xem đầu tài liệu). Còn chờ App: `TagCount = 0` (mục 3) và không dùng `;` để phân tách Headers (mục 5). Vùng địa chỉ TCP Client App sẽ chốt sau, không được trùng `0x3900..0x3BFF`.
+1. App đã xác nhận layout mới 14/12/2026 (xem đầu tài liệu). Còn chờ App: `TagCount = 0` (mục 3) và không dùng `;` để phân tách Headers (mục 5). Vùng địa chỉ TCP Client: App chốt 15/12/2026: `0x3C00..0x3D9F` (stride 208), không trùng `0x3900..0x3BFF`, chi tiết ở `SPLC_LAYOUT_TCP_CLIENT.md` [ĐỀ XUẤT, chờ App].
 2. Đọc `plc_mqtt.c` và `plc_modbus_cfg.c` để chốt luồng nháp/commit/export/import của Headers; cách kiểm TagIndices ngoài TagCount và cách Pub dùng TagDecimals (mục 3, 5).
 3. Quyết định: Headers của slot Pub hoặc slot tắt khác 0 thì bỏ qua hay mã 5 (mục 3.1).
 4. Thử trên board: cửa sổ Headers qua secure link FC `0x64`; các điểm [CHƯA XÁC MINH] ở mục 7; đo Flash/RAM của bản đang chạy.
 5. Chờ App phản hồi về vùng `0x1640..0x16BF` (mục 10).
 6. Đã cập nhật theo layout mới: `SPLC_REGISTER_SYSTEM_FIRMWARE.md` (mục 3.3), `SPLC_Flash_Layout_New.md` (mục 3.1), `SPLC_PAYLOAD_STORAGE_DESIGN.md`, `SPLC_CONFIG_BLOCK.md` mục 10.
-7. Sau khi sửa code: chép giống hệt sang `mesh_wf/SynaptixSDK/libs/simple_plc/`, sửa `test/test_http_post.py` và `test/test_mqtt_v3_host.py`.
+7. Sau khi sửa code: chép giống hệt sang `SynaptixSDK/libs/simple_plc/`, sửa `test/test_http_post.py` và `test/test_mqtt_v3_host.py`.
 
 ## 14. Phụ lục: layout cũ (đến 13/12/2026, code `75df1a1`)
 
