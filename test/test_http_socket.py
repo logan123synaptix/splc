@@ -20,9 +20,16 @@ Do chi so tag bat dau cua VREG la 4 DI + 4 DO + 0 AI + 32 VFLAG = 40 [theo thu t
 sua --tag-base neu board khac. Gia tri tag doc o 0x0900 + 2 * chi so (hai thanh ghi, cao truoc).
 
 Chay (PowerShell, thu muc simple_plc):
-  python .\\test\\test_http_sockets.py COM7 --keys-h .\\simple_plc\\services\\plc_secure_service\\splc_dev_keys.h
-  python .\\test\\test_http_sockets.py COM7 --keys-h ... --only stall --duration 90
-  python .\\test\\test_http_sockets.py selftest                                      (khong can board)
+  python .\\test\\test_http_socket.py COM7 --keys-h .\\simple_plc\\services\\plc_secure_service\\splc_dev_keys.h
+  python .\\test\\test_http_socket.py COM7 --keys-h ... --only stall --duration 90
+  python .\\test\\test_http_socket.py selftest                                      (khong can board)
+
+Dung may chu co san (vi du http_sink.py dang chay tren PC): them --sink http://IP:CONG, vi du
+  python .\\test\\test_http_socket.py COM7 --keys-h ... --sink http://192.168.110.180:8000 --only ok
+Khi do script KHONG mo may chu nhan cua no (se trung cong) va khong dem duoc so yeu cau PC nhan; no
+lay tag Status lam bang chung gui duoc. Tag Status giu gia tri cua lan gui truoc, nen chay sink voi
+--reply-status 201 va truyen cung --reply-status 201 de khong nhan nham gia tri cu. Xem log sink de
+xac nhan yeu cau da toi.
 
 Can: pip install pyserial cryptography. Cho Windows Firewall mo cong may chu khi no hoi.
 CANH BAO: moi commit ghi Flash (sector Config). Script commit khoang 4..8 lan moi kich ban. Mac dinh
@@ -34,6 +41,7 @@ import collections
 import socket
 import sys
 import time
+from urllib.parse import urlparse
 
 import test_http_live as th
 
@@ -173,28 +181,67 @@ def closed_port():
     return p
 
 
+def parse_sink(url):
+    """http://IP[:CONG] -> (host, cong). Chi nhan http://."""
+    u = urlparse(url)
+    if u.scheme != "http" or not u.hostname:
+        sys.exit("--sink phai la http://IP[:CONG], nhan duoc: %s" % url)
+    return u.hostname, (u.port or 80)
+
+
+class ExternalSink:
+    """May chu nhan chay ngoai script (http_sink.py): script khong dem duoc yeu cau, chi co tag Status."""
+    items = ()
+
+    def stop(self):
+        pass
+
+
+def new_rx(a):
+    return ExternalSink() if a.sink else th.Receiver(a.port, a.reply_status)
+
+
+def delivered(a, rx, last, n):
+    """Da toi may chu chua: may chu ngoai -> Status = reply_status; may chu cua script -> >= n yeu cau."""
+    if a.sink:
+        return (last or {}).get("status") == a.reply_status
+    return len(rx.items) >= n
+
+
 def tags_of(a):
     b = a.tag_base
     return (b + 3, b, b + 1, b + 2)                    # busy, status, done, error
 
 
 def scenario_ok(s, a, ip, check):
-    print("[ok] slot %d gui toi http://%s:%d/ok, ky vong ma HTTP %d" % (a.slot, ip, a.port, a.reply_status))
-    rx = th.Receiver(a.port, a.reply_status)
+    print("[ok] slot %d gui toi http://%s:%d/ok, ky vong ma HTTP %d%s"
+          % (a.slot, ip, a.port, a.reply_status, " (may chu ngoai)" if a.sink else ""))
+    rx = new_rx(a)
     try:
+        if a.sink:
+            try:
+                prior = poll(s.c, a.tag_base)[1]["status"]
+                if prior == a.reply_status:
+                    print("    CANH BAO: tag Status da bang %d tu truoc, ket qua co the la gia tri cu; xem log sink." % prior)
+            except th.ModbusError:
+                pass
         res = deploy(s.c, a, build_slot("http://%s:%d/ok" % (ip, a.port), a.interval, a.http_timeout,
                                         a.layout, tags_of(a)))
         check(res[0] == 2 and res[1] == 0, "commit thanh cong (Status 2, loi 0)")
         check(res[4] >= 1, "ActiveHttp >= 1")
         t0 = time.time()
         last = None
-        while time.time() - t0 < a.wait and len(rx.items) < 2:
+        while time.time() - t0 < a.wait and not delivered(a, rx, last, 2):
             st = watch(s, a, 1.0, "ok")
             last = st.last or last
-        check(len(rx.items) >= 1, "may chu PC nhan duoc %d yeu cau" % len(rx.items))
-        if last:
-            check(last.get("status") == a.reply_status, "tag Status = %d (doc duoc %s)"
-                  % (a.reply_status, last.get("status")))
+        if a.sink:
+            check(delivered(a, rx, last, 1), "tag Status = %d (doc duoc %s); xem log sink co yeu cau toi"
+                  % (a.reply_status, (last or {}).get("status")))
+        else:
+            check(len(rx.items) >= 1, "may chu PC nhan duoc %d yeu cau" % len(rx.items))
+            if last:
+                check(last.get("status") == a.reply_status, "tag Status = %d (doc duoc %s)"
+                      % (a.reply_status, last.get("status")))
     finally:
         rx.stop()
         if not a.keep:
@@ -231,21 +278,27 @@ def scenario_leak(s, a, ip, check):
         check(res[0] == 2 and res[1] == 0, "commit pha 1")
         st = watch(s, a, a.leak_seconds, "leak1")
         print("    pha 1: " + st.summary(a.slow_ms))
+        if a.sink:
+            check(st.status.get(0, 0) > 0, "pha 1: da thay Status = 0 (connect that bai), nen Status pha 2 khong phai gia tri cu")
         print("[leak] pha 2: doi sang may chu that http://%s:%d/ok" % (ip, a.port))
-        rx = th.Receiver(a.port, a.reply_status)
+        rx = new_rx(a)
         res = deploy(s.c, a, build_slot("http://%s:%d/ok" % (ip, a.port), a.interval, a.http_timeout,
                                         a.layout, tags_of(a)))
         check(res[0] == 2 and res[1] == 0, "commit pha 2")
         t0 = time.time()
         last = {}
-        while time.time() - t0 < a.wait and len(rx.items) < 2:
+        while time.time() - t0 < a.wait and not delivered(a, rx, last, 2):
             st2 = watch(s, a, 1.0, "leak2")
             last = st2.last or last
-        check(len(rx.items) >= 1, "sau chuoi connect that bai board van gui duoc (%d yeu cau): khong ro ri handle"
-              % len(rx.items))
-        if last:
-            check(last.get("status") == a.reply_status, "Status = %d (doc duoc %s)"
+        if a.sink:
+            check(delivered(a, rx, last, 1), "sau chuoi connect that bai board van gui duoc: Status = %d (doc duoc %s); xem log sink"
                   % (a.reply_status, last.get("status")))
+        else:
+            check(len(rx.items) >= 1, "sau chuoi connect that bai board van gui duoc (%d yeu cau): khong ro ri handle"
+                  % len(rx.items))
+            if last:
+                check(last.get("status") == a.reply_status, "Status = %d (doc duoc %s)"
+                      % (a.reply_status, last.get("status")))
     finally:
         if rx:
             rx.stop()
@@ -255,23 +308,39 @@ def scenario_leak(s, a, ip, check):
 
 def scenario_wifi(s, a, ip, check):
     print("[wifi] tuong tac: gui binh thuong, ban tat AP, roi bat lai")
-    rx = th.Receiver(a.port, a.reply_status)
+    rx = new_rx(a)
     try:
         deploy(s.c, a, build_slot("http://%s:%d/wifi" % (ip, a.port), a.interval, a.http_timeout,
                                   a.layout, tags_of(a)))
         t0 = time.time()
-        while time.time() - t0 < a.wait and len(rx.items) < 2:
-            watch(s, a, 1.0, "wifi")
-        check(len(rx.items) >= 1, "gui duoc luc dau (%d yeu cau)" % len(rx.items))
+        last = {}
+        while time.time() - t0 < a.wait and not delivered(a, rx, last, 2):
+            st = watch(s, a, 1.0, "wifi")
+            last = st.last or last
+        check(delivered(a, rx, last, 1), "gui duoc luc dau (%s)"
+              % (("Status = %s" % last.get("status")) if a.sink else ("%d yeu cau" % len(rx.items))))
         input("    >> TAT Wi-Fi/AP cua board, doi khoang 10 giay, bam Enter: ")
         before = len(rx.items)
-        watch(s, a, 5, "wifi-off")
+        off = watch(s, a, 8 if a.sink else 5, "wifi-off")
+        if a.sink:
+            print("    luc mat Wi-Fi, tag Status da thay: %s" % dict(sorted(off.status.items())))
         input("    >> BAT lai Wi-Fi/AP, bam Enter roi doi board noi lai: ")
         t0 = time.time()
-        while time.time() - t0 < a.wait * 2 and len(rx.items) <= before:
-            watch(s, a, 1.0, "wifi-on")
-        check(len(rx.items) > before, "board gui lai duoc sau khi Wi-Fi tro lai (%d -> %d yeu cau)"
-              % (before, len(rx.items)))
+        last = {}
+        while time.time() - t0 < a.wait * 2:
+            if a.sink:
+                if delivered(a, rx, last, 1):
+                    break
+            elif len(rx.items) > before:
+                break
+            st = watch(s, a, 1.0, "wifi-on")
+            last = st.last or last
+        if a.sink:
+            check(delivered(a, rx, last, 1), "board gui lai duoc sau khi Wi-Fi tro lai: Status = %d (doc duoc %s); xem log sink"
+                  % (a.reply_status, last.get("status")))
+        else:
+            check(len(rx.items) > before, "board gui lai duoc sau khi Wi-Fi tro lai (%d -> %d yeu cau)"
+                  % (before, len(rx.items)))
     finally:
         rx.stop()
         if not a.keep:
@@ -299,6 +368,22 @@ def selftest():
         raise AssertionError("phai tu choi chuoi 89 ky tu")
     except SystemExit:
         pass
+    assert parse_sink("http://192.168.110.180:8000") == ("192.168.110.180", 8000)
+    assert parse_sink("http://10.0.0.5") == ("10.0.0.5", 80)
+    for bad in ("https://10.0.0.5:8000", "192.168.1.1:8000", "http://"):
+        try:
+            parse_sink(bad)
+            raise AssertionError("phai tu choi --sink " + bad)
+        except SystemExit:
+            pass
+    ext = argparse.Namespace(sink="http://h:1", reply_status=200)
+    assert delivered(ext, ExternalSink(), {"status": 200}, 2)
+    assert not delivered(ext, ExternalSink(), {"status": 0}, 1) and not delivered(ext, ExternalSink(), None, 1)
+    own = argparse.Namespace(sink=None, reply_status=200)
+
+    class _Rx:
+        items = [1, 2]
+    assert delivered(own, _Rx(), None, 2) and not delivered(own, _Rx(), None, 3)
     print("SELFTEST: DAT")
 
 
@@ -318,6 +403,7 @@ def main():
                     help="chi so tag VREG0 (4 DI + 4 DO + 0 AI + 32 VFLAG = 40); dung cho Status/Done/Error/Busy")
     ap.add_argument("--ip", help="IP cua PC (mac dinh tu doan), board phai toi duoc IP nay")
     ap.add_argument("--port", type=int, default=8000, help="cong may chu HTTP tren PC")
+    ap.add_argument("--sink", help="may chu co san, vi du http://192.168.110.180:8000 (http_sink.py); khi co, bo qua --ip/--port va khong mo may chu nhan cua script")
     ap.add_argument("--dead-ip", help="IP khong ton tai trong mang (mac dinh: IP PC doi so cuoi thanh .250)")
     ap.add_argument("--interval", type=int, default=2, help="PeriodicIntervalSec")
     ap.add_argument("--http-timeout", dest="http_timeout", type=int, default=3, help="TimeoutSec cua slot")
@@ -347,8 +433,11 @@ def main():
         print(("PASS  " if ok else "FAIL  ") + text)
         fails += 0 if ok else 1
 
+    sink_host = None
+    if a.sink:
+        sink_host, a.port = parse_sink(a.sink)
     s = Session(a)
-    ip = a.ip or th.local_ip()
+    ip = sink_host or a.ip or th.local_ip()
     print("PC %s; slot %d; layout Url %d; tag Status/Done/Error/Busy = %d..%d" %
           (ip, a.slot, a.layout, a.tag_base, a.tag_base + 3))
     todo = {"all": ("ok", "stall", "leak"), "ok": ("ok",), "stall": ("stall",), "leak": ("leak",),
