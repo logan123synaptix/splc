@@ -42,11 +42,12 @@ Chỗ lưu template [ĐỌC]: template Pub/HTTP nằm ở sector Payload (16 slo
 - `plc_tcp_client_scan(now_ms)` chạy mỗi chu kỳ PLC, gọi sau `plc_http_scan` trong `plc_engine.c`. Chỉ lo **dữ liệu**: trigger, payload từ template (dùng chung `splc_mqtt_fmt_custom` / `check_template`), tag `conn` / `busy` (mức), `done` / `error` (xung 1 chu kỳ).
 - Slot hoạt động khi Enable = 1, **không xét Active Count** (`slot_active`) [CHỐT, App 16/12/2026]. Chỉ bật khối 1 thì khối 1 vẫn chạy.
 - Event: cạnh lên của `trig_tag`. Mất kết nối: không gửi, xung lỗi, đánh thức host một lần (`splc_tcp_take_wake`).
-- Cyclic: mỗi `interval_sec` khi `trig_tag` bật. COMMIT từ chối `interval_sec` = 0 (mã 6, mục 8); lúc quét vẫn nâng 0 lên 1 s như lớp phòng thủ. Mất kết nối thì dừng, nối lại gửi ngay.
+- **`reconnect_delay_sec` = 0** [CHỐT, App 16/12/2026; ĐO test host]: không có timer nối lại, host chỉ nối khi `splc_tcp_take_wake` trả true, mỗi wake một lần thử, không tự thử lại. Ba nguồn wake: xung Trig của Event khi mất kết nối; mỗi tick Cyclic khi mất kết nối (tick đó không gửi dữ liệu, có xung Err 1 chu kỳ); một lần sau COMMIT/khởi động nếu khối có Registration OnConnect hoặc `heartbeat_interval_sec` > 0 (không xung Err). Khối chỉ có Event thì chờ xung Trig đầu. Nối lỗi lần đầu: Event chờ Trig tiếp, Cyclic chờ tick tiếp.
+- Cyclic: mỗi `interval_sec` khi `trig_tag` bật. COMMIT từ chối `interval_sec` = 0 (mã 6, mục 8); lúc quét vẫn nâng 0 lên 1 s như lớp phòng thủ. Mất kết nối với `reconnect_delay_sec` > 0: dừng, nối lại gửi ngay (host có timer riêng). Với delay = 0: xem dòng trên.
 - Template rỗng: không gửi, xung lỗi.
 - Backstop `PLC_TCP_BACKSTOP_SEC` = 20 s: host không trả kết quả thì thư viện kết thúc như lỗi (Busy = 0, xung lỗi). Hạn giờ từng bước của host phải ngắn hơn 20 s.
 - API host: `splc_tcp_register`, `splc_tcp_get`, `splc_tcp_generation`, `splc_tcp_set_connected`, `splc_tcp_take_wake`, `splc_tcp_complete`. Một mình luồng chạy `plc_engine_poll()` được gọi (không RTOS).
-- Thư viện **không có client mạng**. Bit capability: bit 17 của `0x0A08` (`PLC_TCP_CAP_TCP_CLIENT` = `0x00020000`), `plc_tcp_client_capabilities()` trả bit này khi host đã gọi `splc_tcp_register`, `plc_modbus_cfg.c` gộp vào khi `SPLC_TCP_ENABLE=1` [CHỐT: App đề xuất, firmware chọn; chờ App xác nhận bit chưa dùng cho việc khác].
+- Thư viện **không có client mạng**. Bit capability: bit 17 của `0x0A08` (`PLC_TCP_CAP_TCP_CLIENT` = `0x00020000`), `plc_tcp_client_capabilities()` trả bit này khi host đã gọi `splc_tcp_register`, `plc_modbus_cfg.c` gộp vào khi `SPLC_TCP_ENABLE=1` [CHỐT: App xác nhận 16/12/2026 bit 17 trống, App thêm `TCP_CLIENT` = `0x00020000`; 13 bit firmware đang dùng (0x1, 0x2, 0x10, 0x20, 0x80, 0x100, 0x200, 0x400, 0x800, 0x1000, 0x4000, 0x8000, 0x10000) khớp bảng App].
 
 ### 5b. Phía host (Bước 4) [ĐỀ XUẤT, chưa có code]
 - [CHƯA XÁC MINH] `W6X_Net_Resolve/Connect/Send` chặn đến khi module trả lời; `W6X_Net_Close` không làm gì với socket Connect lỗi (handle vẫn giữ link). Chưa đọc được nguồn định nghĩa.
@@ -54,6 +55,7 @@ Chỗ lưu template [ĐỌC]: template Pub/HTTP nằm ở sector Payload (16 slo
 - Máy trạng thái: IDLE → RESOLVE → CONNECT → (REGISTER) → OPEN → SEND → ERROR_WAIT.
 - Mỗi lần gọi chỉ phát **một** lệnh vendor rồi trả về; mỗi bước có hạn giờ ngắn hơn 20 s (backstop) và kênh NET 45 s.
 - Hết hạn giờ: `splc_tcp_set_connected(false)`, chờ `reconnect_delay_sec`, **dùng lại cùng handle**.
+- `reconnect_delay_sec` > 0: host tự nối lại sau từng ấy giây, hoặc sớm hơn khi `splc_tcp_take_wake`. `reconnect_delay_sec` = 0: host **không** tự nối khi đọc `splc_tcp_get`; chỉ nối khi `splc_tcp_take_wake` trả true, một lần thử mỗi wake, lỗi thì về ERROR_WAIT và đợi wake sau.
 - Chạy trong task Wi-Fi, không trong chu kỳ quét PLC. Thêm `SPLC_TCP_ENABLE=1` vào `ports/splc_port/splcopts.h` của mesh_wf (hiện chưa có). Không sửa `SynaptixSDK/libs/simple_plc`.
 
 ## 6. Ngân sách kết nối [ĐO 15/12/2026, mỗi điều kiện một lần, một board]
@@ -63,9 +65,9 @@ Modbus TCP bật, không client Modbus nối vào: MQTT tắt, không HTTP = 4 k
 - Với App: 1 link là trần trên, chưa cam kết.
 
 ## 7. Còn treo
-- App đã trả lời 16/12/2026: (a), (b), (c), (d), (e), (g) đã chốt và đã vào code. Bit capability: App đề xuất bit 17 hoặc bit 13; firmware chọn bit 17, chờ App xác nhận.
-- **(h) `reconnect_delay_sec` = 0** [App chọn]: không tự nối lại theo timer, chỉ nối lại khi có xung Trig hoặc tick Cyclic mới. [ĐỌC code] chưa làm theo, và có lỗ hổng: khi mất kết nối, slot Cyclic bị tắt trigger nên không đặt `wake`; với delay = 0 nó sẽ không bao giờ nối lại. Cần quyết: Cyclic mất kết nối có đánh thức host mỗi tick không, có xung lỗi mỗi tick không, và sau COMMIT với delay = 0 host nối ngay hay chờ xung đầu.
-- Trần kết nối: App ghi nhận 2 TCP + 1 HTTP là tạm thời, chờ ma trận số đo trên board (cần đo lại, có client Modbus nối vào).
+- App đã trả lời 16/12/2026: (a), (b), (c), (d), (e), (g) đã chốt và đã vào code. Bit capability: firmware chọn bit 17, App xác nhận 16/12/2026 (bit trống, bảng 13 bit khớp).
+- (h) `reconnect_delay_sec` = 0: [CHỐT, App xác nhận 16/12/2026] đã vào code và test, xem mục 5a.
+- Trần kết nối: App đồng ý chưa chốt vào spec V4 đến khi có số đo; App ghi nhận 2 TCP + 1 HTTP là tạm thời, chờ ma trận số đo trên board (cần đo lại, có client Modbus nối vào).
 - Câu hỏi cũ chưa trả lời: v4 đã push chưa; tag trống làm `--tag-base`; slot 15 còn bật không; `test_http_socket.py` (db87e6f) có phải bản đã sửa.
 - `SPLC_LAYOUT_HTTP.md` ghi Url 79 ký tự (layout 14/12), code vẫn 87 (`SPLC_HTTP_URL_MAX_CHARS`): chưa đổi code theo layout mới, không phải lỗi lệch.
 
@@ -85,6 +87,6 @@ Mã lỗi khi COMMIT, lỗi đầu tiên thắng [ĐỌC `plc_tcp_client.h`]:
 
 ## 9. Kiểm thử [ĐO 16/12/2026, gcc trên host]
 - `test/test_tcp_client_host.py`: ALL PASS, **179 dòng PASS, 0 FAIL** (trước đợt sửa: 171).
-- Đột biến cố ý cho các luật mới (7 đột biến: luật interval 0, registration rỗng đảo, heartbeat rỗng đảo, luật slot cũ quay lại, capability luôn bật, capability sai bit, điều kiện Cyclic sai): cả 7 bị test bắt.
+- Đột biến cố ý cho các luật mới (7 đột biến: luật interval 0, registration rỗng đảo, heartbeat rỗng đảo, luật slot cũ quay lại, capability luôn bật, capability sai bit, điều kiện Cyclic sai): cả 7 bị test bắt. Thêm 3 đột biến cho (h) (Cyclic luôn tắt khi mất kết nối, bỏ wake lúc khởi động, COMMIT không wake lại): cả 3 bị bắt (6, 4, 4 ca FAIL). Test host: 200 dòng PASS, 0 FAIL.
 - `plc_modbus_cfg.c`: `gcc -fsyntax-only` với `SPLC_TCP_ENABLE` = 0 và 1 (dùng `splcopts.h` rỗng), không lỗi. `plc_system_clear.c`, `plc_engine.c` đã qua syntax-only ở phiên trước. Chưa có test chạy cho ba file này, và chưa có test cho bit 17 qua `read_hw_capabilities` (chỉ test `plc_tcp_client_capabilities()`).
 - Chưa build ARM, chưa chạy trên chip. RAM tĩnh khối TCP ≈ 2 KB (chạy 832 B, nháp 832 B, đệm payload 256 B, trạng thái quét) cộng ngăn xếp tạm 416 B khi import và 256 B khi validate template [tính từ code, chưa đo].

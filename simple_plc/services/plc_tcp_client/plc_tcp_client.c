@@ -195,6 +195,7 @@ typedef struct {
     bool     armed;         /* Cyclic: the first send of this run was made */
     bool     pending;
     bool     wake;
+    bool     boot_done;     /* the one wake after a COMMIT / start (reconnect_delay_sec 0) was decided */
     bool     in_flight;
     bool     stale;         /* the config changed while in flight: no tags at the end */
     bool     have_result;
@@ -244,6 +245,7 @@ static void slot_changed(unsigned k)
     rt->armed      = false;
     rt->pending    = false;
     rt->wake       = false;
+    rt->boot_done  = false;
 }
 
 void plc_tcp_client_clear_all(void)
@@ -480,8 +482,12 @@ static int render(const uint16_t *b)
 }
 
 /* Event: a rising edge of trig_tag. Cyclic: every interval_sec (at least 1 s [ĐỀ XUẤT]) while trig_tag is set
- * or has no tag; the first send comes at once. While the link is down a Cyclic slot stays disarmed, so the
- * first send follows the connect at once and nothing piles up. */
+ * or has no tag; the first send comes at once.
+ * Link down, Cyclic [CHỐT, App 16/12/2026]:
+ *   reconnect_delay_sec > 0  the slot stays disarmed (the host reconnects by its timer); the first send follows
+ *                            the connect at once and nothing piles up.
+ *   reconnect_delay_sec = 0  there is no timer, so every interval_sec tick goes to send_data(), which wakes the
+ *                            host once and pulses the error tag (the data of that tick is not sent). */
 static void update_trigger(const uint16_t *b, slot_rt_t *rt, uint32_t now_ms)
 {
     const uint16_t trig = b[SPLC_TCP_OFF_TRIG_TAG];
@@ -495,7 +501,8 @@ static void update_trigger(const uint16_t *b, slot_rt_t *rt, uint32_t now_ms)
     }
     uint32_t interval = (uint32_t)b[SPLC_TCP_OFF_INTERVAL];                         /* Cyclic */
     if (interval == 0U) { interval = 1U; }
-    if ((has && !on) || !rt->connected) {
+    const bool no_timer = b[SPLC_TCP_OFF_RECONNECT_DELAY] == 0U;
+    if ((has && !on) || (!rt->connected && !no_timer)) {
         rt->armed   = false;
         rt->pending = false;
     } else if (!rt->armed || (uint32_t)(now_ms - rt->last_ms) >= interval * 1000U) {
@@ -510,7 +517,7 @@ static void send_data(unsigned i, const uint16_t *b, uint32_t now_ms)
     slot_rt_t *rt = &s_rt[i];
     const uint16_t error_tag = b[SPLC_TCP_OFF_ERROR_TAG];
 
-    if (!rt->connected) {                         /* Event arrived with the link down: not sent, the host may reconnect now */
+    if (!rt->connected) {                         /* a trigger or tick with the link down: not sent, the host may reconnect now */
         rt->wake = true;
         pulse(i, 1U, error_tag);
         return;
@@ -583,6 +590,13 @@ void plc_tcp_client_scan(uint32_t now_ms)
             put_tag(conn, rt->connected ? 1 : 0);
             rt->conn_last  = rt->connected;
             rt->conn_valid = true;
+        }
+        if (!rt->boot_done) {                     /* once per COMMIT / start, reconnect_delay_sec 0 [CHỐT, App 16/12/2026] */
+            rt->boot_done = true;                 /* a failed first connect is not retried: the next Trig / tick wakes it */
+            const bool reg = ((b[SPLC_TCP_OFF_CONTROL] & SPLC_TCP_CTRL_REG_MASK) >> SPLC_TCP_CTRL_REG_SHIFT) == SPLC_TCP_REG_ON_CONNECT;
+            if (b[SPLC_TCP_OFF_RECONNECT_DELAY] == 0U && !rt->connected && (reg || b[SPLC_TCP_OFF_HEARTBEAT_INTERVAL] != 0U)) {
+                rt->wake = true;                  /* registration / heartbeat need a live link: connect now, no pulse */
+            }
         }
         update_trigger(b, rt, now_ms);
         if (rt->in_flight) {

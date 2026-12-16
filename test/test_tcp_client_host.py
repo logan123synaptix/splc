@@ -246,6 +246,58 @@ static void scan_tests(void)
       CHECK("cyclic gated by trig_tag: off -> nothing", hook_calls == 0);
       T_TRIG = 1; now = 5; scan();
       CHECK("cyclic gated by trig_tag: on -> sends", hook_calls == 1); }
+
+    /* reconnect_delay_sec = 0 [CHỐT, App 16/12/2026]: no timer, connect only on a wake */
+    { blk_t x; good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[0] &= (uint16_t)~SPLC_TCP_CTRL_REG_MASK;
+      x[2] = 0; x[3] = 0; x[4] = 2; x[5] = 0xFFFF;                  /* Cyclic every 2 s, no trig tag, no registration / heartbeat */
+      world(x, b);
+      now = 0; scan();
+      CHECK("delay 0 cyclic, link down: the first tick wakes the host", splc_tcp_take_wake(0) && !splc_tcp_take_wake(0));
+      CHECK("... the tick is not sent, error pulse (tick failed)", hook_calls == 0 && T_ERR == 1);
+      scan(); CHECK("... the error pulse lasts one scan", T_ERR == 0);
+      now = 1999; scan();
+      CHECK("delay 0 cyclic: no wake 1 ms before the interval", !splc_tcp_take_wake(0) && T_ERR == 0);
+      now = 2000; scan();
+      CHECK("delay 0 cyclic: wake and error pulse again at the next tick", splc_tcp_take_wake(0) && T_ERR == 1);
+      scan();
+      splc_tcp_set_connected(0, true); now = 2001; scan();
+      CHECK("delay 0 cyclic: after the connect the next tick sends", hook_calls == 0 && !splc_tcp_take_wake(0));
+      now = 4000; scan();
+      CHECK("delay 0 cyclic, connected: sends at the tick, no wake", hook_calls == 1 && !splc_tcp_take_wake(0) && T_ERR == 0);
+      splc_tcp_complete(0, hook_req, true); scan();
+      splc_tcp_set_connected(0, false); now = 6000; scan();
+      CHECK("delay 0 cyclic: link lost again, the tick wakes", splc_tcp_take_wake(0) && T_ERR == 1);
+
+      good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[0] &= (uint16_t)~SPLC_TCP_CTRL_REG_MASK; x[2] = 0; x[3] = 0; x[4] = 1;  /* gated by trig tag 1 */
+      world(x, b); now = 0; T_TRIG = 0; scan(); now = 5000; scan();
+      CHECK("delay 0 cyclic gated off, link down: no wake, no error", !splc_tcp_take_wake(0) && T_ERR == 0);
+      T_TRIG = 1; now = 5001; scan();
+      CHECK("... trig tag on: the tick wakes", splc_tcp_take_wake(0) && T_ERR == 1);
+
+      good(x); x[2] = 5; x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[4] = 1; x[5] = 0xFFFF; world(x, b);       /* delay 5: unchanged */
+      now = 0; scan(); now = 3000; scan();
+      CHECK("delay 5 cyclic, link down: no wake, no error (the host has its timer)", !splc_tcp_take_wake(0) && T_ERR == 0); }
+
+    /* after a COMMIT / start with delay 0: one wake for Registration OnConnect or a heartbeat, none otherwise */
+    { blk_t x; uint8_t im[832];
+      good(x); x[2] = 0; world(x, b); scan();                         /* Event, registration + heartbeat 30 */
+      CHECK("delay 0, registration + heartbeat: one wake at start, no pulse", splc_tcp_take_wake(0) && !splc_tcp_take_wake(0) && T_ERR == 0);
+      scan(); scan(); now = 100000; scan();
+      CHECK("... a failed first connect is not retried by the scan", !splc_tcp_take_wake(0));
+      img(im, x, b); plc_tcp_client_import(im); scan();
+      CHECK("... a new COMMIT / import wakes once more", splc_tcp_take_wake(0) && !splc_tcp_take_wake(0));
+      good(x); x[2] = 0; x[3] = 0; x[0] &= (uint16_t)~SPLC_TCP_CTRL_REG_MASK; world(x, b); scan();
+      CHECK("delay 0, Event without registration / heartbeat: waits for the first Trig", !splc_tcp_take_wake(0));
+      edge();
+      CHECK("... the first Trig wakes the host", splc_tcp_take_wake(0));
+      good(x); x[2] = 0; x[3] = 0; world(x, b); scan();               /* registration only */
+      CHECK("delay 0, Registration OnConnect alone: wake at start", splc_tcp_take_wake(0));
+      good(x); x[2] = 0; x[0] &= (uint16_t)~SPLC_TCP_CTRL_REG_MASK; world(x, b); scan();   /* heartbeat only */
+      CHECK("delay 0, heartbeat alone: wake at start", splc_tcp_take_wake(0));
+      good(x); x[2] = 0; world(x, b); splc_tcp_set_connected(0, true); scan();
+      CHECK("delay 0, already connected: no wake at start", !splc_tcp_take_wake(0));
+      good(x); world(x, b); scan();                                  /* delay 5 */
+      CHECK("delay 5, registration + heartbeat: no wake at start (the host has its timer)", !splc_tcp_take_wake(0)); }
 }
 
 int main(void)

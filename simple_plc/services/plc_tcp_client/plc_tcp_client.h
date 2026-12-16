@@ -146,7 +146,7 @@ typedef struct {
     uint8_t  slot;
     bool     registration;                                      /* send registration_payload right after every connect */
     uint16_t remote_port;
-    uint16_t reconnect_delay_sec;                               /* [CHƯA XÁC MINH] 0 is taken as "no delay" */
+    uint16_t reconnect_delay_sec;                               /* 0 = no reconnect timer [CHỐT, App 16/12/2026]: connect only on a wake (splc_tcp_take_wake) */
     uint16_t heartbeat_interval_sec;                            /* 0 = no heartbeat */
     char     remote_host[SPLC_TCP_HOST_CHARS + 1];
     char     heartbeat_payload[SPLC_TCP_HEARTBEAT_CHARS + 1];   /* "" = no heartbeat */
@@ -163,8 +163,10 @@ uint32_t splc_tcp_generation(void);
 /* The link of the slot is open (true) or not (false). Written to conn_tag by the next scan. */
 void splc_tcp_set_connected(uint8_t slot, bool connected);
 
-/* true once after an Event trigger arrived while the slot was not connected: the host may skip the rest of
- * its reconnect_delay_sec ("reconnect on the reconnect delay OR on a new pulse"). */
+/* true once after a wake request while the slot is not connected: an Event trigger or a Cyclic tick that
+ * found the link down, or (reconnect_delay_sec 0 only) once after a COMMIT / start when the block has
+ * Registration OnConnect or a heartbeat. The host may skip the rest of its reconnect_delay_sec; with
+ * reconnect_delay_sec = 0 it connects ONLY on a wake and does one attempt per wake (no automatic retry). */
 bool splc_tcp_take_wake(uint8_t slot);
 
 /* Result of a send the host accepted. A req_id that is not the one in flight is ignored. */
