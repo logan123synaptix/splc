@@ -1321,6 +1321,9 @@ void splc_mqtt_set_default_device_name(const char *name)
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
 #endif
+#if SPLC_TCP_ENABLE
+#include "plc_tcp_client.h"
+#endif
 
 static uint16_t s_cs_status = SPLC_MQTT_COMMIT_STATUS_IDLE;
 static uint16_t s_cs_error  = SPLC_MQTT_COMMIT_ERR_NONE;
@@ -1339,6 +1342,9 @@ void plc_mqtt_commit_read(uint16_t offset, uint16_t quantity, uint16_t *register
 #if SPLC_MQTT_SUB_ENABLE
         case SPLC_MQTT_COMMIT_REG_ACTIVE_SUB: v = (uint16_t)plc_mqtt_sub_active_count(); break;
 #endif
+#if SPLC_TCP_ENABLE
+        case SPLC_MQTT_COMMIT_REG_ACTIVE_TCP: v = (uint16_t)plc_tcp_client_active_count(); break;
+#endif
         default: break;                       /* +0 (write-only) reads 0 */
         }
         registers_out[i] = v;
@@ -1350,6 +1356,9 @@ static void commit_discard_all(void)
     plc_mqtt_discard_draft();
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_discard_draft();
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_discard_draft();
 #endif
 }
 
@@ -1375,6 +1384,12 @@ plc_mqtt_write_result_t plc_mqtt_commit_write(uint16_t offset, uint16_t quantity
         err = plc_mqtt_sub_last_error();
     }
 #endif
+#if SPLC_TCP_ENABLE
+    if (ok && !plc_tcp_client_validate_draft()) {
+        ok  = false;
+        err = plc_tcp_client_last_error();
+    }
+#endif
     if (!ok) {
         commit_discard_all();
         s_cs_status = SPLC_MQTT_COMMIT_STATUS_ERROR;
@@ -1386,6 +1401,9 @@ plc_mqtt_write_result_t plc_mqtt_commit_write(uint16_t offset, uint16_t quantity
     plc_mqtt_commit_draft();
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_commit_draft();
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_commit_draft();
 #endif
     const bool flash_ok = (save == NULL) || save();
     s_cs_status = SPLC_MQTT_COMMIT_STATUS_SUCCESS;

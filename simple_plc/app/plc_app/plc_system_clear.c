@@ -29,6 +29,9 @@
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
 #endif
+#if SPLC_TCP_ENABLE
+#include "plc_tcp_client.h"
+#endif
 #if SPLC_PULSE_ENABLE
 #include "plc_pulse.h"
 #endif
@@ -79,6 +82,9 @@ static uint8_t         s_types_backup[PLC_TAGTYPE_FLASH_SIZE];
 #if SPLC_MQTT_SUB_ENABLE
 static uint8_t         s_sub_backup[PLC_MQTT_SUB_FLASH_SIZE];
 #endif
+#if SPLC_TCP_ENABLE
+static uint8_t         s_tcp_backup[PLC_TCP_FLASH_SIZE];
+#endif
 /* PULSE: cleared with the rules too, so a failed Flash save must be able to put it back. */
 #if SPLC_PULSE_ENABLE
 static uint8_t         s_pulse_backup[PLC_PULSE_FLASH_SIZE];
@@ -108,6 +114,9 @@ bool plc_clear_rules(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_export(s_sub_backup);    /* and the MQTT Subscribe blocks */
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_export(s_tcp_backup);  /* and the TCP Client blocks */
 #endif
 #if SPLC_PULSE_ENABLE
     plc_pulse_export(s_pulse_backup);             /* PULSE configuration */
@@ -142,6 +151,9 @@ bool plc_clear_rules(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_clear_all();  /* every block disabled, draft and queues dropped; BEFORE the save like the others */
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_clear_all(); /* both TCP blocks disabled, draft dropped; BEFORE the save like the others */
 #endif
 #if SPLC_PULSE_ENABLE
     plc_pulse_clear_all();     /* phase 2: every PULSE block empty, draft dropped; BEFORE the save like the others */
@@ -189,6 +201,9 @@ bool plc_clear_rules(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     (void)plc_mqtt_sub_import(s_sub_backup);    /* valid before, tag layout unchanged */
+#endif
+#if SPLC_TCP_ENABLE
+    (void)plc_tcp_client_import(s_tcp_backup);  /* valid before */
 #endif
 #if SPLC_PULSE_ENABLE
     (void)plc_pulse_import(s_pulse_backup);             /* valid before */
@@ -262,6 +277,9 @@ bool plc_factory_reset(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_clear_all();
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_clear_all();
 #endif
 #if SPLC_PULSE_ENABLE
     plc_pulse_clear_all();

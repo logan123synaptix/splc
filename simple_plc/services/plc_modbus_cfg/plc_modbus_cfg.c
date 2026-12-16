@@ -22,6 +22,9 @@
 #if SPLC_ZIGBEE_ENABLE
 #include "plc_zigbee.h"     /* Zigbee port block 0x1700..0x173F (SPLC_ZIGBEE_ENABLE=1 only) */
 #endif
+#if SPLC_TCP_ENABLE
+#include "plc_tcp_client.h"   /* TCP Client blocks 0x3C00..0x3D9F (SPLC_TCP_ENABLE=1 only) */
+#endif
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"    /* MQTT Subscribe blocks 0x3400..0x37FF (SPLC_MQTT_SUB_ENABLE=1 only) */
 #endif
@@ -1490,6 +1493,14 @@ static void write_expected_crc16(uint16_t address, uint16_t quantity, const uint
 typedef void (*read_block_fn)(uint16_t offset_or_addr, uint16_t quantity, uint16_t *registers_out);
 typedef void (*write_multi_fn)(uint16_t address, uint16_t quantity, const uint16_t *registers);
 
+#if SPLC_TCP_ENABLE
+/* The table guarantees the request lies inside 0x3C00..0x3D9F, so plc_tcp_client_read() cannot refuse it. */
+static void read_tcp_blocks(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
+{
+    (void)plc_tcp_client_read(offset, quantity, registers_out);
+}
+#endif
+
 typedef struct {
     uint16_t        start_addr;
     uint16_t        end_addr;   /* Inclusive */
@@ -1525,11 +1536,14 @@ static const modbus_block_t s_blocks[] = {
     { 0x2000, 0x33FF, true,  plc_mqtt_telemetry_read,     NULL },   /* outbound slots 0..15, 16 x 320; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
     { 0x3800, 0x385F, true,  plc_mqtt_broker_read,        NULL },   /* 0x3854..0x385F read-only status; FC16 writes handled in cb_write_multiple_registers */
     { 0x3860, 0x387F, true,  plc_mqtt_will_read,          NULL },   /* Last Will; RUNNING config; FC16/FC06 writes go to the draft in cb_write_multiple_registers */
-    { 0x38E0, 0x38E5, true,  plc_mqtt_commit_read,        NULL },   /* MQTT commit + status; FC16/FC06 write of +0 handled in cb_write_multiple_registers */
+    { 0x38E0, (uint16_t)(PLC_MQTT_COMMIT_BASE + PLC_MQTT_COMMIT_REGS - 1U), true,  plc_mqtt_commit_read,        NULL },   /* MQTT commit + status, 0x38E0..0x38E5 (0x38E6 = active TCP blocks with SPLC_TCP_ENABLE); FC16/FC06 write of +0 handled in cb_write_multiple_registers */
     { 0x3900, 0x3BFF, true,  plc_mqtt_headers_read,       NULL },   /* HTTP Custom Headers, 16 x 48; RUNNING; FC16/FC06 writes go to the draft */
 #endif
 #if SPLC_MQTT_TLS_CERT_ENABLE
     { 0x3880, 0x38C6, true,  plc_mqtt_tls_read,           NULL },   /* TLS certificate: chunk + ack/status/commit/mask + 3 CRC-16; FC16/FC06 writes (0x3880..0x38C3 only) handled in cb_write_multiple_registers */
+#endif
+#if SPLC_TCP_ENABLE
+    { 0x3C00, 0x3D9F, true,  read_tcp_blocks,             NULL },   /* TCP Client blocks 0..1, 2 x 208; RUNNING blocks; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     { 0x3400, 0x37FF, true,  plc_mqtt_sub_read,           NULL },   /* subscribe blocks 0..7, 8 x 128; RUNNING blocks; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
@@ -1569,7 +1583,12 @@ _Static_assert(PLC_MQTT_TELEMETRY_BASE == 0x2000U && PLC_MQTT_TELEMETRY_BASE + P
 _Static_assert(PLC_MQTT_BROKER_BASE == 0x3800U && PLC_MQTT_BROKER_BASE + PLC_MQTT_BROKER_REGS - 1U == 0x385FU, "broker window = 0x3800..0x385F");
 _Static_assert(PLC_MQTT_WILL_BASE == 0x3860U && PLC_MQTT_WILL_BASE + PLC_MQTT_WILL_REGS - 1U == 0x387FU, "Will window = 0x3860..0x387F");
 _Static_assert(PLC_MQTT_HEADERS_BASE == 0x3900U && PLC_MQTT_HEADERS_BASE + PLC_MQTT_HEADERS_REGS - 1U == 0x3BFFU, "Headers window = 0x3900..0x3BFF");
+#if SPLC_TCP_ENABLE
+_Static_assert(PLC_MQTT_COMMIT_BASE == 0x38E0U && PLC_MQTT_COMMIT_BASE + PLC_MQTT_COMMIT_REGS - 1U == 0x38E6U, "commit window = 0x38E0..0x38E6 with TCP");
+_Static_assert(PLC_TCP_BASE == 0x3C00U && PLC_TCP_BASE + PLC_TCP_REGS - 1U == 0x3D9FU, "TCP window = 0x3C00..0x3D9F");
+#else
 _Static_assert(PLC_MQTT_COMMIT_BASE == 0x38E0U && PLC_MQTT_COMMIT_BASE + PLC_MQTT_COMMIT_REGS - 1U == 0x38E5U, "commit window = 0x38E0..0x38E5");
+#endif
 #endif
 #if SPLC_MQTT_SUB_ENABLE
 _Static_assert(PLC_MQTT_SUB_BASE == 0x3400U && PLC_MQTT_SUB_BASE + PLC_MQTT_SUB_REGS - 1U == 0x37FFU, "subscribe window = 0x3400..0x37FF");
@@ -1760,8 +1779,8 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
                 == PLC_MQTT_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
     }
     /*
-     * MQTT commit 0x38E0..0x38E5: writing 0xA5A5 to +0 checks and applies the publish, subscribe, broker and
-     * Will drafts together and saves the Flash record. +1..+5 are read-only and a request of more than one
+     * MQTT commit 0x38E0..0x38E5 (0x38E6 too with SPLC_TCP_ENABLE): writing 0xA5A5 to +0 checks and applies the
+     * publish, subscribe, TCP, broker and Will drafts together and saves the Flash record. +1..+6 are read-only and a request of more than one
      * register is 0x02; any value other than 0xA5A5 is 0x03 and changes nothing.
      */
     if (address >= PLC_MQTT_COMMIT_BASE &&
@@ -1817,6 +1836,18 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
         case PLC_MQTT_TLS_WRITE_VALUE: return NMBS_EXCEPTION_ILLEGAL_DATA_VALUE;
         default:                       return NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
         }
+    }
+#endif
+
+#if SPLC_TCP_ENABLE
+    /*
+     * TCP Client blocks (plc_tcp_client.h): writes go to the draft and are checked at the MQTT COMMIT
+     * (0x38E0), so a write inside the area always ACKs; only a request that runs past 0x3D9F is
+     * rejected (0x02).
+     */
+    if (address >= PLC_TCP_BASE && address < PLC_TCP_BASE + PLC_TCP_REGS) {
+        return (plc_tcp_client_write((uint16_t)(address - PLC_TCP_BASE), quantity, registers)
+                == PLC_TCP_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
     }
 #endif
 

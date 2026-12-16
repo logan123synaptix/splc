@@ -224,8 +224,9 @@ void plc_mqtt_device_name(char out[PLC_MQTT_DEVICE_NAME_MAX + 1U]);
 /* Why the last plc_mqtt_validate_draft() refused (SPLC_MQTT_COMMIT_ERR_*, 0 = it did not). */
 uint8_t plc_mqtt_last_error(void);
 
-/* MQTT Commit & Status Control, 0x38E0..0x38E5 (6 registers): the commit of ALL the MQTT configuration
- * (publish, subscribe, broker, Will). The rule COMMIT 0xA000 no longer touches any of it.
+/* MQTT Commit & Status Control, 0x38E0..0x38E5 (6 registers; 0x38E6 too in a build with SPLC_TCP_ENABLE = 1): the
+ * commit of ALL the MQTT configuration (publish, subscribe, broker, Will) and of the TCP Client blocks.
+ * The rule COMMIT 0xA000 no longer touches any of it. +6 (TCP build only) = active TCP blocks, read-only.
  *   +0 write 0xA5A5 = commit (reads 0)   +1 status   +2 error code   +3 active pub   +4 active sub   +5 active HTTP
  * A commit checks publish + broker + Will, then subscribe; if any fails NOTHING is applied and all the
  * drafts are dropped. On success the drafts become running and `save` (plc_rule_flash_save) is called;
@@ -233,7 +234,11 @@ uint8_t plc_mqtt_last_error(void);
  * Write: only +0, quantity 1 (BAD_ADDRESS otherwise: +1..+5 are read-only); a value other than 0xA5A5
  * is PLC_MQTT_WRITE_VALUE and changes nothing. `save` may be NULL. */
 #define PLC_MQTT_COMMIT_BASE   ((unsigned)SPLC_MODBUS_REG_MQTT_COMMIT_BASE)   /* 0x38E0 */
+#if SPLC_TCP_ENABLE
+#define PLC_MQTT_COMMIT_REGS   ((unsigned)SPLC_MQTT_COMMIT_REGS_TCP)          /* 7: +6 = active TCP blocks (RO) */
+#else
 #define PLC_MQTT_COMMIT_REGS   ((unsigned)SPLC_MQTT_COMMIT_REGS)              /* 6 */
+#endif
 void plc_mqtt_commit_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 plc_mqtt_write_result_t plc_mqtt_commit_write(uint16_t offset, uint16_t quantity, const uint16_t *registers,
                                               bool (*save)(void));

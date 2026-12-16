@@ -25,6 +25,9 @@
 #if SPLC_MQTT_SUB_ENABLE
 #include "plc_mqtt_sub.h"
 #endif
+#if SPLC_TCP_ENABLE
+#include "plc_tcp_client.h"
+#endif
 #if SPLC_PULSE_ENABLE
 #include "plc_pulse.h"
 #endif
@@ -96,6 +99,9 @@ void plc_engine_init(void)
 #endif
 #if SPLC_MQTT_SUB_ENABLE
     plc_mqtt_sub_init();   /* before plc_rule_flash_load(): the Flash record will fill it (decision 47) */
+#endif
+#if SPLC_TCP_ENABLE
+    plc_tcp_client_init(); /* before plc_rule_flash_load(): the Config record (section 0x0400) will fill it */
 #endif
 #if SPLC_PULSE_ENABLE
     plc_pulse_init();      /* before plc_rule_flash_load(): the Flash record (EXT section) will fill it (phase 2) */
@@ -208,6 +214,9 @@ static void scan_cycle(uint32_t now_ms)
     if (!suspended) {
         plc_mqtt_scan(now_ms);
         plc_http_scan(now_ms);
+#if SPLC_TCP_ENABLE
+        plc_tcp_client_scan(now_ms);   /* TCP Client: trigger, payload, tags (plc_tcp_client.h) */
+#endif
     }
 #endif
 #if SPLC_MBM_ENABLE

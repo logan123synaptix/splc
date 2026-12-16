@@ -3,6 +3,7 @@
 and its place in the Config record (section bit 0x0400). No ARM toolchain, needs gcc.
 
 Part 1  the module alone (stubs: plc_tag.h gives MAX_TAGS, splc_log.h).
+Part 3  draft / COMMIT path of plc_tcp_client.c and its place in plc_mqtt_commit_write() (window 0x38E0..0x38E6).
 Part 2  plc_config_flash.c with fake Flash and fake sibling modules and the REAL plc_tcp_client.c:
         build A (SPLC_TCP_ENABLE=1) saves a Config record and dumps the fake Flash to a file;
         build B (SPLC_TCP_ENABLE=0) loads that record and must step over the TCP section.
@@ -15,11 +16,15 @@ SVC = os.path.join(LIB, "services")
 INC = [os.path.join(ROOT, p) for p in (
     "splc_config", "simple_plc/app", "simple_plc/config",
     "simple_plc/platforms/stm32/stm32h5/flash_define", "simple_plc/docs/firmware",
-    "simple_plc/services/plc_config_flash", "simple_plc/services/plc_tcp_client", "simple_plc/services/plc_mqtt")]
+    "simple_plc/services/plc_config_flash", "simple_plc/services/plc_tcp_client", "simple_plc/services/plc_mqtt",
+    "simple_plc/utils/mqtt_fmt")]
+FMT = os.path.join(LIB, "utils", "mqtt_fmt", "splc_mqtt_fmt.c")
 LOGS = "".join("#define log_%s(t,...) ((void)(t))\n" % n for n in ("debug", "info", "warn", "error"))
 
 COMMON_C = r"""
 #include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
 #include <string.h>
 static int fail_count;
 #define CHECK(n, c) do { int ok_ = (c); printf("  %s  %s\n", ok_ ? "PASS" : "FAIL", n); fail_count += !ok_; } while (0)
@@ -28,6 +33,7 @@ static int fail_count;
 UNIT_C = COMMON_C + r"""
 #include "plc_tcp_client.h"
 #include "splc_mqtt_wire.h"
+@ENV@
 
 typedef uint16_t blk_t[SPLC_TCP_BLOCK_REGS];
 static void put_str(uint16_t *r, unsigned regs, const char *s)
@@ -50,6 +56,12 @@ static void img(uint8_t *o, blk_t a, blk_t b)
 {
     for (int k = 0; k < 2; k++) for (int r = 0; r < 208; r++) { uint16_t v = k ? b[r] : a[r]; *o++ = v >> 8; *o++ = (uint8_t)v; }
 }
+static int wr_str(unsigned blk, unsigned off, unsigned regs, const char *str)
+{
+    uint16_t t[128]; put_str(t, regs, str);
+    return plc_tcp_client_write((uint16_t)(blk * 208 + off), (uint16_t)regs, t);
+}
+static int wr_reg(unsigned o, unsigned v) { uint16_t x = (uint16_t)v; return plc_tcp_client_write((uint16_t)o, 1, &x); }
 static int rejects(const char *name, blk_t b0, blk_t b1, int code)
 {
     static uint8_t before[832], now[832], in[832];
@@ -60,6 +72,183 @@ static int rejects(const char *name, blk_t b0, blk_t b1, int code)
     r = r && memcmp(before, now, 832) == 0;           /* nothing applied */
     printf("  %s  %s (code %d)\n", r ? "PASS" : "FAIL", name, code); fail_count += !r;
     return r;
+}
+
+
+/* ---------------- step 3b: scan and host API ---------------- */
+static int      hook_rc, hook_calls;
+static uint8_t  hook_slot;
+static uint16_t hook_req;
+static char     hook_data[300];
+static size_t   hook_len;
+static int hook(const splc_tcp_send_t *r, void *ctx)
+{
+    (void)ctx;
+    hook_calls++; hook_slot = r->slot; hook_req = r->req_id; hook_len = r->len;
+    memcpy(hook_data, r->data, r->len); hook_data[r->len] = 0;
+    return hook_rc;
+}
+static uint32_t now;
+static void scan(void) { plc_tcp_client_scan(now); }
+static void world(blk_t a, blk_t b)           /* clean tags, config loaded, host registered, link down */
+{
+    uint8_t im[832];
+    memset(g_tag, 0, sizeof g_tag);
+    plc_tcp_client_init();
+    img(im, a, b);
+    if (!plc_tcp_client_import(im)) { printf("  FAIL  scan setup import (code %d)\n", plc_tcp_client_last_error()); fail_count++; }
+    hook_rc = 0; hook_calls = 0; now = 0; hook_req = 0; hook_data[0] = 0;
+    splc_tcp_register(hook, NULL);
+}
+#define T_TRIG g_tag[1]
+#define T_CONN g_tag[2]
+#define T_BUSY g_tag[3]
+#define T_DONE g_tag[4]
+#define T_ERR  g_tag[5]
+static void edge(void) { T_TRIG = 0; scan(); T_TRIG = 1; scan(); }
+
+static void scan_tests(void)
+{
+    blk_t a, b;
+    splc_tcp_config_t cfg;
+    good(a); off(b);
+    { uint8_t im[832]; plc_tcp_client_init(); img(im, a, b); plc_tcp_client_import(im);   /* no host registered yet */
+      memset(g_tag, 0, sizeof g_tag); g_tag[2] = 9; g_tag[1] = 1; scan(); now = 5; g_tag[1] = 0; scan(); g_tag[1] = 1; scan();
+      CHECK("no host registered: the scan writes nothing", g_tag[2] == 9 && g_tag[3] == 0 && g_tag[5] == 0); }
+    CHECK("register(NULL) refused", !splc_tcp_register(NULL, NULL));
+
+    world(a, b);
+    CHECK("get(0): config of the active slot", splc_tcp_get(0, &cfg) && cfg.slot == 0 && cfg.remote_port == 5000 &&
+          cfg.reconnect_delay_sec == 5 && cfg.heartbeat_interval_sec == 30 && cfg.registration &&
+          !strcmp(cfg.remote_host, "10.0.0.1") && !strcmp(cfg.heartbeat_payload, "PING\r\n") && !strcmp(cfg.registration_payload, "HELLO"));
+    CHECK("get(1): disabled slot, get(2), get(NULL) refused", !splc_tcp_get(1, &cfg) && !splc_tcp_get(2, &cfg) && !splc_tcp_get(0, NULL));
+    { uint32_t g = splc_tcp_generation(); uint8_t im[832]; img(im, a, b); plc_tcp_client_import(im);
+      CHECK("generation moves on import", splc_tcp_generation() != g);
+      g = splc_tcp_generation(); plc_tcp_client_clear_all();
+      CHECK("generation moves on clear", splc_tcp_generation() != g);
+      CHECK("cleared slot is not active", !splc_tcp_get(0, &cfg));
+      g = splc_tcp_generation(); wr_reg(1, 5000); plc_tcp_client_discard_draft();
+      CHECK("generation does not move on a discarded draft", splc_tcp_generation() == g);
+      plc_tcp_client_import(im);                      /* block 0 running again */
+      g = splc_tcp_generation(); wr_reg(1, 5001);
+      CHECK("draft pending: generation still the same", splc_tcp_generation() == g);
+      plc_tcp_client_validate_draft(); plc_tcp_client_commit_draft();
+      CHECK("generation moves on COMMIT of a draft", splc_tcp_generation() != g);
+      g = splc_tcp_generation(); plc_tcp_client_commit_draft();
+      CHECK("an empty COMMIT does not move it", splc_tcp_generation() == g); }
+
+    /* the active-slot rule [ĐỀ XUẤT]: enabled AND k < Active Count */
+    { blk_t x, y; good(x); good(y); world(x, y);
+      CHECK("both enabled: both active", splc_tcp_get(0, &cfg) && splc_tcp_get(1, &cfg) && cfg.slot == 1);
+      off(x); world(x, y);
+      CHECK("only block 1 enabled: Active Count 1, slot 1 NOT active (proposed rule)", !splc_tcp_get(0, &cfg) && !splc_tcp_get(1, &cfg)); }
+
+    /* conn tag */
+    world(a, b);
+    scan();
+    CHECK("conn tag written once at activation (0)", T_CONN == 0);
+    T_CONN = 9; scan();
+    CHECK("not rewritten while unchanged", T_CONN == 9);
+    splc_tcp_set_connected(0, true); scan();
+    CHECK("connected: conn tag 1", T_CONN == 1);
+    splc_tcp_set_connected(0, false); scan();
+    CHECK("disconnected: conn tag 0", T_CONN == 0);
+
+    /* Event */
+    world(a, b); splc_tcp_set_connected(0, true); scan();
+    g_tag[10] = 7; g_tag[11] = -3;
+    scan(); T_TRIG = 1; scan();
+    CHECK("event: rising edge sends once", hook_calls == 1 && hook_slot == 0 && hook_req != 0 && !strcmp(hook_data, "7,-3\r\n") && hook_len == 6);
+    CHECK("busy tag 1 while in flight", T_BUSY == 1);
+    scan(); CHECK("level held high: no second send", hook_calls == 1);
+    edge();
+    CHECK("a trigger while busy is dropped", hook_calls == 1 && T_BUSY == 1);
+    { uint16_t r = hook_req; splc_tcp_complete(0, (uint16_t)(r + 1), true); scan();
+      CHECK("complete with a wrong req_id is ignored", T_BUSY == 1 && T_DONE == 0);
+      splc_tcp_complete(1, r, true); scan();
+      CHECK("complete for another slot is ignored", T_BUSY == 1);
+      splc_tcp_complete(0, r, true); scan();
+      CHECK("complete ok: busy 0, done pulse 1", T_BUSY == 0 && T_DONE == 1 && T_ERR == 0);
+      scan(); CHECK("done pulse lasts one scan", T_DONE == 0); }
+    edge();
+    CHECK("next trigger sends again, req_id changed", hook_calls == 2 && T_BUSY == 1);
+    splc_tcp_complete(0, hook_req, false); scan();
+    CHECK("complete failed: busy 0, error pulse 1", T_BUSY == 0 && T_ERR == 1 && T_DONE == 0);
+    scan(); CHECK("error pulse lasts one scan", T_ERR == 0);
+    splc_tcp_complete(0, hook_req, true); scan();
+    CHECK("a second complete of the same send changes nothing", T_DONE == 0 && T_BUSY == 0);
+
+    /* link down on an Event */
+    splc_tcp_set_connected(0, false); scan();
+    edge();
+    CHECK("event with the link down: not sent, error pulse", hook_calls == 2 && T_ERR == 1);
+    CHECK("... and the host is woken once", splc_tcp_take_wake(0) && !splc_tcp_take_wake(0));
+    scan();
+
+    /* the host refuses */
+    world(a, b); splc_tcp_set_connected(0, true); scan();
+    hook_rc = -1; edge();
+    CHECK("host refuses (-1): busy never set, error pulse", hook_calls == 1 && T_BUSY == 0 && T_ERR == 1);
+    hook_rc = 0; scan(); edge();
+    CHECK("the next trigger tries again", hook_calls == 2 && T_BUSY == 1);
+
+    /* host never answers */
+    now = PLC_TCP_BACKSTOP_SEC * 1000 - 1; scan();          /* the send above was accepted at now = 0 */
+    CHECK("backstop: still busy 1 ms before the limit", T_BUSY == 1);
+    now += 1; scan();
+    CHECK("backstop: ended as a failure at the limit", T_BUSY == 0 && T_ERR == 1);
+
+    /* empty template */
+    { blk_t x; good(x); memset(&x[80], 0, 256); world(x, b); splc_tcp_set_connected(0, true); scan(); edge();
+      CHECK("empty template: nothing sent, error pulse", hook_calls == 0 && T_ERR == 1); }
+
+    /* config changed under a flight */
+    world(a, b); splc_tcp_set_connected(0, true); scan(); edge();
+    CHECK("in flight", T_BUSY == 1);
+    { blk_t x; uint8_t im[832]; good(x); x[1] = 6000; img(im, x, b); plc_tcp_client_import(im); }
+    CHECK("config replaced: busy tag dropped at once", T_BUSY == 0);
+    T_CONN = 9;                                   /* something else wrote the conn tag */
+    splc_tcp_complete(0, hook_req, true); scan();
+    CHECK("late result of a replaced config: no done pulse", T_DONE == 0 && T_ERR == 0);
+    scan();
+    CHECK("conn tag rewritten after the change", T_CONN == 1);
+
+    /* Cyclic */
+    { blk_t x; good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[4] = 2; x[5] = 0xFFFF;       /* every 2 s, no trigger tag */
+      world(x, b);
+      scan();
+      CHECK("cyclic, link down: nothing sent, no error pulse", hook_calls == 0 && T_ERR == 0);
+      splc_tcp_set_connected(0, true); now = 100; scan();
+      CHECK("cyclic: first send right after the connect", hook_calls == 1);
+      splc_tcp_complete(0, hook_req, true); now = 2099; scan();
+      CHECK("cyclic: nothing 1 ms before the interval", hook_calls == 1);
+      now = 2100; scan();
+      CHECK("cyclic: sends at the interval", hook_calls == 2);
+      /* not completed: the tick at 4100 is dropped, not queued */
+      now = 4100; scan();
+      CHECK("cyclic: a tick while busy is dropped", hook_calls == 2);
+      splc_tcp_complete(0, hook_req, true); now = 4101; scan();
+      CHECK("... and not queued", hook_calls == 2);
+      now = 6100; scan();
+      CHECK("cyclic: the next tick still comes", hook_calls == 3);
+      splc_tcp_complete(0, hook_req, true); scan();
+      splc_tcp_set_connected(0, false); now = 9000; scan(); now = 9001; scan();
+      CHECK("cyclic: link down stops it", hook_calls == 3);
+      splc_tcp_set_connected(0, true); now = 9002; scan();
+      CHECK("cyclic: first send at once after the reconnect", hook_calls == 4);
+
+      good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[4] = 0; x[5] = 0xFFFF; world(x, b);
+      splc_tcp_set_connected(0, true); now = 10; scan(); splc_tcp_complete(0, hook_req, true);
+      now = 500; scan();
+      CHECK("interval 0 is floored to 1 s", hook_calls == 1);
+      now = 1010; scan();
+      CHECK("... and sends after 1 s", hook_calls == 2);
+
+      good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[4] = 1; world(x, b);       /* trigger tag 1 gates it */
+      splc_tcp_set_connected(0, true); now = 0; T_TRIG = 0; scan();
+      CHECK("cyclic gated by trig_tag: off -> nothing", hook_calls == 0);
+      T_TRIG = 1; now = 5; scan();
+      CHECK("cyclic gated by trig_tag: on -> sends", hook_calls == 1); }
 }
 
 int main(void)
@@ -128,6 +317,160 @@ int main(void)
     plc_tcp_client_read(0, 416, rd);
     CHECK("init after use clears everything", rd[1] == 0 && rd[20] == 0 && plc_tcp_client_last_error() == 0);
 
+    /* ---------------- step 3: draft / COMMIT / validation ---------------- */
+    plc_tcp_client_init();
+    CHECK("boot: active count 0", plc_tcp_client_active_count() == 0);
+    good(a);
+    CHECK("write 208 registers into the draft", plc_tcp_client_write(0, 208, a) == PLC_TCP_WRITE_OK);
+    plc_tcp_client_read(1, 1, rd);
+    CHECK("draft does not touch the running block", rd[0] == 0 && plc_tcp_client_active_count() == 0);
+    CHECK("validate ok", plc_tcp_client_validate_draft() && plc_tcp_client_last_error() == 0);
+    plc_tcp_client_commit_draft();
+    plc_tcp_client_read(1, 1, rd);
+    CHECK("commit: block 0 running, active count 1", rd[0] == 5000 && plc_tcp_client_active_count() == 1);
+    { uint16_t v = 6000; plc_tcp_client_write(209, 1, &v); }
+    CHECK("FC06 into a disabled block 1 validates", plc_tcp_client_validate_draft());
+    plc_tcp_client_commit_draft();
+    plc_tcp_client_read(209, 1, rd);
+    CHECK("block 1 changed, active count still 1", rd[0] == 6000 && plc_tcp_client_active_count() == 1);
+    { uint16_t v = 9999; plc_tcp_client_write(1, 1, &v); }
+    CHECK("partial write validates", plc_tcp_client_validate_draft());
+    plc_tcp_client_commit_draft();
+    plc_tcp_client_read(1, 1, rd); { uint16_t t5, t80; plc_tcp_client_read(5, 1, &t5); plc_tcp_client_read(80, 1, &t80);
+    CHECK("partial write keeps the rest of the block", rd[0] == 9999 && t5 == 1 && t80 == (('{' << 8) | 'v')); }
+    CHECK("write past register 415 refused", plc_tcp_client_write(415, 2, rd) == PLC_TCP_WRITE_BAD_ADDRESS && plc_tcp_client_write(416, 1, rd) == PLC_TCP_WRITE_BAD_ADDRESS);
+    CHECK("write at 415 accepted", plc_tcp_client_write(415, 1, rd) == PLC_TCP_WRITE_OK);
+    plc_tcp_client_discard_draft();
+    #define WR_STR(blk, off, regs, str) wr_str((blk), (off), (regs), (str))
+    #define WR_REG(o, v) wr_reg((o), (v))
+    #define VCODE() (plc_tcp_client_validate_draft() ? 0 : plc_tcp_client_last_error())
+    #define EXPECT(name, setup, code) do { setup; int c_ = VCODE(); plc_tcp_client_discard_draft(); int ok_ = (c_ == (code)); \
+        printf("  %s  %s (code %d)\n", ok_ ? "PASS" : "FAIL", name, c_); fail_count += !ok_; } while (0)
+    static char big[300];
+    plc_tcp_client_read(1, 1, rd);
+    EXPECT("draft with a bad port is refused (6)", WR_REG(1, 0), 6);
+    plc_tcp_client_read(1, 1, rd);
+    CHECK("refused draft leaves the running block alone", rd[0] == 9999);
+    EXPECT("reserved register written into the draft (5)", WR_REG(19, 1), 5);
+    EXPECT("reserved wins over a field error", (WR_REG(19, 1), WR_REG(1, 0)), 5);
+    EXPECT("field rule wins over the host rule", (WR_REG(1, 0), WR_STR(0, 20, 32, "")), 6);
+    EXPECT("remote_host empty (1)", WR_STR(0, 20, 32, ""), 1);
+    EXPECT("remote_host with a space (8)", WR_STR(0, 20, 32, "bad host"), 8);
+    EXPECT("remote_host starting with '-' (8)", WR_STR(0, 20, 32, "-a"), 8);
+    EXPECT("remote_host starting with '.' (8)", WR_STR(0, 20, 32, ".a"), 8);
+    EXPECT("remote_host with '..' (8)", WR_STR(0, 20, 32, "a..b"), 8);
+    EXPECT("remote_host ending with '.' (8)", WR_STR(0, 20, 32, "a."), 8);
+    EXPECT("remote_host ending with '-' (8)", WR_STR(0, 20, 32, "a-"), 8);
+    EXPECT("remote_host with '/' (8)", WR_STR(0, 20, 32, "http://a"), 8);
+    EXPECT("remote_host with ':' (8)", WR_STR(0, 20, 32, "a:80"), 8);
+    EXPECT("remote_host host name accepted", WR_STR(0, 20, 32, "plc_1.example-2.com"), 0);
+    EXPECT("remote_host IPv4 accepted", WR_STR(0, 20, 32, "192.168.1.10"), 0);
+    memset(big, 'a', 63); big[63] = 0;
+    EXPECT("remote_host 63 characters accepted", WR_STR(0, 20, 32, big), 0);
+    EXPECT("template {unit} refused (3)", WR_STR(0, 80, 128, "{unit}"), 3);
+    EXPECT("template {val3} with tag_count 2 refused (3)", WR_STR(0, 80, 128, "{val3}"), 3);
+    EXPECT("template {val1 unbalanced refused (3)", WR_STR(0, 80, 128, "x{val1"), 3);
+    EXPECT("template {ts}{device}{vals}{val2:2} accepted", WR_STR(0, 80, 128, "{ts}{device}{vals}{val2:2}"), 0);
+    EXPECT("empty template accepted", WR_STR(0, 80, 128, ""), 0);
+    big[0] = 0; for (int i = 0; i < 21; i++) strcat(big, "{val1}");
+    EXPECT("21 x {val1} (252 B worst case) accepted", WR_STR(0, 80, 128, big), 0);
+    strcat(big, "abc");
+    EXPECT("worst case 255 B accepted", WR_STR(0, 80, 128, big), 0);
+    strcat(big, "d");
+    EXPECT("worst case 256 B refused (4)", WR_STR(0, 80, 128, big), 4);
+    big[0] = 0; for (int i = 0; i < 40; i++) strcat(big, "{val1}");
+    EXPECT("40 x {val1} refused (4)", WR_STR(0, 80, 128, big), 4);
+    EXPECT("block 1: template {unit} refused (3)", (WR_REG(208 + 0, 0x0021), WR_REG(208 + 1, 1), WR_REG(208 + 11, 0xFFFF), WR_REG(208 + 12, 0xFFFF), WR_REG(208 + 13, 0xFFFF), WR_REG(208 + 14, 0xFFFF), WR_REG(208 + 15, 0xFFFF), WR_REG(208 + 16, 0xFFFF), WR_REG(208 + 17, 0xFFFF), WR_REG(208 + 18, 0xFFFF), WR_STR(1, 20, 32, "h"), WR_STR(1, 80, 128, "{unit}")), 3);
+    EXPECT("block 1 enabled and fine accepted", (WR_REG(208 + 0, 0x0021), WR_REG(208 + 1, 1), WR_REG(208 + 10, 0), WR_REG(208 + 11, 0xFFFF), WR_REG(208 + 12, 0xFFFF), WR_REG(208 + 13, 0xFFFF), WR_REG(208 + 14, 0xFFFF), WR_REG(208 + 15, 0xFFFF), WR_REG(208 + 16, 0xFFFF), WR_REG(208 + 17, 0xFFFF), WR_REG(208 + 18, 0xFFFF), WR_STR(1, 20, 32, "h")), 0);
+    EXPECT("disabled block: host and template are not checked", (WR_REG(0, 0), WR_STR(0, 20, 32, ""), WR_STR(0, 80, 128, "{unit}")), 0);
+
+    /* a bad block 1 refuses the whole draft even though block 0 is fine, and nothing is applied */
+    WR_REG(1, 4321); WR_REG(208 + 0, 0x0021); WR_REG(208 + 1, 0);
+    CHECK("block 0 fine + block 1 bad: refused", !plc_tcp_client_validate_draft() && plc_tcp_client_last_error() == 6);
+    plc_tcp_client_discard_draft();
+    plc_tcp_client_read(1, 1, rd);
+    CHECK("... and the running port is still 9999", rd[0] == 9999);
+    WR_REG(1, 1234);                               /* a pending draft of block 0 ... */
+    plc_tcp_client_clear_all();                    /* ... must not survive CLEAR_RULES / FACTORY_RESET */
+    plc_tcp_client_commit_draft();
+    plc_tcp_client_read(0, 416, rd);
+    CHECK("clear_all: every register 0, active count 0, pending draft dropped", ({ int z = 1; for (int i = 0; i < 416; i++) z &= rd[i] == 0; z; }) && plc_tcp_client_active_count() == 0);
+    good(a); off(b); img(in, a, b); plc_tcp_client_import(in);
+    plc_tcp_client_write(1, 1, &(uint16_t){ 1 });
+    plc_tcp_client_import(in);
+    CHECK("import drops a pending draft", plc_tcp_client_validate_draft() && ({ plc_tcp_client_commit_draft(); plc_tcp_client_read(1, 1, rd); rd[0] == 5000; }));
+    good(a); a[20] = 0; off(b); img(in, a, b);
+    CHECK("import applies the host rule too (empty host refused, code 1)", !plc_tcp_client_import(in) && plc_tcp_client_last_error() == 1);
+    good(a); put_str(&a[80], 128, "{unit}"); img(in, a, b);
+    CHECK("import applies the template rule too ({unit}, code 3)", !plc_tcp_client_import(in) && plc_tcp_client_last_error() == 3);
+    scan_tests();
+
+    printf("\nTOTAL FAIL = %d\n", fail_count);
+    return fail_count != 0;
+}
+"""
+
+# what plc_tcp_client.c calls outside itself (the real ones: plc_tag.c, plc_rtc.c, plc_mqtt.c, plc_tagtype.c)
+ENV_C = r"""
+static int32_t g_tag[256];
+int32_t tag_read(uint16_t i) { return g_tag[i]; }
+void tag_write(uint16_t i, int32_t v) { g_tag[i] = v; }
+bool plc_rtc_get_epoch(uint32_t *e) { *e = 1700000000u; return true; }
+void plc_mqtt_device_name(char out[33]) { strcpy(out, "dev1"); }
+#if SPLC_REAL_ENABLE
+#include "plc_tagtype.h"
+plc_tagtype_t plc_tagtype_get(uint16_t i) { (void)i; return PLC_TAGTYPE_INT; }
+#endif
+"""
+
+MQTT_C = COMMON_C + r"""
+#include "plc_mqtt.h"
+#include "plc_tcp_client.h"
+#include "plc_rtc.h"
+#include "plc_tagtype.h"
+void tag_write(uint16_t i, int32_t v) { (void)i; (void)v; }
+int32_t tag_read(uint16_t i) { (void)i; return 0; }
+plc_tagtype_t plc_tagtype_get(uint16_t i) { (void)i; return (plc_tagtype_t)0; }
+bool plc_rtc_get_epoch(uint32_t *e) { (void)e; return false; }
+static int saves;
+static bool save(void) { saves++; return true; }
+static uint16_t cr(unsigned o) { uint16_t v; plc_mqtt_commit_read((uint16_t)o, 1, &v); return v; }
+static int commit(void) { uint16_t m = 0xA5A5; return plc_mqtt_commit_write(0, 1, &m, save); }
+static void wblk(uint16_t port, const char *host, int enable)
+{
+    uint16_t b[208]; memset(b, 0, sizeof b);
+    b[0] = enable ? 0x0021 : 0; b[1] = port;
+    for (int i = 11; i < 19; i++) b[i] = 0xFFFF;
+    for (size_t i = 0; host[i]; i++) { if (i & 1U) b[20 + i / 2] |= (uint8_t)host[i]; else b[20 + i / 2] = (uint16_t)((uint8_t)host[i] << 8); }
+    plc_tcp_client_write(0, 208, b);
+}
+int main(void)
+{
+    plc_tcp_client_init();
+    CHECK("commit window is 7 registers (0x38E0..0x38E6) with TCP", PLC_MQTT_COMMIT_REGS == 7 && SPLC_MQTT_COMMIT_REG_ACTIVE_TCP == 6);
+    CHECK("V3 macro stays 6", SPLC_MQTT_COMMIT_REGS == 6);
+    CHECK("0x38E6 reads 0 at boot", cr(6) == 0);
+    wblk(5000, "10.0.0.1", 1);
+    CHECK("commit with a TCP draft: write OK", commit() == PLC_MQTT_WRITE_OK);
+    CHECK("status SUCCESS (2), error 0, saved once", cr(1) == 2 && cr(2) == 0 && saves == 1);
+    CHECK("0x38E6 = active TCP blocks = 1", cr(6) == 1);
+    CHECK("0x38E3..0x38E5 unchanged (pub 0, sub 0, http 0)", cr(3) == 0 && cr(4) == 0 && cr(5) == 0);
+    wblk(0, "10.0.0.1", 1);
+    CHECK("commit with a bad TCP draft: write OK", commit() == PLC_MQTT_WRITE_OK);
+    CHECK("status ERROR (3), error 6, NOT saved", cr(1) == 3 && cr(2) == 6 && saves == 1);
+    CHECK("running TCP block unchanged", cr(6) == 1 && ({ uint16_t v; plc_tcp_client_read(1, 1, &v); v == 5000; }));
+    CHECK("the bad draft was dropped: next commit succeeds with no change", commit() == PLC_MQTT_WRITE_OK && cr(1) == 2 && cr(2) == 0 && saves == 2);
+    wblk(5000, "", 1);
+    commit();
+    CHECK("empty remote_host: error 1", cr(1) == 3 && cr(2) == 1);
+    wblk(5000, "bad host", 1);
+    commit();
+    CHECK("bad remote_host: error 8", cr(1) == 3 && cr(2) == 8);
+    wblk(0, "10.0.0.1", 0);
+    commit();
+    CHECK("disable the block: active count 0", cr(1) == 2 && cr(6) == 0);
+    { uint16_t m = 0xA5A5; CHECK("write to +6 refused (read-only)", plc_mqtt_commit_write(6, 1, &m, save) == PLC_MQTT_WRITE_BAD_ADDRESS); }
+    { uint16_t m = 0x1234; CHECK("wrong magic refused, nothing changes", plc_mqtt_commit_write(0, 1, &m, save) == PLC_MQTT_WRITE_VALUE); }
     printf("\nTOTAL FAIL = %d\n", fail_count);
     return fail_count != 0;
 }
@@ -150,7 +493,8 @@ def stubs_and_funcs():
                            "void sx_flash_erase(uint32_t, uint32_t); void sx_flash_unlock(void); void sx_flash_lock(void);\n",
              "plc_retain.h": "static inline void retain_flash_op_begin(void){}\nstatic inline void retain_flash_op_end(void){}\n",
              "plc_wdt.h": "#define plc_wdt_grace(a,b) ((void)0)\n", "splc_log.h": LOGS,
-             "plc_tag.h": "#define MAX_TAGS 128\n"}
+             "plc_tag.h": "#include <stdint.h>\n#define MAX_TAGS 128\nint32_t tag_read(uint16_t);\nvoid tag_write(uint16_t, int32_t);\n",
+             "plc_rtc.h": "#include <stdbool.h>\n#include <stdint.h>\nbool plc_rtc_get_epoch(uint32_t *);\n"}
     funcs = ""
     for i, (name, fn, size, macro) in enumerate(MODS):
         h = HDR[name]
@@ -158,7 +502,8 @@ def stubs_and_funcs():
             "#define %s %dU\nvoid %s_export(uint8_t *); bool %s_import(const uint8_t *);\n" % (macro, size, fn, fn)
         funcs += "void %s_export(uint8_t *o) { memset(o, %d, %d); }\n" % (fn, i + 1, size)
         funcs += "bool %s_import(const uint8_t *in) { got[%d] = in[0] == %d && in[%d] == %d; return true; }\n" % (fn, i, i + 1, size - 1, i + 1)
-    stubs["plc_mqtt.h"] += "#define PLC_MQTT_FLASH_SIZE 2048U\nbool plc_mqtt_will_is_default(void);\n" \
+    stubs["plc_tagtype.h"] += "typedef enum { PLC_TAGTYPE_INT = 0, PLC_TAGTYPE_BOOL = 1, PLC_TAGTYPE_REAL = 2 } plc_tagtype_t;\nplc_tagtype_t plc_tagtype_get(uint16_t);\n"
+    stubs["plc_mqtt.h"] += "#define PLC_MQTT_FLASH_SIZE 2048U\n#define PLC_MQTT_DEVICE_NAME_MAX 32U\nvoid plc_mqtt_device_name(char out[33]);\nbool plc_mqtt_will_is_default(void);\n" \
         "void plc_mqtt_outbound_export(uint8_t *); bool plc_mqtt_outbound_import(const uint8_t *, const uint8_t *);\n"
     return stubs, funcs
 
@@ -168,6 +513,7 @@ CFG_C = COMMON_C + r"""
 #if SPLC_TCP_ENABLE
 #include "plc_tcp_client.h"
 #endif
+@ENV@
 static uint8_t flash[SPLC_FLASH_CONFIG_SIZE], payload[8192];
 static int got[10], out_calls;
 static uint8_t *at(uint32_t a) { return flash + (a - SPLC_FLASH_CONFIG_ADDR); }
@@ -242,6 +588,24 @@ def gcc(tmp, name, src, defs, extra):
         sys.exit("BUILD FAILED: " + name)
     return exe
 
+def part3(tmp):
+    """The same harness as test_mqtt_v3_host.py: every folder of the library on the include path."""
+    import glob
+    d = os.path.join(tmp, "p3"); os.makedirs(d)
+    inc = sorted({os.path.dirname(p) for sub in ("services", "core", "utils", "config", "port", "components")
+                  for p in glob.glob(os.path.join(LIB, sub, "**", "*.h"), recursive=True)})
+    open(os.path.join(d, "main.c"), "w").write(MQTT_C)
+    open(os.path.join(d, "splcopts.h"), "w").write("#define SPLC_MQTT_ENABLE 1\n#define SPLC_MQTT_SUB_ENABLE 0\n#define SPLC_TCP_ENABLE 1\n")
+    open(os.path.join(d, "board_tag_define.h"), "w").write("#define MAX_TAGS 256\n")
+    open(os.path.join(d, "splc_log.h"), "w").write(LOGS)
+    exe = os.path.join(d, "t.exe")
+    cmd = ["gcc", "-std=gnu11", "-Wall", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", "-I" + d] + ["-I" + i for i in inc]
+    cmd += [os.path.join(d, "main.c"), os.path.join(SVC, "plc_mqtt", "plc_mqtt.c"), os.path.join(SVC, "plc_http", "plc_http.c"),
+            os.path.join(SVC, "plc_tcp_client", "plc_tcp_client.c"), FMT, "-lm", "-o", exe]
+    if subprocess.run(cmd).returncode:
+        sys.exit("BUILD FAILED: part3")
+    return subprocess.run([exe]).returncode
+
 def main():
     rc = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -253,18 +617,20 @@ def main():
         flags = ["SPLC_%s_ENABLE=1" % f for f in FLAGS]
 
         print("PART 1: plc_tcp_client alone")
-        exe = gcc(tmp, "unit", UNIT_C, ["SPLC_TCP_ENABLE=1", "SPLC_MQTT_ENABLE=1"], [tcp])
+        exe = gcc(tmp, "unit", UNIT_C.replace("@ENV@", ENV_C), ["SPLC_TCP_ENABLE=1", "SPLC_MQTT_ENABLE=1"], [tcp, FMT])
         rc |= subprocess.run([exe]).returncode
 
         print("\nPART 2a: Config record with TCP (save)")
         dump = os.path.join(tmp, "flash.bin")
-        src = CFG_C.replace("@FUNCS@", funcs)
-        exe = gcc(tmp, "cfg_tcp", src, flags + ["SPLC_TCP_ENABLE=1"], [cfg, tcp])
+        src = CFG_C.replace("@FUNCS@", funcs).replace("@ENV@", ENV_C)
+        exe = gcc(tmp, "cfg_tcp", src, flags + ["SPLC_TCP_ENABLE=1"], [cfg, tcp, FMT])
         rc |= subprocess.run([exe, "save", dump]).returncode
 
         print("\nPART 2b: the same record read by a build without TCP (load)")
         exe = gcc(tmp, "cfg_notcp", src, flags, [cfg])
         rc |= subprocess.run([exe, "load", dump]).returncode
+        print("\nPART 3: plc_mqtt_commit_write() with a TCP draft (real plc_mqtt.c, plc_http.c, plc_tcp_client.c)")
+        rc |= part3(tmp)
     print("\nRESULT:", "FAIL" if rc else "ALL PASS")
     sys.exit(1 if rc else 0)
 

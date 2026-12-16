@@ -45,6 +45,8 @@ extern "C" {
  *   0x38C7..0x38DF    25  not mapped (FC03/FC16 -> ILLEGAL DATA ADDRESS)
  *   0x38E0..0x38E5     6  Commit & Status Control: +0 Magic 0xA5A5 (WO), +1 Status, +2 Error,
  *                         +3 active pub slots (RO), +4 active sub blocks (RO), +5 active HTTP slots (RO)
+ *   0x38E6             1  (only a build with SPLC_TCP_ENABLE = 1) +6 active TCP blocks (RO), 0..2; otherwise 0x38E6 is
+ *                         not mapped (ILLEGAL DATA ADDRESS), exactly as before
  *
  * The map V2 windows (0x2000..0x2EE5 layout) are gone: there is no compatibility with them.
  * ========================================================================= */
@@ -98,6 +100,8 @@ extern "C" {
 #define SPLC_MQTT_COMMIT_REG_ACTIVE_PUB       3     /* read-only: valid enabled publish slots, 0..16 */
 #define SPLC_MQTT_COMMIT_REG_ACTIVE_SUB       4     /* read-only: valid enabled subscribe blocks, 0..8 */
 #define SPLC_MQTT_COMMIT_REG_ACTIVE_HTTP      5     /* read-only: valid enabled HTTP slots, 0..16 */
+#define SPLC_MQTT_COMMIT_REGS_TCP             7     /* the window of a build with SPLC_TCP_ENABLE = 1 (SPLC_MQTT_COMMIT_REGS stays the V3 value) */
+#define SPLC_MQTT_COMMIT_REG_ACTIVE_TCP       6     /* read-only: valid enabled TCP Client blocks, 0..2 */
 #define SPLC_MQTT_COMMIT_MAGIC                0xA5A5
 
 /* Status (+1) and error code (+2) of the MQTT commit. The numbers are the ones the App listed in its reply
