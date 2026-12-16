@@ -19,9 +19,11 @@
  *
  * Validation, in this order, first failure wins (SPLC_MQTT_COMMIT_ERR_*):
  *   5  a reserved register or ControlFlags bit 6..15 is not 0 (a block, enabled or not)
- *   6  a field rule of an ENABLED block (PayloadMode, Registration, port, tag indices, strings)
- *   1  remote_host empty                                            [ĐỀ XUẤT, waiting for the App]
- *   8  remote_host not a host name / IPv4 address                   [ĐỀ XUẤT, waiting for the App]
+ *   6  a field rule of an ENABLED block (PayloadMode, Registration, port, tag indices, strings; Cyclic with
+ *      interval_sec 0; Registration OnConnect with an empty registration_payload; heartbeat_interval_sec > 0
+ *      with an empty heartbeat_payload)
+ *   1  remote_host empty
+ *   8  remote_host not a host name / IPv4 address
  *   3  template refused (unknown token such as {unit}, K > tag_count, unbalanced)
  *   4  template worst-case expansion > 255 bytes
  * A block with the Enable bit clear is checked only for reserved registers.
@@ -36,8 +38,9 @@
  *     with splc_tcp_set_connected() and the result of a send with splc_tcp_complete().
  *   - Threading: single-threaded, the context that runs plc_engine_poll() (a cooperative loop without an
  *     RTOS: the host's step function is called from the same loop, one network command per call).
- * A slot is active when it is enabled AND k < Active Count      [ĐỀ XUẤT, waiting for the App: slot_active()].
- * NOT here yet: the capability bit of 0x0A08 (waiting for the App).
+ * A slot is active when its Enable bit is set [CHỐT, App 16/12/2026]. The Active Count (0x38E6, read-only) only
+ * reports how many running blocks are enabled and gates nothing.
+ * Capability: bit 17 of 0x0A08 (PLC_TCP_CAP_TCP_CLIENT), declared once the host has called splc_tcp_register().
  *
  * Config image (Config section bit SPLC_CONFIG_FLASH_BIT_TCP = 0x0400): both blocks, all 208
  * registers of each, big-endian, block 0 then block 1 = PLC_TCP_FLASH_SIZE (832) bytes.
@@ -59,6 +62,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Bit 17 of HARDWARE_CAPABILITIES (0x0A08) [CHỐT: firmware proposal, App offered it 16/12/2026]. */
+#define PLC_TCP_CAP_TCP_CLIENT 0x00020000UL
 
 #define PLC_TCP_BASE         ((unsigned)SPLC_MODBUS_REG_TCP_BASE)   /* 0x3C00 */
 #define PLC_TCP_BLOCKS       ((unsigned)SPLC_TCP_BLOCKS)            /* 2 */
@@ -86,8 +92,11 @@ bool plc_tcp_client_validate_draft(void);   /* true also when nothing was writte
 void plc_tcp_client_commit_draft(void);     /* call only after validate returned true */
 void plc_tcp_client_discard_draft(void);
 
-/* Number of RUNNING blocks that are enabled (0..2): register 0x38E6. */
+/* Number of RUNNING blocks that are enabled (0..2): register 0x38E6 (a report only, it gates no slot). */
 unsigned plc_tcp_client_active_count(void);
+
+/* PLC_TCP_CAP_TCP_CLIENT once a host has registered its send function, else 0 (like plc_http_capabilities()). */
+uint32_t plc_tcp_client_capabilities(void);
 
 /* CLEAR_RULES / FACTORY_RESET: both blocks disabled (all registers 0), draft dropped. */
 void plc_tcp_client_clear_all(void);

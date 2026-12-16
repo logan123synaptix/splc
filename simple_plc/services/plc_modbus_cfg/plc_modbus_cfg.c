@@ -248,6 +248,9 @@ static void read_hw_capabilities(uint16_t offset, uint16_t quantity, uint16_t *r
 #if SPLC_MQTT_TLS_CERT_ENABLE
     caps |= plc_mqtt_tls_capabilities();   /* 0x0080, only once the host registered its TLS functions */
 #endif
+#if SPLC_TCP_ENABLE
+    caps |= plc_tcp_client_capabilities();   /* 0x00020000, only once the host registered its TCP send function */
+#endif
 #if SPLC_ZIGBEE_ENABLE
     caps |= plc_zigbee_capability();       /* 0x8000, only once the host registered its Zigbee port */
 #endif

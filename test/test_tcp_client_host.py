@@ -116,8 +116,10 @@ static void scan_tests(void)
       memset(g_tag, 0, sizeof g_tag); g_tag[2] = 9; g_tag[1] = 1; scan(); now = 5; g_tag[1] = 0; scan(); g_tag[1] = 1; scan();
       CHECK("no host registered: the scan writes nothing", g_tag[2] == 9 && g_tag[3] == 0 && g_tag[5] == 0); }
     CHECK("register(NULL) refused", !splc_tcp_register(NULL, NULL));
+    CHECK("capability: 0 while no host registered", plc_tcp_client_capabilities() == 0U);
 
     world(a, b);
+    CHECK("capability: bit 17 (0x00020000) once a host registered", plc_tcp_client_capabilities() == 0x00020000UL);
     CHECK("get(0): config of the active slot", splc_tcp_get(0, &cfg) && cfg.slot == 0 && cfg.remote_port == 5000 &&
           cfg.reconnect_delay_sec == 5 && cfg.heartbeat_interval_sec == 30 && cfg.registration &&
           !strcmp(cfg.remote_host, "10.0.0.1") && !strcmp(cfg.heartbeat_payload, "PING\r\n") && !strcmp(cfg.registration_payload, "HELLO"));
@@ -137,11 +139,12 @@ static void scan_tests(void)
       g = splc_tcp_generation(); plc_tcp_client_commit_draft();
       CHECK("an empty COMMIT does not move it", splc_tcp_generation() == g); }
 
-    /* the active-slot rule [ĐỀ XUẤT]: enabled AND k < Active Count */
+    /* the active-slot rule [CHỐT, App 16/12/2026]: Enable only; the Active Count is a report */
     { blk_t x, y; good(x); good(y); world(x, y);
       CHECK("both enabled: both active", splc_tcp_get(0, &cfg) && splc_tcp_get(1, &cfg) && cfg.slot == 1);
       off(x); world(x, y);
-      CHECK("only block 1 enabled: Active Count 1, slot 1 NOT active (proposed rule)", !splc_tcp_get(0, &cfg) && !splc_tcp_get(1, &cfg)); }
+      CHECK("only block 1 enabled: slot 1 runs, slot 0 does not", !splc_tcp_get(0, &cfg) && splc_tcp_get(1, &cfg) && cfg.slot == 1);
+      CHECK("... and the Active Count still reports 1", plc_tcp_client_active_count() == 1); }
 
     /* conn tag */
     world(a, b);
@@ -237,12 +240,6 @@ static void scan_tests(void)
       splc_tcp_set_connected(0, true); now = 9002; scan();
       CHECK("cyclic: first send at once after the reconnect", hook_calls == 4);
 
-      good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[4] = 0; x[5] = 0xFFFF; world(x, b);
-      splc_tcp_set_connected(0, true); now = 10; scan(); splc_tcp_complete(0, hook_req, true);
-      now = 500; scan();
-      CHECK("interval 0 is floored to 1 s", hook_calls == 1);
-      now = 1010; scan();
-      CHECK("... and sends after 1 s", hook_calls == 2);
 
       good(x); x[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; x[4] = 1; world(x, b);       /* trigger tag 1 gates it */
       splc_tcp_set_connected(0, true); now = 0; T_TRIG = 0; scan();
@@ -300,6 +297,18 @@ int main(void)
     a[10] = 0xFFFF;                 rejects("tag_count 0xFFFF", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
     a[5] = 127;                     CHECK("trig_tag = MAX_TAGS - 1 accepted", ({ static uint8_t t[832]; img(t, a, b); plc_tcp_client_import(t); })); good(a); good(b);
     a[5] = 128;                     rejects("trig_tag = MAX_TAGS", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
+    /* cross-field rules [CHỐT, App 16/12/2026], all code 6 */
+    a[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; a[4] = 0;
+                                    rejects("Cyclic with interval_sec 0", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
+    a[4] = 0;                       CHECK("Event with interval_sec 0 accepted", ({ static uint8_t t[832]; img(t, a, b); plc_tcp_client_import(t); })); good(a); good(b);
+    a[0] |= SPLC_TCP_CTRL_TRIGGER_BIT; a[4] = 1;
+                                    CHECK("Cyclic with interval_sec 1 accepted", ({ static uint8_t t[832]; img(t, a, b); plc_tcp_client_import(t); })); good(a); good(b);
+    put_str(&a[60], 16, "");        rejects("OnConnect with an empty registration_payload", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
+    a[0] &= (uint16_t)~SPLC_TCP_CTRL_REG_MASK; put_str(&a[60], 16, "");
+                                    CHECK("Registration None with an empty payload accepted", ({ static uint8_t t[832]; img(t, a, b); plc_tcp_client_import(t); })); good(a); good(b);
+    put_str(&a[52], 8, "");         rejects("heartbeat_interval_sec 30 with an empty heartbeat_payload", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
+    a[3] = 0; put_str(&a[52], 8, "");
+                                    CHECK("heartbeat_interval_sec 0 with an empty payload accepted", ({ static uint8_t t[832]; img(t, a, b); plc_tcp_client_import(t); })); good(a); good(b);
     a[11] = 128;                    rejects("listed tag index = MAX_TAGS", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
     a[10] = 0;                      rejects("tag_count 0 but indices not all 0xFFFF", a, b, SPLC_MQTT_COMMIT_ERR_INVALID_FIELD); good(a);
     for (int i = 0; i < 32; i++) a[20 + i] = 0x4141;

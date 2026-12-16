@@ -59,6 +59,8 @@ static char reg_char(const uint16_t *r, unsigned i)
     return (char)(((i & 1U) == 0U) ? (r[i / 2U] >> 8) : (r[i / 2U] & 0xFFU));
 }
 
+static bool str_empty(const uint16_t *r) { return reg_char(r, 0U) == '\0'; }
+
 static bool is_alnum(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
 
 /* 0 = accepted, 1 = empty, 8 = not accepted. Accepted: letters, digits, '.', '-', '_'; starts and ends with a
@@ -111,8 +113,8 @@ static bool block_valid(const uint16_t *b, unsigned idx)
         log_warn(TAG, "block %u: remote_port 0", idx);
         return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
-    /* [CHƯA XÁC MINH] no range for reconnect_delay_sec / heartbeat_interval_sec / interval_sec: the App's
-     * table gives none. Step 3 decides (a cyclic block with interval 0 would send every pass). */
+    /* Ranges [CHỐT, App 16/12/2026]: reconnect_delay_sec and heartbeat_interval_sec take any 16-bit value; interval_sec
+     * must be 1..65535 when the block is Cyclic (checked below, code 6). */
     for (unsigned t = SPLC_TCP_OFF_TRIG_TAG; t <= SPLC_TCP_OFF_ERROR_TAG; t++) {
         if (!tag_ok(b[t])) {
             log_warn(TAG, "block %u: tag index at +%u", idx, t);
@@ -138,6 +140,20 @@ static bool block_valid(const uint16_t *b, unsigned idx)
         !str_ok(&b[SPLC_TCP_OFF_REGISTRATION], SPLC_TCP_REGISTRATION_REGS) ||
         !str_ok(&b[SPLC_TCP_OFF_TEMPLATE], SPLC_TCP_TEMPLATE_REGS)) {
         log_warn(TAG, "block %u: a string has no NUL in its field or holds a non-ASCII byte", idx);
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
+    }
+    /* [CHỐT, App 16/12/2026] cross-field rules, all code 6 */
+    if ((ctl & SPLC_TCP_CTRL_TRIGGER_BIT) != 0U && b[SPLC_TCP_OFF_INTERVAL] == 0U) {
+        log_warn(TAG, "block %u: Cyclic with interval_sec 0", idx);
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
+    }
+    if (((ctl & SPLC_TCP_CTRL_REG_MASK) >> SPLC_TCP_CTRL_REG_SHIFT) == SPLC_TCP_REG_ON_CONNECT &&
+        str_empty(&b[SPLC_TCP_OFF_REGISTRATION])) {
+        log_warn(TAG, "block %u: Registration OnConnect with an empty registration_payload", idx);
+        return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
+    }
+    if (b[SPLC_TCP_OFF_HEARTBEAT_INTERVAL] != 0U && str_empty(&b[SPLC_TCP_OFF_HEARTBEAT])) {
+        log_warn(TAG, "block %u: heartbeat_interval_sec > 0 with an empty heartbeat_payload", idx);
         return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
 
@@ -207,11 +223,11 @@ static void pulse(unsigned slot, unsigned which, uint16_t tag)
     }
 }
 
-/* One place for "is the slot running": enabled AND k < Active Count [ĐỀ XUẤT, waiting for the App]. Note that
- * with only block 1 enabled the Active Count is 1, so block 1 is NOT active under this rule. */
+/* One place for "is the slot running": the Enable bit only [CHỐT, App 16/12/2026]. The Active Count (0x38E6) is a
+ * read-only report of how many running blocks are enabled; it does not gate a slot, so block 1 runs on its own. */
 static bool slot_active(unsigned k)
 {
-    return (s_run[k][SPLC_TCP_OFF_CONTROL] & SPLC_TCP_CTRL_ENABLE_BIT) != 0U && k < plc_tcp_client_active_count();
+    return (s_run[k][SPLC_TCP_OFF_CONTROL] & SPLC_TCP_CTRL_ENABLE_BIT) != 0U;
 }
 
 /* The running config of a slot was replaced (or cleared): forget the trigger state, keep what the host told
@@ -293,6 +309,11 @@ void plc_tcp_client_commit_draft(void)
 }
 
 void plc_tcp_client_discard_draft(void) { s_draft_mask = 0U; }
+
+uint32_t plc_tcp_client_capabilities(void)
+{
+    return (s_send != NULL) ? PLC_TCP_CAP_TCP_CLIENT : 0U;
+}
 
 unsigned plc_tcp_client_active_count(void)
 {
