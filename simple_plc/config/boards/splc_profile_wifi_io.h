@@ -2,6 +2,11 @@
 #ifndef SPLC_PROFILE_WIFI_IO_H
 #define SPLC_PROFILE_WIFI_IO_H
 
+/* WireProfile báo ra: giữ 3 tới khi App xác nhận profile 4 (mục 5.7, đề xuất). */
+#ifndef SPLC_CFG_WIRE_PROFILE
+#define SPLC_CFG_WIRE_PROFILE     3
+#endif
+
 #ifndef SPLC_CFG_CHAIN_START
 #define SPLC_CFG_CHAIN_START      0x0100
 #endif
