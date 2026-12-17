@@ -68,6 +68,7 @@
 #include <stdint.h>
 
 #include "splc_opt.h"
+#include "splc_config_block.h"
 
 #if SPLC_MQTT_ENABLE
 
@@ -145,7 +146,8 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
 #else
 #define PLC_MQTT_HEADERS_BASE        0x3900U
 #endif
-#define PLC_MQTT_HEADERS_REGS        768U
+/* One Headers window per Pub/HTTP slot; its length follows SPLC_CFG_HDR_CHARS (formula, section 4.7). Default 768. */
+#define PLC_MQTT_HEADERS_REGS        ((unsigned)(SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_STRIDE_HEADERS))
 
 /* FC03, offset 0..767: the RUNNING Headers. */
 void plc_mqtt_headers_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
@@ -190,7 +192,12 @@ void plc_mqtt_discard_draft(void);
 #define PLC_MQTT_WILL_FLASH_SIZE   64U
 
 /* Headers image: 16 slots x 96 B, a separate section of the Config record (bit 0x0200). */
-#define PLC_MQTT_HEADERS_FLASH_SIZE   1536U
+#define PLC_MQTT_HEADERS_FLASH_SIZE   (PLC_MQTT_HEADERS_REGS * 2U)   /* default 1536 */
+/* Firmware shares the Headers slot count with Pub/HTTP; table 0x0A40 reports HDR_SLOTS, so they must agree. */
+_Static_assert(SPLC_CFG_HDR_SLOTS == SPLC_MQTT_MAX_TELEMETRY_BLOCKS, "Headers: slot count must equal the Pub/HTTP slot count");
+#if SPLC_CFG_HDR_CHARS == 95 && SPLC_MQTT_MAX_TELEMETRY_BLOCKS == 16
+_Static_assert(PLC_MQTT_HEADERS_REGS == 768U && PLC_MQTT_HEADERS_FLASH_SIZE == 1536U, "Headers mac dinh phai bang V3");
+#endif
 
 /* Serialise the RUNNING Headers into `out` (PLC_MQTT_HEADERS_FLASH_SIZE bytes). */
 void plc_mqtt_headers_export(uint8_t *out);

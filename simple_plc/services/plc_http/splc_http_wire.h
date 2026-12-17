@@ -21,8 +21,8 @@ enum {
     SPLC_HTTP_TMPL_CHARS    = 512,
     SPLC_HTTP_BODY_MAX      = 512,
     SPLC_HTTP_MAX_TAGS      = SPLC_CFG_PUB_TAGS,
-    SPLC_HTTP_HEADERS_REGS  = 48,      /* per slot, 95 characters + NUL */
-    SPLC_HTTP_HEADERS_CHARS = 95
+    SPLC_HTTP_HEADERS_REGS  = SPLC_STRIDE_HEADERS,   /* per slot: HDR_CHARS characters + NUL (default 48) */
+    SPLC_HTTP_HEADERS_CHARS = SPLC_CFG_HDR_CHARS     /* default 95 */
 };
 
 /* Control register (+0). */
@@ -77,6 +77,11 @@ _Static_assert(SPLC_OFF_PUB_DONE == 15 && SPLC_OFF_PUB_DECIMALS == 17 && SPLC_OF
                SPLC_PUB_HEADER_REGS == 64, "bo cuc HTTP mac dinh bi doi");
 #endif
 _Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 == SPLC_HTTP_URL_REGS * 2, "url: 87 characters + NUL in 88 bytes");
-_Static_assert(SPLC_HTTP_HEADERS_CHARS + 1 == SPLC_HTTP_HEADERS_REGS * 2, "headers: 95 characters + NUL in 96 bytes");
+_Static_assert(SPLC_HTTP_HEADERS_CHARS + 1 <= SPLC_HTTP_HEADERS_REGS * 2 &&
+               SPLC_HTTP_HEADERS_CHARS + 1 > (SPLC_HTTP_HEADERS_REGS - 1) * 2,
+               "headers: HDR_CHARS characters + NUL fill the registers (rounded up to 2 bytes per register)");
+#if SPLC_CFG_HDR_CHARS == 95
+_Static_assert(SPLC_HTTP_HEADERS_REGS == 48, "Headers mac dinh: 95 ky tu = 48 thanh ghi (V3)");
+#endif
 
 #endif /* SPLC_HTTP_WIRE_H */

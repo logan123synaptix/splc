@@ -187,7 +187,10 @@ uint8_t plc_http_slot_check(const uint16_t *regs, const uint16_t *headers)
 #define SLOTS        SPLC_MQTT_MAX_TELEMETRY_BLOCKS
 #define NO_TAG       0xFFFFU
 #define NO_SLOT      0xFFU
-#define HEADERS_MAX  256U   /* 95 input bytes normalised (at most 5 bytes out of 3) + Content-Type */
+/* HDR_CHARS input bytes normalised (at most 5 bytes out of every 3, plus slack for a last line) + the default
+ * Content-Type line + NUL. Floor 256 (V3 value; the formula gives 199 for 95 characters). */
+#define HEADERS_DERIVED  ((((unsigned)SPLC_HTTP_HEADERS_CHARS * 5U + 2U) / 3U) + 40U)
+#define HEADERS_MAX      (HEADERS_DERIVED > 256U ? HEADERS_DERIVED : 256U)
 
 typedef struct {
     uint32_t last_ms;       /* Cyclic: when the slot last came due */
