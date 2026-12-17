@@ -1,6 +1,6 @@
 # SimplePLC — Cơ chế khối cấu hình (splc_config_block)
 
-Trạng thái: **bản nháp [ĐỀ XUẤT], cập nhật 16/12/2026 cho nhánh `v4` (tách từ `main`, local của chủ dự án). Chưa có code `splc_config_block.h`.** Mục 2 đến 4 đọc lại từ code splc `main` `f228c9e` (đã có khối TCP client, cửa sổ Headers HTTP, Commit 7 thanh ghi, `SPLC_CONFIG_FLASH_VER` = 3). Mục 5 đến 10 giữ từ bản 14/12/2026, đã chỉnh cho TCP client. **Mục 11 đến 15 là phương án thiết kế bản đầu của v4** [mục tiêu do chủ dự án chốt 16/12/2026: một bản thuật toán dùng trong nhánh v4, sinh đúng địa chỉ đang chạy, kể cả TCP client; công thức được phép chỉnh lại sau]. App đã đồng thuận hướng V4 chạy song song V3 (mục 7); bố cục bảng mô tả (mục 9) là đề xuất của firmware, App chưa xác nhận.
+Trạng thái: **bản nháp [ĐỀ XUẤT], soạn lại 16/12/2026 cho nhánh `v4` (tách từ `main`, local của chủ dự án). Chưa có code `splc_config_block.h` và `splc_locate_block_mapping.h`.** **Mục 11 đến 16 là thiết kế v4 và được ưu tiên khi mâu thuẫn với mục 1 đến 10.** Mục 1 đến 10 giữ làm nền: mục 2 đến 4 đọc từ code splc `main` `f228c9e` (đã có TCP client, Headers HTTP, Commit 7 thanh ghi, `SPLC_CONFIG_FLASH_VER` = 3), mục 5 đến 10 là đề xuất ngày 14/12/2026 và thư phản hồi của App, đã chỉnh cho TCP client. Bản trao đổi và quyết định ngày 16/12/2026 ghi trong mục 11 đến 16.
 
 Nhãn: [ĐỌC] đã đọc trong code firmware; [ĐO] đã đo; [SUY LUẬN] tính từ số đã đọc, chưa đo; [ĐỀ XUẤT]; [CHỐT] chủ dự án hoặc App đã chốt; [CHƯA XÁC MINH].
 
@@ -162,11 +162,11 @@ Công thức dẫn xuất (một chỗ duy nhất, mọi module dùng lại):
 | Chuỗi | Thứ tự | Công thức đầu mục |
 |---|---|---|
 | 1 | MB_READ, MB_WRITE, Pulse, Wi-Fi, bảng cổng | `0x1000`; mục sau = `ALIGN(đầu + SPAN)` của mục trước |
-| 2 | Pub/HTTP, Sub, cụm Broker/Will/TLS/Commit, cửa sổ Headers HTTP, TCP client [ĐO 16/12/2026 bằng script, mục 12.4] | `0x2000`; mục sau = `ALIGN(đầu + SLOTS × STRIDE)` của mục trước |
+| 2 | Pub/HTTP, Sub, cụm Broker/Will/TLS/Commit, cửa sổ Headers HTTP, TCP client [ĐO 16/12/2026 bằng script, mục 13.6] | `0x2000`; mục sau = `ALIGN(đầu + SLOTS × STRIDE)` của mục trước |
 
 Mốc cố định, không sinh: `0x1640..0x16BF` giữ chỗ DTU [CHỐT], Zigbee `0x1700`, và các vùng cố định ở mục 2. `_Static_assert`: cuối chuỗi 1 ≤ `0x1640`, cuối chuỗi 2 ≤ `0x8FFF`, không chạm mốc cố định.
 
-**Kiểm bằng script tạm trên PC [ĐO]** (Python, chưa phải test C của firmware): với mặc định, chuỗi sinh ra đúng bản đồ hiện hành cho cả 13 địa chỉ đầu mục (`0x1000`, `0x1100`, `0x1200`, `0x1300`, `0x1400`, `0x2000`, `0x3400`, `0x3800`, `0x3860`, `0x3880`, `0x38E0`, và từ 16/12/2026 thêm Headers `0x3900`, TCP `0x3C00`; số liệu chi tiết ở mục 12.4). Ví dụ cấu hình khác:
+**Kiểm bằng script tạm trên PC [ĐO]** (Python, chưa phải test C của firmware): với mặc định, chuỗi sinh ra đúng bản đồ hiện hành cho cả 13 địa chỉ đầu mục (`0x1000`, `0x1100`, `0x1200`, `0x1300`, `0x1400`, `0x2000`, `0x3400`, `0x3800`, `0x3860`, `0x3880`, `0x38E0`, và từ 16/12/2026 thêm Headers `0x3900`, TCP `0x3C00`; số liệu chi tiết ở mục 13.6). Ví dụ cấu hình khác:
 
 | Cấu hình | Kết quả |
 |---|---|
@@ -180,7 +180,7 @@ Hệ quả: với DTU-A và DTU-B, địa chỉ Pulse, Wi-Fi, bảng cổng ho�
 
 Bản ghi Config đã có `ver`, cờ phần và `body_len` để từ chối cấu hình không khớp (mục 4). Đề xuất thêm một "chữ ký layout" 32 bit sinh từ bảng mô tả, lưu trong header Config, để cấu hình ghi với layout khác bị từ chối rõ ràng thay vì đọc sai. Cần bàn: có đổi `ver` hay dùng 4 byte dự trữ trong header.
 
-## 6. Lớp board người dùng [ĐỀ XUẤT]
+## 6. Lớp board người dùng [ĐỀ XUẤT; giai đoạn 3, mục 11.2]
 
 Hiện tại mỗi `board_<sku>.c` cài `board_hw_init()`, `board_get_tag_layout()`, `board_get_modbus_transport()`, khai `g_device_resource_info` (gồm `wire_profile` đặt tay), `SPLC_BOARD_CHECK_SELECTED`, `SPLC_BOARD_CHECK_TAG_COUNT` [ĐỌC]. Điểm "đóng" cho board mới [ĐỌC]:
 
@@ -225,7 +225,7 @@ Cột "Firmware" ghi trạng thái phía firmware; chưa mục nào chuyển th�
 - Bảng mô tả, mã lỗi 9, cửa sổ Headers và slot HTTP mới (mục 10): chưa có code. [CHƯA XÁC MINH]
 - Chỗ lưu chữ ký trong header Config (4 byte dự trữ hay tăng `ver`): chưa kiểm header. [CHƯA XÁC MINH]
 
-## 9. Bảng mô tả khối [ĐỀ XUẤT]
+## 9. Bảng mô tả khối [ĐỀ XUẤT; giai đoạn 1, mục 11.2]
 
 ### 9.1 Địa chỉ và đầu bảng
 
@@ -300,77 +300,127 @@ Cửa sổ Headers: slot k ở `0x3900 + 0x30 × k`, 48 thanh ghi = 95 ký tự 
 - Content-Type: firmware tự thêm `application/json` khi Headers không có dòng Content-Type.
 - Không thêm bit capability và không đổi WireProfile; App và firmware đi cùng phiên bản. `ver` Config tăng 2 lên 3; board nạp firmware mới phải Deploy lại qua đường cục bộ.
 - Với cơ chế khối (V4): stride Pub/HTTP vẫn 320; cửa sổ Headers là mục 11 của bảng mô tả (mục 9.2); Config thêm section Headers (mục 4); Payload vẫn đúng 8.192 B.
-## 11. Phạm vi bản đầu của nhánh v4 [ĐỀ XUẤT; mục tiêu CHỐT bởi chủ dự án 16/12/2026]
+## 11. Mục tiêu và phạm vi
 
-**Mục tiêu [CHỐT]:** một phiên bản thuật toán dùng trong nhánh `v4`, với cấu hình mặc định sinh ra **đúng các địa chỉ đang chạy**, gồm cả TCP client (13 địa chỉ đầu mục, mục 12.4). Công thức và tham số được phép chỉnh lại khi có nhu cầu; điều không đổi là bản đầu khớp wire hiện hành để test host dùng làm chuẩn.
+### 11.1 Mục tiêu [CHỐT, chủ dự án 16/12/2026]
 
-**Ràng buộc bất biến của bản đầu** [ĐỀ XUẤT]:
-- Không đổi byte nào trên wire (WireProfile 3 và 2 giữ nguyên); không đổi Flash record (`SPLC_CONFIG_FLASH_VER` = 3, các bit cờ, kích thước từng phần).
-- Mặc định sinh ra giá trị đúng bằng các hằng đang nằm tay trong module (mục 13). Build ARM mặc định phải cho cùng kích thước và, nếu được, cùng md5 `.bin` trước khi đổi [SUY LUẬN: hằng sinh ra bằng giá trị cũ thì mã máy không đổi; chủ dự án tự build và báo].
+Board khác wifi-io phải **đổi layout dễ dàng**: số khối, số pin, số tag mỗi khối, độ dài chuỗi, mà không bị kẹt mãi ở layout wifi-io (V3). Địa chỉ Modbus là địa chỉ logic, không phụ thuộc Flash; dev khai tham số trong một file, địa chỉ được tính, giới hạn chỉ là "vừa Flash" và các giới hạn kiểm lúc build (13.5). Firmware và App phát triển song song, nên mỗi board mới firmware gửi trước cho App tham số layout của board đó; App tính được địa chỉ bằng cùng thuật toán, báo lại nếu không hợp lý.
 
-**Có trong bản đầu:**
-- File `config/splc_config_block.h`: khai báo từng loại khối, công thức dẫn xuất, `_Static_assert` chống đè nhau.
-- Hai chuỗi địa chỉ nối tiếp (mục 12.3), gồm Headers HTTP và TCP client.
-- Mô hình tham chiếu Python và test host (mục 12.5).
-- Đổi các hằng địa chỉ trong module sang macro lấy từ file trên (mục 13).
+### 11.2 Ba giai đoạn [CHỐT 16/12/2026: wifi-io là board V4 với giá trị bằng V3, không phải dùng lại V3]
 
-**Không có trong bản đầu (để sau, cần App hoặc cần nhu cầu thật):**
-- Bảng mô tả `0x0A40`, chữ ký layout, mã lỗi 9, WireProfile V4 (mục 5.7, 9).
-- Lớp board người dùng `SPLC_BOARD_USER`, `MAX_TAGS` sinh từ layout (mục 6).
-- Chạy thật với số khối khác mặc định: mảng tĩnh, mặt nạ nháp, Flash của từng module chưa đổi theo. Bản đầu chỉ chứng minh **địa chỉ** sinh đúng cho cấu hình mẫu (mục 12.4).
-- Nâng mặt nạ nháp lên 64 bit, thêm `_Static_assert` cho MB_READ, MB_WRITE, Timer/Counter (mục 8): làm khi một board thật sự đổi số khối.
-- Tham số Payload/template động (xem 12.2).
+| Giai đoạn | Nội dung | Điều kiện làm |
+|---|---|---|
+| **G1, bản đầu v4** | Hai file thư viện (`splc_locate_block_mapping.h`, `splc_config_block.h`), thuật toán sinh địa chỉ, board profile của wifi-io = **mặc định**. Bảng mô tả `0x0A40`, chữ ký layout CRC-32, mã lỗi 9 `LAYOUT_MISMATCH`, WireProfile V4. Giá trị số khối, số tag, độ dài chuỗi bằng V3 nên địa chỉ và layout trong khối **giống hệt V3**. Test host và vector kiểm thử cho App. | Làm ngay trên nhánh `v4` |
+| **G2, board đầu tiên đổi layout trong khối** | Module đọc offset và kích thước từ file thay cho struct cố định (số tag, độ dài chuỗi); bộ phân tích template nhiều chữ số; mảng tĩnh, mặt nạ nháp và Flash theo tham số. | Có một board thật sự cần số tag hoặc độ dài chuỗi khác mặc định |
+| **G3** | Lớp board người dùng (`SPLC_BOARD_USER`, `MAX_TAGS` sinh từ layout), nâng mặt nạ nháp lên 64 bit. | Khi có nhu cầu |
 
-## 12. Phương án thiết kế bản đầu
+Bảng `0x0A40` và chữ ký layout **bắt buộc và nằm trong G1** [CHỐT 16/12/2026]: wifi-io là board V4, nên báo bảng và chữ ký như mọi board V4; App so chữ ký board báo với chữ ký mình tính từ hai file và profile. Số hiệu WireProfile V4 chốt cùng App.
 
-### 12.1 Một file nguồn: `config/splc_config_block.h`
+### 11.3 Ràng buộc bất biến của G1 [ĐỀ XUẤT]
 
-Ba phần theo thứ tự:
-1. **Tham số cho phép ghi đè** trong `splcopts.h`, mỗi giá trị bọc `#ifndef` (cùng kiểu `splc_opt.h`): số khối của MB_READ, MB_WRITE, Pulse, Pub/HTTP, Sub, TCP client; số pin tối đa (`MAX_PINS`) của MB_READ, MB_WRITE, Sub; `RSV` của Sub và MB.
-2. **Hằng wire** (cố định theo spec, không cho board ghi đè): `HDR`, `PIN_REGS`, `RSV`, độ dài từng trường chuỗi, kích thước cụm Broker/Will/TLS/Commit (0x100). Lấy từ header wire sẵn có (`splc_mqtt_wire.h`, `splc_tcp_wire.h`, `splc_http_wire.h`), không khai lại.
-3. **Dẫn xuất và assert:** `STRIDE`, `SPAN`, địa chỉ đầu từng mục, địa chỉ cuối từng chuỗi, `_Static_assert`.
+- Nội dung các khối cấu hình trên wire (địa chỉ và offset trong khối) không đổi so với V3, và Flash record không đổi (`SPLC_CONFIG_FLASH_VER` = 3, bit cờ, kích thước từng phần). Khác V3: wifi-io thêm bảng `0x0A40`, chữ ký và báo WireProfile V4.
+- Mặc định mọi tham số bằng cấu hình wifi-io đã chạy ổn: MB_READ 4 khối × 4 pin, MB_WRITE 4 × 4, Pulse 8, Pub/HTTP 16 slot × 8 tag, Sub 8 × 4 pin, TCP client 2 khối × 8 tag; `RSV` Sub 40, MB 0; topic 64, Url 87, Headers 95, template Pub/HTTP 512, template TCP 255 ký tự.
+- [ĐỌC `splcopts.h` mesh_wf `non_os` `ae295f9`] wifi-io bật `SPLC_MQTT_ENABLE`, `SPLC_MQTT_SUB_ENABLE`, `SPLC_MQTT_TLS_CERT_ENABLE`, `SPLC_TCP_ENABLE`, `SPLC_MBM_ENABLE`, `SPLC_MBW_ENABLE`, `SPLC_WIFI_ENABLE`, `SPLC_PULSE_ENABLE`, `SPLC_REAL_ENABLE`, `SPLC_SYSTAG_ENABLE`; Zigbee không đặt (tắt).
+- Nghiệm thu: test host ALL PASS (mục 15.1); build ARM wifi-io (mesh_wf `non_os`) do **chủ dự án** tự chạy, so FLASH/RAM và md5 `.bin` với bản trước [SUY LUẬN: hằng sinh ra bằng giá trị cũ thì mã máy không đổi]. Các board khác trong `splc` (Zigbee_IO, DTU_Zigbee) dùng cùng mặc định, build lại một lần để chắc địa chỉ không đổi.
+- Cấu hình DTU-A, DTU-B, board lớn ở 13.6 chỉ minh họa khả năng của công thức, không phải tiêu chí nghiệm thu.
 
-### 12.2 Cái gì là tham số, cái gì là hằng [ĐỀ XUẤT, chờ chủ dự án chốt]
+## 12. Ba thành phần
 
-| Loại | Tham số board được đổi | Hằng wire (không đổi) |
+### 12.1 `config/splc_locate_block_mapping.h`: thứ tự các loại khối [ĐỀ XUẤT; ý tưởng và tên của chủ dự án]
+
+Trả lời câu hỏi **có những loại khối nào, theo thứ tự nào**. Thuộc thư viện, người dùng không port và không sửa. Mỗi loại có `kind_id` cố định, không bao giờ đánh lại hay tái dùng, và thuộc một nhóm: `FIXED` (địa chỉ cố định, thuật toán không sinh), `CHAIN1` hoặc `CHAIN2` (thuật toán sinh). Phác thảo:
+
+```c
+#define SPLC_BLOCK_MAPPING_VERSION  1u     /* tăng khi thêm loại mới */
+/*      id  tên             nhóm    */
+X( 1, RULE,          FIXED)   /* 0x0100..0x073F */
+X( 2, TIMER,         FIXED)   /* 0x0B00..0x0B3F */
+X( 3, COUNTER,       FIXED)   /* 0x0B40..0x0B7F */
+X( 4, MB_READ,       CHAIN1)
+X( 5, MB_WRITE,      CHAIN1)
+X( 6, PULSE,         CHAIN1)
+X( 7, WIFI,          CHAIN1)
+X( 8, MB_PORTS,      CHAIN1)
+X( 9, PUB_HTTP,      CHAIN2)
+X(10, SUB,           CHAIN2)
+X(11, MQTT_CLUSTER,  CHAIN2)   /* Broker, Will, TLS, Commit */
+X(12, HTTP_HEADERS,  CHAIN2)
+X(13, TCP_CLIENT,    CHAIN2)
+```
+
+Quy tắc cứng:
+- **Chỉ thêm cuối, không đổi chỗ, không xóa, không đánh lại số.** Thứ tự trong mỗi nhóm CHAIN chính là thứ tự xếp địa chỉ; đổi thứ tự là đảo địa chỉ của mọi board đã giao.
+- Loại mới luôn nối vào cuối chuỗi của nó (DTU sau này nối cuối chuỗi 2). Mỗi lần thêm thì tăng `SPLC_BLOCK_MAPPING_VERSION`.
+- Loại tắt bằng cờ `SPLC_*_ENABLE` **vẫn có mặt và vẫn giữ chỗ** (13.3).
+- Danh sách trên là phác thảo; cách đặt id, có liệt kê thêm các vùng cố định khác (mô tả thiết bị, tag, `0x9000`...) hay không là việc chủ dự án chốt khi viết file.
+- [ĐỌC] Rule `0x0100..0x073F`, Timer `0x0B00`, Counter `0x0B40` là vùng cố định; App đã đồng ý giữ cố định (mục 7).
+
+### 12.2 `config/splc_config_block.h`: tham số và công thức [ĐỀ XUẤT]
+
+Trả lời câu hỏi **mỗi loại to bao nhiêu**. Thuộc thư viện. Ba phần theo thứ tự: (1) tham số ghi đè được trong `splcopts.h`, mỗi giá trị bọc `#ifndef`; (2) công thức dẫn xuất và địa chỉ đầu từng mục; (3) `_Static_assert`. Giá trị không định nghĩa thì lấy **bảng mặc định** trong file, bằng cấu hình wifi-io hiện hành (11.3). Không cần file `.c`: mọi địa chỉ là hằng ở thời điểm biên dịch.
+
+### 12.3 Board profile [ĐỀ XUẤT]
+
+Mỗi sản phẩm có một **board profile**: tập các giá trị ghi đè (phần liên quan tới layout của `splcopts.h`), lưu trong repo của sản phẩm. Wifi-io: profile rỗng, nghĩa là toàn bộ mặc định. Test host biến profile thành **vector địa chỉ** (JSON) giao cho App (mục 14). Địa chỉ Modbus không phụ thuộc Flash, nên profile chỉ chứa tham số layout; Flash chỉ dùng để kiểm hợp lệ lúc build (13.5).
+
+### 12.4 Cách ba thành phần ghép với nhau
+
+`mapping` (thứ tự) + `config_block` (kích thước, mặc định) + `profile` (giá trị khác mặc định) cho ra mọi địa chỉ. Firmware và App chạy cùng thuật toán trên cùng ba đầu vào thì ra cùng địa chỉ.
+
+## 13. Thuật toán và tham số
+
+Đơn vị: thanh ghi 16 bit. Ký hiệu `ceil` làm tròn lên.
+
+### 13.1 Tham số từng loại [ĐỀ XUẤT; mặc định = wifi-io]
+
+| Loại | Tham số board được đổi (mặc định) | Hằng wire |
 |---|---|---|
 | MB_READ, MB_WRITE | `BLOCKS` (4), `MAX_PINS` (4), `RSV` (0) | `HDR` 16, `PIN_REGS` 12 |
 | Pulse | `BLOCKS` (8) | `BLOCK_REGS` 16, `WINDOW` 256 |
-| Wi-Fi, bảng cổng | không có | Wi-Fi `REGS` 57, `WINDOW` 256; cổng `PORTS_WIRE` 4 × 16 |
-| Pub / HTTP | `SLOTS` (16) | `HDR` 64, `TMPL` 256 thanh ghi, stride 320 |
-| Headers HTTP | đi theo `SLOTS` của Pub/HTTP | `SLOT_REGS` 48 |
-| Sub | `BLOCKS` (8), `MAX_PINS` (4), `RSV` (40) | `HDR` 24, `PIN_REGS` 16 |
-| Broker/Will/TLS/Commit | không có | cụm 0x100, độ lệch `+0x00`, `+0x60`, `+0x80`, `+0xE0` |
-| TCP client | `BLOCKS` (2) | `BLOCK_REGS` 208 |
+| Wi-Fi, bảng cổng | không có | Wi-Fi `REGS` 57, `WINDOW` 256; cổng 4 × 16 |
+| Pub / HTTP | `SLOTS` (16), `MAX_TAGS` (8), `TOPIC_CHARS` (64), `URL_CHARS` (87), `TMPL_CHARS` (512) | điều khiển trước danh sách tag: 7 thanh ghi (`+0..+6`) |
+| Headers HTTP | `HEADERS_CHARS` (95); số slot = `SLOTS` | không có |
+| Sub | `BLOCKS` (8), `MAX_PINS` (4), `RSV` (40), `SUB_TOPIC_CHARS` (32), `SUB_KEY_CHARS` (24) | điều khiển 8 thanh ghi, pin = 4 + key |
+| Broker, Will, TLS, Commit | không có | cụm 0x100, độ lệch `+0x00`, `+0x60`, `+0x80`, `+0xE0` |
+| TCP client | `BLOCKS` (2), `MAX_TAGS` (8), `TCP_TMPL_CHARS` (255) | phần đầu 72 thanh ghi cố định ngoài danh sách tag |
 
-**Số khối và số pin do dev board khai, giới hạn chỉ là "vừa" Flash và các assert ở 12.3** [CHỐT, chủ dự án 16/12/2026]. `STRIDE` tính thẳng `HDR + MAX_PINS × PIN_REGS + RSV`, không làm tròn.
+Ghi chú: `SUB_TOPIC_CHARS` và `SUB_KEY_CHARS` là đề xuất cho nhất quán với quyết định "độ dài chuỗi là tham số"; mặc định 32 và 24 ký tự tương ứng 16 và 12 thanh ghi [SUY LUẬN, giả định 2 ký tự mỗi thanh ghi, từ `SPLC_MQTT_SUB_TOPIC_REGS` 16 và `KEY_REGS` 12]. Url mặc định 87 là giá trị code hiện tại; con số 79 chỉ nằm trong layout 14/12 chưa cài (mục 10, 14).
 
-**`RSV`** (số thanh ghi dự trữ cuối khối, ghi 0) là tham số có mặc định, không tốn Flash (Flash mỗi khối chỉ tính `HDR + MAX_PINS × PIN_REGS`), chỉ tốn địa chỉ Modbus [ĐỌC mục 3]. [CHỐT, chủ dự án 16/12/2026] Board wifi-io đã biết rõ giới hạn nên đặt **Sub 40, MB 0** để sinh đúng địa chỉ hiện hành. Board khác: giá trị `RSV` thống nhất với App sau, chưa tính trong bản đầu.
+### 13.2 Công thức dẫn xuất
 
-Hai điểm đã **đổi so với bản trao đổi trong chat cùng ngày**, vì đọc code cho thấy:
-- Url, Headers, template **không** là tham số theo ký tự. Phần đầu slot Pub/HTTP là 64 thanh ghi cố định theo wire; trong slot HTTP, `+0..+19` là điều khiển và `+20..+63` là Url (44 thanh ghi, 87 ký tự + NUL) [ĐỌC `splc_http_wire.h`]. Ghi chú: `SPLC_LAYOUT_HTTP.md` (layout 14/12) ghi Url 79 ký tự tại `+24..+63`, code vẫn là 87 (đã có trong `SPLC_LAYOUT_TCP_CLIENT.md` §7). Việc chia ba phần trong 64 thanh ghi **không ảnh hưởng stride**, nên không thuộc thuật toán địa chỉ.
-- `TMPL` (template Pub/HTTP) là 256 thanh ghi cố định. Bản đầu **khai báo** nó nhưng `_Static_assert` bắt bằng 256, vì Payload (8.192 B, một sector, không dư) và mặt nạ nháp chưa được dẫn xuất theo (mục 4, 11). Cho phép đổi khi làm phần Flash.
+- `STRIDE` (MB_READ, MB_WRITE, Sub) = `HDR + MAX_PINS × PIN_REGS + RSV`. Với Sub: `HDR` = `8 + ceil(SUB_TOPIC_CHARS / 2)`, `PIN_REGS` = `4 + ceil(SUB_KEY_CHARS / 2)`.
+- **Danh sách tag của Pub/HTTP/TCP** (một "pin" ở đây là một thanh ghi chỉ số tag): `DEC_REGS` = `ceil(MAX_TAGS / 8)` (mỗi thanh ghi chứa 2 bit số chữ số thập phân cho 8 tag).
+- **Pub:** các trường sau danh sách tag dịch theo `N` = `MAX_TAGS`: tag báo xong `+7+N`, tag báo lỗi `+8+N`, số chữ số thập phân từ `+9+N`, rồi dự trữ. `CTRL_PUB` = `max(32, 9 + N + DEC_REGS)` (mặc định 32; phần dự trữ 14 thanh ghi co lại khi `N` tăng).
+- **HTTP:** cùng quy tắc, `CTRL_HTTP` = `max(20, 9 + N + DEC_REGS)` (mặc định 20), rồi Url.
+- `HDR_REGS` = `max(CTRL_PUB + ceil(TOPIC_CHARS / 2), CTRL_HTTP + ceil((URL_CHARS + 1) / 2))`. Mặc định `max(32 + 32, 20 + 44)` = 64.
+- `STRIDE` Pub/HTTP = `HDR_REGS + TMPL_REGS`, `TMPL_REGS` = `ceil(TMPL_CHARS / 2)`. Template bắt đầu ở `+HDR_REGS`. Mặc định 64 + 256 = 320.
+- Headers: mỗi slot `ceil((HEADERS_CHARS + 1) / 2)` thanh ghi (mặc định 48).
+- **TCP:** `BLOCK_REGS` = `72 + N + ceil((TCP_TMPL_CHARS + 1) / 2)` (mặc định 72 + 8 + 128 = 208). [ĐỌC `splc_tcp_wire.h`] 72 = 11 thanh ghi trước danh sách tag (`+0..+10`) + 61 sau nó (dự trữ 1, host 32, heartbeat 8, registration 16, dự trữ 4); với `N` = 8 ra đúng 80. Các chuỗi host, heartbeat, registration giữ cố định ở G1.
+- `SPAN(loại)` = `max(BLOCKS × STRIDE, WINDOW)`; `WINDOW` = 0 nếu loại không có cửa sổ riêng.
 
-### 12.3 Thuật toán
-
-Đơn vị: thanh ghi 16 bit.
+### 13.3 Xếp địa chỉ
 
 - `ALIGN(x)` = làm tròn lên bội của `0x100`.
-- `SPAN(loại)` = `max(BLOCKS × STRIDE, WINDOW)`; `WINDOW` = 0 nếu loại đó không có cửa sổ riêng (Pulse và Wi-Fi có 256).
-- `STRIDE` = `HDR + MAX_PINS × PIN_REGS + RSV`; Pub/HTTP: `HDR + TMPL`; Headers: 48; TCP: 208.
-- Chuỗi 1 từ `0x1000`; chuỗi 2 từ `0x2000`. Đầu mục đầu tiên = đầu chuỗi; đầu mục kế = `ALIGN(đầu mục trước + SPAN mục trước)`.
-- Thứ tự chuỗi 1: MB_READ, MB_WRITE, Pulse, Wi-Fi, bảng cổng RS-485. Thứ tự chuỗi 2: Pub/HTTP, Sub, cụm Broker/Will/TLS/Commit (SPAN = 0x100 cố định), Headers HTTP, TCP client.
+- Chuỗi 1 bắt đầu `0x1000`, chuỗi 2 bắt đầu `0x2000`. Đầu mục đầu tiên = đầu chuỗi; đầu mục kế = `ALIGN(đầu mục trước + SPAN mục trước)`. Thứ tự mục trong chuỗi = thứ tự `kind_id` trong file mapping.
+- Chuỗi 1: MB_READ, MB_WRITE, Pulse, Wi-Fi, bảng cổng. Chuỗi 2: Pub/HTTP, Sub, cụm Broker/Will/TLS/Commit (`SPAN` 0x100 cố định), Headers, TCP client.
 - Địa chỉ khối `k` = đầu mục + `k × STRIDE`; địa chỉ trong cụm = đầu cụm + độ lệch cố định.
+- **Khối tắt vẫn giữ chỗ** [ĐỌC: hiện tại đã như vậy, địa chỉ là hằng, cờ `SPLC_*_ENABLE` chỉ bỏ dòng khỏi bảng block trong `plc_modbus_cfg.c`]: `SPAN` tính từ `BLOCKS` của layout, không phụ thuộc cờ enable. Ngoại lệ phải giữ nguyên: MB_WRITE và bảng cổng RS-485 nằm trong `#if SPLC_MBM_ENABLE`, tắt MBM thì cả hai biến mất theo. Zigbee `0x1700` và các mốc `0x0000..0x0B7F`, `0x9000..0xA001` nằm ngoài chuỗi.
 
-`_Static_assert`:
+### 13.4 Chuỗi tag, quy tắc mở rộng
+
+Đổi `MAX_TAGS` khỏi 8 là đổi **layout bên trong khối**, không chỉ đổi địa chỉ khối (offset các trường sau danh sách tag dịch). Vì vậy: ở G1 `MAX_TAGS` được khai báo và assert bằng 8; từ G2 cho đổi, khi module đã đọc offset từ file này và bảng `0x0A40` mang `MAX_TAGS` của từng loại. [ĐỌC `utils/mqtt_fmt/splc_mqtt_fmt.c`] bộ phân tích chỉ đọc **một chữ số** sau `val`/`tag` (`{val1}` đến `{val9}`, hoặc `{valK:N}`); `{val10}` bị từ chối. Hằng `SPLC_MQTT_FMT_MAX_TAGS` = 8 là kích thước mảng `tag[]`, `val[]` và có trong `_Static_assert` kích thước tối đa của `{vals}`. Vậy tối đa 9 tag mà không đổi cú pháp; trên 9 phải sửa bộ phân tích (nhiều chữ số) và cho `SPLC_MQTT_FMT_MAX_TAGS` lấy từ tham số. [CHƯA XÁC MINH] Chưa tìm hết các mảng tĩnh khác dùng `SPLC_MQTT_MAX_TAGS_PER_BLOCK`, `SPLC_HTTP_MAX_TAGS`, `SPLC_TCP_MAX_TAGS`.
+
+### 13.5 Giới hạn kiểm bằng `_Static_assert`
+
 1. Cuối chuỗi 1 ≤ `0x163F` (mốc DTU `0x1640`); cuối chuỗi 2 ≤ `0x8FFF`.
-2. Cửa sổ sinh ra không đè nhau và không đè vùng cố định ở mục 2 (kiểm từng cặp liền kề, đã đủ vì chuỗi tăng dần).
-3. Giá trị mặc định: `TMPL` = 256 (12.2); `STRIDE` Pub/HTTP = 320.
-4. Giới hạn Flash [SUY LUẬN từ mục 4, chưa kiểm bằng code mới]: tổng bản ghi Config ≤ `SPLC_FLASH_STORE_CONFIG_NUM` × 8.192 B (hiện còn 630 B khi bật TCP); `SLOTS × 512 B` ≤ `SPLC_FLASH_STORE_PAYLOAD_NUM` × 8.192 B (hiện đầy ở 16 slot). In tổng RAM của các mảng khối lúc build, chưa chặn.
-5. Số khối ≤ số bit mặt nạ nháp của module tương ứng (chỉ ghi lại số hiện có: Pub/HTTP ≤ 30, Sub ≤ 8, Pulse ≤ 8; MB_READ/MB_WRITE/Timer/Counter chưa có assert, mục 8).
+2. Mọi cửa sổ sinh ra không đè nhau (kiểm cặp liền kề, đủ vì chuỗi tăng dần) và không đè vùng cố định ở mục 2.
+3. Mặc định: `STRIDE` Pub/HTTP = 320, Headers = 48, TCP = 208, MB = 64, Sub = 128.
+4. **Flash** [SUY LUẬN từ mục 4, chưa kiểm bằng code mới]: tổng bản ghi Config ≤ `SPLC_FLASH_STORE_CONFIG_NUM` × 8.192 B (hiện còn 630 B khi bật TCP); `SLOTS × TMPL_CHARS` ≤ `SPLC_FLASH_STORE_PAYLOAD_NUM` × 8.192 B (hiện đầy ở 16 slot × 512 B). Flash mỗi khối: Pub/HTTP Config `HDR_REGS × 2` và Payload `TMPL_CHARS`; Sub `(HDR + MAX_PINS × PIN_REGS) × 2` (`RSV` không tốn Flash); TCP `BLOCK_REGS × 2`; Headers `SLOTS × (HEADERS_CHARS + 1)`.
+5. Số khối ≤ số bit mặt nạ nháp của module (Pub/HTTP ≤ 30, Sub ≤ 8, Pulse ≤ 8 hiện có; MB_READ, MB_WRITE, Timer/Counter chưa có assert, mục 8).
+6. Độ dài chuỗi hợp lệ theo công thức 13.2; ở G1: `MAX_TAGS` = 8.
+7. In tổng RAM các mảng khối lúc build (mỗi khối giữ hai bản chạy và nháp); chưa chặn.
 
-### 12.4 Kết quả đo mô hình tham chiếu [ĐO 16/12/2026, Python trên PC, `cb_model.py` chưa lưu vào repo]
-
+### 13.6 Kết quả đo mô hình tham chiếu [ĐO 16/12/2026, Python trên PC, `cb_model.py` chưa lưu vào repo]
 **Mặc định (khớp bản đồ hiện hành, gồm TCP client):**
 
 | Mục | Vùng sinh ra | Khớp code `f228c9e` |
@@ -394,25 +444,45 @@ Cuối chuỗi 1 = `0x143F`, cuối chuỗi 2 = `0x3D9F`, đều trong giới h�
 |---|---|
 | DTU-A: MB_READ 8, MB_WRITE 8 | MB_WRITE `0x1200`, Pulse `0x1400`, Wi-Fi `0x1500`, cổng `0x1600..0x163F` (vừa khít). Chuỗi 2 không đổi, TCP vẫn `0x3C00`. |
 | DTU-B: Sub 16 | Sub `0x3400..0x3BFF`; cụm `0x3C00..0x3CFF` (Broker `0x3C00`); Headers `0x3D00..0x3FFF`; **TCP `0x4000..0x419F`**. |
+| Board lớn: template 2.048 ký tự, còn lại mặc định | `STRIDE` Pub/HTTP = 1088 (`0x440`); Pub/HTTP `0x2000..0x63FF`, Sub `0x6400`, cụm Broker `0x6800`, Headers `0x6900`, TCP `0x6C00..0x6D9F` (≤ `0x8FFF`). Payload cần 16 × 2.048 B = 32 KB = 4 sector [SUY LUẬN từ mục 4]. |
+| Pub/HTTP 16 tag mỗi khối, còn lại mặc định | `DEC_REGS` = 2, `CTRL_HTTP` = 27, `HDR_REGS` = 71 (HTTP chi phối vì Url dài 44 thanh ghi), `STRIDE` = 327. Pub/HTTP `0x2000..0x346F`, Sub bắt đầu `0x3500`. [ĐO mô hình] |
 | MB_READ 16, MB_WRITE 8 | cuối chuỗi 1 = `0x183F` vượt `0x163F`: assert phải chặn lúc build. |
 
 Hệ quả cho App [SUY LUẬN]: với DTU-B, TCP client không còn ở `0x3C00`, và `0x3C00` trở thành Broker. App không được ghi cứng `0x3C00` cho board đã đổi số khối; chỉ board giữ mặc định mới an toàn. Đây là lý do bảng mô tả `0x0A40` (mục 9) vẫn cần, nhưng không nằm trong bản đầu.
 
-### 12.5 Cách kiểm [ĐỀ XUẤT]
+
+## 14. Đồng bộ với App
+
+**Gói bàn giao cho mỗi board** [ĐỀ XUẤT]: (1) `splc_locate_block_mapping.h` và `splc_config_block.h`, kèm mô tả thuật toán ở 13 bằng lời để App cài đặt bằng ngôn ngữ của họ, không cần include header C; (2) board profile của board đó (12.3); (3) **vector địa chỉ** (JSON) do test host của firmware sinh ra từ profile: danh sách mỗi loại với đầu mục, số khối, stride, cuối chuỗi. App cài thuật toán và đối chiếu với vector là đồng bộ, không phải chia sẻ mã nguồn.
+
+**Quy trình:** firmware gửi trước profile và vector cho App; App tính địa chỉ, nếu cấu hình không hợp lý (đè, vượt giới hạn, App chưa hỗ trợ) thì báo lại, firmware chỉnh và gửi bản mới. Tích hợp bên App là việc của App.
+
+**Lưới an toàn khi kết nối (G1):** bảng mô tả `0x0A40` (mục 9) mang địa chỉ thật và các tham số layout (gồm `MAX_TAGS`, độ dài chuỗi từng loại); chữ ký layout CRC-32 tính trên `SPLC_BLOCK_MAPPING_VERSION` và các giá trị trong bảng. App so chữ ký board báo với chữ ký tự tính; lệch (mã lỗi 9) hoặc board lạ thì đọc bảng `0x0A40` thay vì tin phép tính. Chữ ký phải chứa `SPLC_BLOCK_MAPPING_VERSION`, nếu không hai bản sao file thứ tự lệch nhau mà không ai biết.
+
+**Với wifi-io ở G1:** wifi-io là board V4 với giá trị bằng V3: địa chỉ và layout trong khối y hệt V3, Flash record giữ nguyên, profile rỗng, vector là 13 địa chỉ ở 13.6. Khác V3 ở chỗ có bảng `0x0A40`, chữ ký và WireProfile V4, nên App đi theo đường V4 (tính địa chỉ, so chữ ký). Số hiệu WireProfile V4 chốt cùng App.
+
+**Việc cần báo App** [ĐỀ XUẤT]: giá trị mặc định `URL_CHARS` là 87 (code hiện tại), không phải 79 như layout 14/12. [CHƯA XÁC MINH] Chưa kiểm App đang giới hạn Url ở số nào.
+
+## 15. Kiểm thử, thay đổi dự tính, rủi ro
+
+### 15.1 Kiểm thử [ĐỀ XUẤT]
 
 Test Python (theo quy tắc dự án: test viết bằng Python, và phải phá cố ý code để kiểm test bắt được):
 1. **Mô hình tham chiếu** trong test tính địa chỉ độc lập với C.
-2. **Thăm dò C:** `test/config_block_host.c` include `splc_config_block.h`, in địa chỉ đầu/cuối từng mục; test Python biên dịch bằng gcc trên host (không ARM), so với mô hình tham chiếu **và** với bảng literal V3 + TCP ở mục 12.4.
+2. **Thăm dò C:** `test/config_block_host.c` include `splc_config_block.h`, in địa chỉ đầu/cuối từng mục; test Python biên dịch bằng gcc trên host (không ARM), so với mô hình tham chiếu **và** với bảng literal V3 + TCP ở 13.6.
 3. **Cấu hình mẫu:** biên dịch lại với `-D` ghi đè (DTU-A, DTU-B), so địa chỉ; cấu hình `MB_READ 16 / MB_WRITE 8` phải **không biên dịch được** (assert).
 4. **Chống literal sót:** quét các header module, không còn hằng địa chỉ gán tay ngoài `splc_config_block.h`.
 5. **Đột biến cố ý** (mỗi cái phải bị test bắt): `ALIGN` đổi `0x100` thành `0x80`; bỏ `WINDOW` của Pulse; Headers dùng 16 cố định thay `SLOTS`; bỏ TCP khỏi chuỗi 2; stride Sub 128 thành 120; đổi thứ tự MB_WRITE và Pulse; bỏ assert cuối chuỗi 1.
-6. Build ARM mặc định do **chủ dự án** tự chạy: so FLASH/RAM, và md5 `.bin` nếu có bản trước.
+6. Test host sinh luôn **vector địa chỉ JSON** (14) cho profile mặc định và các profile mẫu.
+7. Build ARM wifi-io (mesh_wf `non_os`) do **chủ dự án** tự chạy theo 11.3; các board còn lại trong `splc` build lại một lần.
+8. Bảng `0x0A40` và chữ ký: test host đọc bảng, tính lại CRC-32 từ giá trị trong bảng, đối chiếu chữ ký; đổi một giá trị trong bảng thì chữ ký phải lệch.
 
-## 13. Thay đổi dự tính theo file [ĐỀ XUẤT, số dòng đọc từ `f228c9e`]
+### 15.2 Thay đổi dự tính theo file [ĐỀ XUẤT, số dòng đọc từ `f228c9e`]
 
 | File | Thay đổi |
 |---|---|
-| `config/splc_config_block.h` (mới) | Toàn bộ mục 12.1 đến 12.3. |
+| `config/splc_locate_block_mapping.h` (mới) | Thứ tự các loại khối (12.1). |
+| `config/splc_config_block.h` (mới) | Tham số, công thức, assert (12.2, 13). |
 | `config/splc_opt.h`, `config/splcopts_template.h` | Thêm các tham số số khối nếu cho phép ghi đè (theo mẫu `#ifndef` hiện có). |
 | `services/plc_mqtt/splc_mqtt_wire.h` | `SPLC_MODBUS_REG_MQTT_PUB_BASE` (`0x2000`), `_SUB_BASE` (`0x3400`), `_BROKER_BASE` (`0x3800`), `_WILL_BASE` (`0x3860`), `_TLS_BASE` (`0x3880`), `_COMMIT_BASE` (`0x38E0`) lấy từ file mới. |
 | `services/plc_mqtt/plc_mqtt.h` | `PLC_MQTT_HEADERS_BASE` (`0x3900U`) lấy từ file mới. |
@@ -423,33 +493,39 @@ Test Python (theo quy tắc dự án: test viết bằng Python, và phải phá
 | `services/plc_zigbee/plc_zigbee.h` | **Không đổi** (`0x1700` cố định, ngoài chuỗi). |
 | `docs/firmware/SPLC_LAYOUT_TCP_CLIENT.md` §3 | Câu "Layout động V4: chưa làm" trỏ sang tài liệu này. |
 | `docs/architecture.md`, `docs/handoff.md` | Một đoạn về `splc_config_block.h` và quyết định 16/12/2026. |
-| `test/config_block_host.c`, `test/test_config_block_host.py` (mới) | Mục 12.5. |
+| `test/config_block_host.c`, `test/test_config_block_host.py` (mới) | Mục 15.1. |
 
 **Không đổi trong bản đầu:** `plc_tcp_client.c`, `plc_http`, `plc_mqtt_sub`, `splc_flash_define.h` (kích thước Flash), `plc_config_flash.c`, code host của mesh_wf và App.
 
-## 14. Việc cần sửa và rủi ro
+### 15.3 Việc cần sửa và rủi ro
 
-1. **Lệch Url HTTP:** layout 14/12 ghi 79 ký tự, code 87 (`SPLC_HTTP_URL_MAX_CHARS`) [ĐỌC]. Không ảnh hưởng stride 320 nên không chặn v4, nhưng phải chốt với App trước khi ghi vào spec V4. Việc riêng, không nằm trong thuật toán địa chỉ.
-2. **Test khóa số hiện có đang hỏng** [ĐỌC ghi chú bàn giao 16/12/2026]: `test_mqtt_v3_host.py` FAIL 5 ca, `test_mqtt_map_host.py` FileNotFoundError. Chúng không dùng được làm lưới an toàn khi đổi hằng địa chỉ; hoặc sửa trước, hoặc dựa vào test mới ở 12.5. `SPLC_MQTT_COMMIT_REGS` phải giữ 6 vì `test_mqtt_map_host` khóa số này [ĐỌC `SPLC_LAYOUT_TCP_CLIENT.md` §8]; thuật toán dùng kích thước cụm 0x100, không dùng số thanh ghi Commit.
-3. **Đổi hằng cũ sang macro mà quên một chỗ** làm địa chỉ lệch âm thầm: bước quét "không còn literal" (12.5) và `_Static_assert` cuối `splc_tcp_wire.h`, `plc_modbus_cfg.c` là lưới chặn.
-4. **Số khối khác mặc định chưa chạy thật** (mục 11): mảng tĩnh, mặt nạ nháp, Payload còn gắn số 16/8/2. Không bật cấu hình khác mặc định trên board khi chưa làm phần đó.
+1. **Lệch Url HTTP:** layout 14/12 ghi 79 ký tự, code 87 (`SPLC_HTTP_URL_MAX_CHARS`) [ĐỌC]. Không ảnh hưởng stride 320 nên không chặn v4, nhưng phải chốt với App trước khi ghi vào spec V4. Giá trị mặc định của `URL_CHARS` là 87 (code) khi board không định nghĩa, cần báo App (14); với 87 hay 79 thì `HDR_REGS` đều là 64 vì topic quyết định.
+2. **Test khóa số hiện có đang hỏng** [ĐỌC ghi chú bàn giao 16/12/2026]: `test_mqtt_v3_host.py` FAIL 5 ca, `test_mqtt_map_host.py` FileNotFoundError. Chúng không dùng được làm lưới an toàn khi đổi hằng địa chỉ; hoặc sửa trước, hoặc dựa vào test mới ở 15.1. `SPLC_MQTT_COMMIT_REGS` phải giữ 6 vì `test_mqtt_map_host` khóa số này [ĐỌC `SPLC_LAYOUT_TCP_CLIENT.md` §8]; thuật toán dùng kích thước cụm 0x100, không dùng số thanh ghi Commit.
+3. **Đổi hằng cũ sang macro mà quên một chỗ** làm địa chỉ lệch âm thầm: bước quét "không còn literal" (15.1) và `_Static_assert` cuối `splc_tcp_wire.h`, `plc_modbus_cfg.c` là lưới chặn.
+4. **Số khối khác mặc định chưa chạy thật** (11.2): mảng tĩnh, mặt nạ nháp, Payload còn gắn số 16/8/2. Không bật cấu hình khác mặc định trên board khi chưa làm phần đó.
 5. **Mốc `0x1640` và Zigbee `0x1700`:** với MB_READ 16 / MB_WRITE 8, chuỗi 1 chạm `0x1700` của Zigbee; assert cuối chuỗi 1 ≤ `0x163F` phải có từ đầu.
 6. **App ghi cứng địa chỉ:** bản đầu không đổi địa chỉ nào của board mặc định, nên `paa_bot` không phải sửa. Chỉ board đã đổi số khối (DTU-A, DTU-B) mới khác, và những board đó chưa có.
 7. **Ngoài phạm vi nhưng còn treo** (ghi lại để không bị quên, không sửa trong v4): comment cũ `plc_mqtt.c:179` ("513 = 512 chars + NUL", mặc định thực tế 256); T2 đến T11 của TCP client chưa chạy; tag Conn vẫn giữ 1 khi tắt khối TCP đang nối; bản OS chưa có bản sửa reset; ngân sách kết nối chưa đo với client Modbus nối vào.
+8. **Khối tắt bằng cờ `SPLC_*_ENABLE` vẫn phải chiếm chỗ trong chuỗi** [ĐỌC 16/12/2026: hiện tại đã như vậy. Địa chỉ là hằng literal, cờ `SPLC_*_ENABLE` chỉ bỏ dòng tương ứng khỏi bảng block (`plc_modbus_cfg.c`), nên khối tắt để lại vùng trống và không làm khối khác dời. Thuật toán mới phải giữ hành vi này]. Nếu khối tắt có `SPAN` = 0 thì mọi mục phía sau dời lên và địa chỉ của các board tắt khối (ví dụ Zigbee-IO không có Pulse hay MQTT) khác V3. Quy tắc: cờ enable chỉ quyết định có dòng trong bảng block và có code hay không; `BLOCKS` của layout không phụ thuộc cờ. Bảng mô tả `0x0A40` (mục 9.2) vẫn ghi `base` và `count` bằng 0 cho khối tắt.
+9. **Hai bản sao thuật toán (firmware C, App ngôn ngữ khác) có thể lệch nhau.** Chặn bằng vector địa chỉ (14) và chữ ký có `SPLC_BLOCK_MAPPING_VERSION` (G2).
+10. **Thứ tự trong file mapping là hợp đồng với mọi board đã giao:** sửa nhầm thứ tự phá địa chỉ hàng loạt. Test host so file mapping với một bản chụp thứ tự đã khóa; thêm loại mới thì cập nhật bản chụp có chủ ý.
+11. **`HTTP` chi phối `HDR_REGS` khi tăng số tag** (Url dài 44 thanh ghi), nên stride Pub/HTTP đổi sớm hơn người dùng tưởng (13.6, ví dụ 16 tag). Stride lẻ (327) không sao vì chỉ đầu mục được căn `0x100`.
 
-## 15. Thứ tự thực hiện và điểm cần chốt
+## 16. Thứ tự thực hiện và điểm còn mở
 
-Từng bước, chủ dự án duyệt từng bước; tôi không commit/push thay:
+Từng bước, chủ dự án duyệt từng bước; tôi không commit hay push thay:
 1. Duyệt tài liệu này.
-2. Lưu mô hình tham chiếu và test Python (12.5, mục 1, 3, 5). Chưa có C.
-3. Viết `splc_config_block.h` và `config_block_host.c`; test host ALL PASS cùng bộ đột biến.
+2. Lưu mô hình tham chiếu và test Python (15.1, mục 1, 3, 5), kèm bản chụp thứ tự mapping. Chưa có C.
+3. Viết `splc_locate_block_mapping.h`, `splc_config_block.h` và `test/config_block_host.c`; test host ALL PASS cùng bộ đột biến; sinh vector JSON cho wifi-io.
 4. Đổi từng nhóm hằng trong module sang macro (chuỗi 1 trước, rồi chuỗi 2), mỗi nhóm một lần build ARM do chủ dự án chạy, so FLASH/RAM/md5.
-5. Đổi bảng block và `_Static_assert` trong `plc_modbus_cfg.c`.
-6. Quét "không còn literal", đồng bộ `architecture.md`, `handoff.md`, `SPLC_LAYOUT_TCP_CLIENT.md`.
+5. Đổi bảng block và `_Static_assert` trong `plc_modbus_cfg.c`; thêm bảng mô tả `0x0A40`, chữ ký layout, mã lỗi 9 và WireProfile V4 cho wifi-io (giá trị bằng V3), thống nhất số hiệu WireProfile với App.
+6. Quét "không còn literal", đồng bộ `architecture.md`, `handoff.md`, `SPLC_LAYOUT_TCP_CLIENT.md`, gửi gói bàn giao (14) cho App.
+7. G2 khi có board đầu tiên đổi layout trong khối: offset theo số tag và độ dài chuỗi, bộ phân tích template nhiều chữ số, mảng tĩnh, mặt nạ nháp, Flash theo tham số.
 
-**Cần chốt trước bước 2** [ĐỀ XUẤT, chưa chốt]:
-- (a) Url, Headers, template là hằng wire, không phải tham số board (12.2).
-- (b) `TMPL` chỉ khai báo, assert bằng 256 trong bản đầu (12.2).
-- (c) Tham số số khối và số pin khai báo trong bản đầu nhưng chỉ kiểm địa chỉ, chưa chạy thật khác mặc định (mục 11).
-- (e) [CHỐT 16/12/2026] `RSV` là tham số có mặc định: wifi-io Sub 40, MB 0; board khác thống nhất với App sau (12.2).
-- (d) Tên và chỗ đặt `config/splc_config_block.h`; test đặt ở `test/` gốc repo.
+**Điểm còn mở:**
+- [CHỐT 16/12/2026] Wifi-io là board V4 với giá trị bằng V3, nên bảng `0x0A40` và chữ ký layout thuộc G1 (11.2). Còn mở: số hiệu WireProfile V4 chốt với App.
+- Cách đặt `kind_id` và có liệt kê thêm vùng cố định khác vào file mapping hay không (12.1).
+- Số tag trên 9: sửa bộ phân tích template và `SPLC_MQTT_FMT_MAX_TAGS` (13.4), thuộc G2.
+- `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` có đưa vào tham số ở G1 hay không (13.1).
+- Giá trị `RSV` của board khác wifi-io: thống nhất với App sau.
+- Việc ngoài phạm vi nhưng còn treo: T2 đến T11 của TCP client, tag Conn vẫn giữ 1 khi tắt khối đang nối, bản OS chưa có bản sửa reset, `test_mqtt_v3_host.py` FAIL 5 ca, `test_mqtt_map_host.py` FileNotFoundError.
