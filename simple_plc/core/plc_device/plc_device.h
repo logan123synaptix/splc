@@ -178,12 +178,17 @@ typedef struct {
  * SPLC_WIRE_PROFILE_V3: communication register map V3 (plan A) -- 16 Outbound
  * slots (MQTT publish or HTTP client), Subscribe/Broker/Will/TLS/Commit moved
  * to 0x3400..0x38E5. NOT compatible with the V2 communication addresses.
+ *
+ * SPLC_WIRE_PROFILE_V4: layout derived from per-board parameters (SPLC_CONFIG_BLOCK_NEW.md);
+ * block table readable at 0x0A40. Proposal, App has not confirmed (section 5.7): wifi-io keeps
+ * reporting V3 until it does.
  */
 typedef enum {
     SPLC_WIRE_PROFILE_UNKNOWN = 0,
     SPLC_WIRE_PROFILE_V1      = 1,
     SPLC_WIRE_PROFILE_V2      = 2,
-    SPLC_WIRE_PROFILE_V3      = 3
+    SPLC_WIRE_PROFILE_V3      = 3,
+    SPLC_WIRE_PROFILE_V4      = 4
 } SPLC_WireProfile;
 
 /*

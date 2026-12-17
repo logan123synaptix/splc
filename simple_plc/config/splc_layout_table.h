@@ -13,6 +13,11 @@
 #error "Board phai khai SPLC_CFG_WIRE_PROFILE"
 #endif
 
+/* Bit 18 của HARDWARE_CAPABILITIES (0x0A08): board có bảng mô tả khối 0x0A40.
+ * [ĐỀ XUẤT mục 5.7, chờ App xác nhận]. Chưa nối vào plc_modbus_cfg.c. */
+#define SPLC_CAP_LAYOUT_TABLE   0x00040000UL
+_Static_assert(SPLC_CAP_LAYOUT_TABLE == (1UL << 18), "SPLC_CAP_LAYOUT_TABLE phai la bit 18");
+
 /* ---- vị trí ---- */
 #define SPLC_LT_TABLE_VERSION   1U
 #define SPLC_LT_HDR_ADDR        0x0A40   /* header 12 thanh ghi, 0x0A4C..0x0A4F dự trữ (đọc ra 0) */

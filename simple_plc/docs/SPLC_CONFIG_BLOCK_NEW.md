@@ -282,11 +282,11 @@ Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BY
 
 **Lưới an toàn:** App so chữ ký board báo với chữ ký mình tính từ hai file và profile; lệch thì cảnh báo thay vì đọc sai âm thầm. Board lạ thì đọc bảng.
 
-**Đã chốt (điểm 6b):** mã lỗi `LAYOUT_MISMATCH` = 8 (thêm vào `SPLC_ErrorCode` trong `plc_error.h`, [ĐỌC] enum hiện có 0..7); thanh ghi chọn chỉ số là thanh ghi đầu cửa sổ mục, có echo; giữ `rsv` mỗi mục. Thanh ghi chọn `0x0A50` là thanh ghi ghi duy nhất trong vùng này, cần một trình xử lý ghi chỉ chấp nhận địa chỉ đó. WireProfile V4 và bit capability thuộc điểm 5 (mục 11).
+**Đã chốt (điểm 6b):** mã lỗi `LAYOUT_MISMATCH` = 8 (thêm vào `SPLC_ErrorCode` trong `plc_error.h`, [ĐỌC] enum hiện có 0..7); thanh ghi chọn chỉ số là thanh ghi đầu cửa sổ mục, có echo; giữ `rsv` mỗi mục. Thanh ghi chọn `0x0A50` là thanh ghi ghi duy nhất trong vùng này, cần một trình xử lý ghi chỉ chấp nhận địa chỉ đó. `SPLC_ERROR_LAYOUT_MISMATCH` = 8 đã thêm vào `plc_error.h` (không đổi giá trị cũ). `SPLC_WIRE_PROFILE_V4` = 4 đã thêm vào enum ở `plc_device.h`; `SPLC_CAP_LAYOUT_TABLE` (bit 18) định nghĩa trong `splc_layout_table.h`. Cả hai còn là đề xuất của điểm 5 (mục 11), chưa nối vào `plc_modbus_cfg.c`, và wifi-io vẫn báo 3.
 
 ## 8. Đồng bộ với App
 
-Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h` (thuật toán App cài); `splc_layout_table.h` là phần của firmware, App chỉ cần biết bố cục bảng ở mục 7; board profile từng board; bộ vector kiểm thử JSON do test host sinh ra (địa chỉ từng mục theo profile mẫu); mô tả thuật toán bằng lời.
+Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h` (thuật toán App cài); `splc_layout_table.h` là phần của firmware, App chỉ cần biết bố cục bảng ở mục 7; board profile từng board; bộ vector kiểm thử JSON `test/vectors/splc_layout_vectors.json` (5 profile mẫu: header, chữ ký, 15 mục đủ 12 trường, cuối chuỗi, offset trong khối), sinh bằng `test/gen_layout_vectors.py` từ bản C thật và đối chiếu bản Python tham chiếu; `--check` so file với bản sinh lại; mô tả thuật toán bằng lời.
 - App viết bằng ngôn ngữ nào là việc của họ; họ cài thuật toán và đối chiếu vector, không phải chia sẻ mã.
 - Vòng phản hồi: App thấy profile không hợp lý thì báo lại, firmware sửa và gửi bản mới.
 - Tin gửi App chỉ dựa trên log, test và tài liệu đã chốt; không nêu cấu trúc code của App.
@@ -295,7 +295,7 @@ Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h`
 
 Cả bốn mốc thuộc V4. wifi-io dùng cách tính mới ở mọi mốc, giá trị bằng V3. Sang mốc sau chỉ khi mốc trước cho kết quả giống hệt (địa chỉ, offset, Flash record) trên wifi-io.
 
-- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: ba file thư viện (mapping, công thức, bảng mô tả), thuật toán sinh địa chỉ, công thức stride và offset của mọi khối có tham số (mục 4.7), profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4 và bit capability 18 theo mục 5.7 (giá trị đề xuất), test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
+- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: ba file thư viện (mapping, công thức, bảng mô tả), thuật toán sinh địa chỉ, công thức stride và offset của mọi khối có tham số (mục 4.7), profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4 và bit capability 18 theo mục 5.7 (giá trị đề xuất), test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1. [ĐÃ LÀM 17/12/2026, chờ chủ dự án duyệt và commit] Mọi hạng mục M1 đã có code và test host; điểm 5 vẫn chờ App.
 - **M2, firmware dùng offset từ công thức** [CHỐT 17/12/2026]: thay struct cố định bằng offset ở mục 4.7 và 4.8, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ. Với loại có số tag (Pub/HTTP, TCP client), M2 của loại đó gồm luôn phần số tag: mảng tĩnh theo số tag (mục 4.6), bộ phân tích template nhiều chữ số, `SPLC_MQTT_FMT_MAX_TAGS` theo hai macro số tag. Firmware không include header mới khi còn hằng khóa cứng 8.
 - **M3, kích thước theo tham số:** phần còn lại: số khối, mặt nạ nháp, Flash record, số sector Payload, độ dài chuỗi cụm Broker/Will (mục 4.8) theo tham số.
 - **M4, lớp board người dùng:** `SPLC_BOARD_USER`, số tag sinh từ layout, mặt nạ nháp 64 bit. Khi có nhu cầu.
@@ -307,7 +307,7 @@ Cả bốn mốc thuộc V4. wifi-io dùng cách tính mới ở mọi mốc, gi
 ## 10. Kiểm thử
 
 1. Test host (gcc, không build ARM): thuật toán ra đúng bảng 5.6 cho wifi-io; mọi `_Static_assert` có ca vi phạm kiểm được.
-2. Vector JSON cho ít nhất: wifi-io; một profile `RSV` = 0 với số khối khác; một profile có `CHAIN_START` khác (nhiều rule); một profile có số tag khác 8 (ví dụ `MQTT_PUB_TAGS` = 13), từ M1 ở mức địa chỉ và bảng mô tả; firmware chạy thật khi phần số tag của M2 xong.
+2. Vector JSON cho ít nhất: wifi-io; một profile `RSV` = 0 với số khối khác; một profile có `CHAIN_START` khác (nhiều rule); một profile có số tag khác 8 (ví dụ `MQTT_PUB_TAGS` = 13), từ M1 ở mức địa chỉ và bảng mô tả (`gen_layout_vectors.py --check`); firmware chạy thật khi phần số tag của M2 xong.
 3. Mỗi loại đổi ở M2: build ARM wifi-io (chủ dự án tự build, nạp), so địa chỉ và bản ghi Flash với trước.
 4. Chữ ký layout: đổi một giá trị thì chữ ký đổi; cùng giá trị thì giống (`test_layout_table_host.py`, kiểm với `zlib.crc32`).
 5. Bản sao thuật toán phía App lệch: chặn bằng vector và `SPLC_BLOCK_MAPPING_VERSION` trong chữ ký.
