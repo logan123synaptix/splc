@@ -28,7 +28,7 @@
  * Custom template tokens (a '{' followed by a lower-case letter starts a
  * token; any other '{' - e.g. the '{' of a JSON object - and every '}' that
  * does not close a token are literal text):
- *     {val}  {valK}  {valK:N}   value of the K-th bound tag (K = 1..8, {val} = {val1});
+ *     {val}  {valK}  {valK:N}   value of the K-th bound tag (K = 1..SPLC_MQTT_FMT_MAX_TAGS, {val} = {val1});
  *                               N = 0..3 overrides that tag's dec
  *     {tag}  {tagK}             tag INDEX of the K-th bound tag ({tag} = {tag1})
  *     {vals}                    all bound values, comma separated
@@ -48,11 +48,14 @@
 #define SPLC_MQTT_FMT_REAL_ENABLE SPLC_REAL_ENABLE
 #endif
 
+#include "splc_config_block.h"   /* SPLC_CFG_PUB_TAGS, SPLC_CFG_TCP_TAGS */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define SPLC_MQTT_FMT_MAX_TAGS    8U
+/* Room for the larger of the two users (publish/HTTP slot, TCP client block). */
+#define SPLC_MQTT_FMT_MAX_TAGS    SPLC_MAX2(SPLC_CFG_PUB_TAGS, SPLC_CFG_TCP_TAGS)
 #define SPLC_MQTT_FMT_DEC_MAX     3U
 #define SPLC_MQTT_FMT_DEVICE_MAX  32U   /* wire client_id is 32 chars */
 

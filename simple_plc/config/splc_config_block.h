@@ -10,9 +10,8 @@
 #endif
 
 /* ---- tham số (mặc định = giá trị code hiện tại) ---- */
-#ifndef SPLC_CFG_CHAIN_START   /* không có mặc định: board bắt buộc khai (mục 4, mục 6) */
-#error "Board phai khai SPLC_CFG_CHAIN_START"
-#endif
+/* SPLC_CFG_CHAIN_START không có mặc định: chưa khai thì không sinh địa chỉ (SPLC_BASE_*), module vẫn
+ * dùng được số lượng và offset. splc_layout_table.h bắt buộc phải có. */
 #ifndef SPLC_CFG_RULES
 #define SPLC_CFG_RULES            100
 #endif
@@ -248,6 +247,7 @@
 #define SPLC_COUNT_RULE_XFER       1
 #define SPLC_STRIDE_RULE_XFER      (0x10 + 16 * SPLC_CFG_RULES)
 
+#ifdef SPLC_CFG_CHAIN_START
 /* ---- xếp chuỗi ----
  * Vì RSV là bội 0x100 và mọi ALIGN là ước của 0x100 (đều được assert):
  * ALIGN(cuối trước) + RSV == ALIGN(cuối trước + RSV). */
@@ -290,6 +290,7 @@ _Static_assert(SPLC_CFG_MB_READ_PINS >= 1 && SPLC_CFG_MB_WRITE_PINS >= 1
 _Static_assert(SPLC_CFG_CHAIN_START >= 0x0100 && SPLC_CFG_CHAIN_START % 0x100 == 0,
                "CHAIN_START khong hop le");
 _Static_assert(SPLC_CHAIN_END <= 0xA000, "chuoi vuot 0xA000");
+#endif /* SPLC_CFG_CHAIN_START */
 _Static_assert(SPLC_CFG_TMPL_BYTES > 0 && 8192 % SPLC_CFG_TMPL_BYTES == 0,
                "TMPL_BYTES phai la uoc cua 8192");
 _Static_assert(SPLC_CFG_PUB_SLOTS * SPLC_CFG_TMPL_BYTES <= 8192,

@@ -1105,7 +1105,8 @@ static int block_render(unsigned i, const int32_t *cur)
     regs_to_str(&s_brk[BK_CLIENT_ID], SPLC_MQTT_BROKER_CRED_MAX_CHARS, device);
     in.device = (device[0] != '\0') ? device : s_default_device;
     in.count  = (uint8_t)blk[TB_TAG_COUNT];
-    for (unsigned k = 0; k < SPLC_MQTT_FMT_MAX_TAGS; k++) {
+    memset(&in, 0, sizeof(in));             /* FMT may have room for more tags than a publish block */
+    for (unsigned k = 0; k < SPLC_MQTT_MAX_TAGS_PER_BLOCK; k++) {
         in.tag[k] = blk[TB_TAGS + k];
         in.val[k] = (k < in.count) ? cur[k] : 0;
         in.dec[k] = tag_dec(blk, k);

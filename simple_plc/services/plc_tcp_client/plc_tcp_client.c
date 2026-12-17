@@ -25,7 +25,7 @@ static const char *TAG = "PLC_TCP";
 _Static_assert(PLC_TCP_FLASH_SIZE == PLC_TCP_BLOCKS * PLC_TCP_BLOCK_REGS * 2U, "Flash image = every register of every block");
 
 static uint16_t s_run[BLOCKS][REGS];     /* RUNNING blocks, all-zero = disabled */
-static uint16_t s_draft[BLOCKS][REGS];   /* valid only where the mask bit is set: all 208 registers, so COMMIT sees a write into a reserved one */
+static uint16_t s_draft[BLOCKS][REGS];   /* valid only where the mask bit is set: every register, so COMMIT sees a write into a reserved one */
 static uint8_t  s_draft_mask;            /* one bit per block */
 _Static_assert(PLC_TCP_BLOCKS <= 8U, "s_draft_mask is 8 bits: one bit per block");
 static uint8_t  s_last_err;
@@ -42,11 +42,11 @@ uint8_t plc_tcp_client_last_error(void) { return s_last_err; }
 
 static bool tag_ok(uint16_t v) { return v == SPLC_TCP_TAG_NONE || v < MAX_TAGS; }
 
-/* A string field: a NUL must appear inside the field (63 + NUL, 15 + NUL, ...) and every byte before it
+/* A string field: a NUL must appear inside the field (at most `chars` characters + NUL) and every byte before it
  * is ASCII (< 0x80). Control characters are allowed (a heartbeat or a template may hold CR LF). */
-static bool str_ok(const uint16_t *r, unsigned regs)
+static bool str_ok(const uint16_t *r, unsigned chars)
 {
-    for (unsigned i = 0U; i < regs * 2U; i++) {
+    for (unsigned i = 0U; i <= chars; i++) {          /* NUL at position `chars` at the latest */
         const uint8_t c = (uint8_t)(((i & 1U) != 0U) ? (r[i / 2U] & 0xFFU) : (r[i / 2U] >> 8));
         if (c == 0U)   { return true; }
         if (c >= 0x80U) { return false; }
@@ -135,10 +135,10 @@ static bool block_valid(const uint16_t *b, unsigned idx)
             return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
         }
     }
-    if (!str_ok(&b[SPLC_TCP_OFF_REMOTE_HOST], SPLC_TCP_HOST_REGS) ||
-        !str_ok(&b[SPLC_TCP_OFF_HEARTBEAT], SPLC_TCP_HEARTBEAT_REGS) ||
-        !str_ok(&b[SPLC_TCP_OFF_REGISTRATION], SPLC_TCP_REGISTRATION_REGS) ||
-        !str_ok(&b[SPLC_TCP_OFF_TEMPLATE], SPLC_TCP_TEMPLATE_REGS)) {
+    if (!str_ok(&b[SPLC_TCP_OFF_REMOTE_HOST], SPLC_TCP_HOST_CHARS) ||
+        !str_ok(&b[SPLC_TCP_OFF_HEARTBEAT], SPLC_TCP_HEARTBEAT_CHARS) ||
+        !str_ok(&b[SPLC_TCP_OFF_REGISTRATION], SPLC_TCP_REGISTRATION_CHARS) ||
+        !str_ok(&b[SPLC_TCP_OFF_TEMPLATE], SPLC_TCP_TEMPLATE_CHARS)) {
         log_warn(TAG, "block %u: a string has no NUL in its field or holds a non-ASCII byte", idx);
         return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
@@ -456,7 +456,7 @@ static int render(const uint16_t *b)
     plc_mqtt_device_name(device);
     in.device = device;
     in.count  = (uint8_t)b[SPLC_TCP_OFF_TAG_COUNT];
-    for (unsigned k = 0U; k < SPLC_MQTT_FMT_MAX_TAGS; k++) {
+    for (unsigned k = 0U; k < SPLC_TCP_MAX_TAGS; k++) {
         in.tag[k] = b[SPLC_TCP_OFF_TAG_INDICES + k];
 #if SPLC_REAL_ENABLE
         in.kind[k] = SPLC_MQTT_FMT_KIND_INT;

@@ -68,12 +68,14 @@ extern "C" {
 
 #define PLC_TCP_BASE         ((unsigned)SPLC_MODBUS_REG_TCP_BASE)   /* 0x3C00 */
 #define PLC_TCP_BLOCKS       ((unsigned)SPLC_TCP_BLOCKS)            /* 2 */
-#define PLC_TCP_BLOCK_REGS   ((unsigned)SPLC_TCP_BLOCK_REGS)        /* 208, stride 0xD0 */
-#define PLC_TCP_REGS         ((unsigned)SPLC_TCP_REGS)              /* 416 */
-#define PLC_TCP_FLASH_SIZE   (PLC_TCP_BLOCKS * PLC_TCP_BLOCK_REGS * 2U) /* 832 */
+#define PLC_TCP_BLOCK_REGS   ((unsigned)SPLC_TCP_BLOCK_REGS)        /* mặc định 208 */
+#define PLC_TCP_REGS         ((unsigned)SPLC_TCP_REGS)              /* mặc định 416 */
+#define PLC_TCP_FLASH_SIZE   (PLC_TCP_BLOCKS * PLC_TCP_BLOCK_REGS * 2U) /* mặc định 832 */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(PLC_TCP_FLASH_SIZE == 832U, "TCP Flash image is 2 x 208 x 2 = 832 bytes");
+/* Ảnh Flash đổi theo tham số; SPLC_CONFIG_FLASH_TCP_SIZE còn cố định 832 (M3), lệch thì build báo. */
+_Static_assert(SPLC_TCP_BLOCKS != 2 || SPLC_TCP_BLOCK_REGS != 208 || PLC_TCP_FLASH_SIZE == 832U,
+               "TCP Flash image mac dinh = 832 byte");
 #endif
 
 typedef enum {

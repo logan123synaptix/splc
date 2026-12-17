@@ -6,8 +6,8 @@
 
 #include <float.h>
 
-/* Compact, 8 tags: {"d":[ (6) + 8*12 + 7 commas + ],"ts": (7) + 10 + } (1) = 127 (+NUL = 128). */
-_Static_assert(6U + SPLC_MQTT_FMT_MAX_TAGS * SPLC_MQTT_FMT_NUM_MAX + (SPLC_MQTT_FMT_MAX_TAGS - 1U) +
+/* Compact is a publish-only mode. 8 tags: {"d":[ (6) + 8*12 + 7 commas + ],"ts": (7) + 10 + } (1) = 127 (+NUL = 128). */
+_Static_assert(6U + SPLC_CFG_PUB_TAGS * SPLC_MQTT_FMT_NUM_MAX + (SPLC_CFG_PUB_TAGS - 1U) +
                        7U + SPLC_MQTT_FMT_TS_MAX + 1U + 1U <= 128U,
                "compact JSON must fit the smallest legal SPLC_MQTT_PAYLOAD_MAX");
 
@@ -399,16 +399,23 @@ static p_res_t parse_index(const char *r, size_t rl, bool allow_dec, tok_t *t)
     if ((r[0] < '0') || (r[0] > '9')) {
         return P_ERR_BAD;
     }
-    uint8_t k = (uint8_t)(r[0] - '0');
+    unsigned k = (unsigned)(r[0] - '0');
+    size_t   d = 1U;                                  /* digits of K */
+#if SPLC_CFG_PUB_TAGS >= 10 || SPLC_CFG_TCP_TAGS >= 10
+    if ((k >= 1U) && (rl > 1U) && (r[1] >= '0') && (r[1] <= '9')) {
+        k = k * 10U + (unsigned)(r[1] - '0');         /* two digits; a leading 0 stays refused */
+        d = 2U;
+    }
+#endif
     if ((k < 1U) || (k > SPLC_MQTT_FMT_MAX_TAGS)) {
         return P_ERR_RANGE;
     }
-    t->k = k;
-    if (rl == 1U) {
+    t->k = (uint8_t)k;
+    if (rl == d) {
         return P_TOKEN;
     }
-    if (allow_dec && (rl == 3U) && (r[1] == ':') && (r[2] >= '0') && (r[2] <= '3')) {
-        t->dec = (int8_t)(r[2] - '0');
+    if (allow_dec && (rl == d + 2U) && (r[d] == ':') && (r[d + 1U] >= '0') && (r[d + 1U] <= '3')) {
+        t->dec = (int8_t)(r[d + 1U] - '0');
         return P_TOKEN;
     }
     return P_ERR_BAD;

@@ -289,7 +289,7 @@ static int render(const splc_http_slot_t *s)
     plc_mqtt_device_name(device);
     in.device = device;
     in.count  = (uint8_t)s->tag_count;
-    for (unsigned k = 0; k < SPLC_MQTT_FMT_MAX_TAGS; k++) {
+    for (unsigned k = 0; k < SPLC_MQTT_MAX_TAGS_PER_BLOCK; k++) {
         in.tag[k] = s->tag_indices[k];
         in.dec[k] = (uint8_t)((s->tag_decimals >> (2U * k)) & 0x3U);
 #if SPLC_REAL_ENABLE
