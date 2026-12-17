@@ -37,6 +37,8 @@ with tempfile.TemporaryDirectory() as d:
         check("số loại khối = 15", len(base) == 15)
         check("cuối chuỗi = 0x9650", rows[-1] == ["END", str(0x9650)], str(rows[-1]))
         stride = {x[0]: int(x[3]) for x in rows if x[0] != "END"}
+        check("cụm Broker: stride 231",
+              (stride["BROKER_CLUSTER"],) == (231,))
         check("stride TCP = 208, Pub = 320, Headers = 48",
               (stride["TCP_CLIENT"], stride["PUB_HTTP"], stride["HEADERS"]) == (208, 320, 48))
 
@@ -67,22 +69,33 @@ with tempfile.TemporaryDirectory() as d:
 
 # ---- header C phải bằng công thức Python ở nhiều bộ tham số ----
 sys.path.insert(0, str(ROOT / "test"))
-from layout_formulas import mb, sub, pubhttp, tcp
+from layout_formulas import mb, sub, pubhttp, tcp, cluster
 
 DEF = dict(MB_READ_PINS=4, MB_WRITE_PINS=4, SUB_PINS=4, SUB_TOPIC_CHARS=32, SUB_KEY_CHARS=24,
+           BROKER_HOST_CHARS=64, BROKER_CRED_CHARS=32, WILL_TOPIC_CHARS=32, WILL_PAYLOAD_CHARS=30,
            PUB_TAGS=8, PUB_TOPIC_CHARS=64, HTTP_URL_CHARS=87, TMPL_BYTES=512, TCP_TAGS=8)
 SETS = [{}, dict(MB_READ_PINS=8), dict(MB_WRITE_PINS=16), dict(SUB_PINS=8, SUB_TOPIC_CHARS=63),
-        dict(PUB_TAGS=13, TMPL_BYTES=256), dict(PUB_TOPIC_CHARS=128, HTTP_URL_CHARS=40), dict(TCP_TAGS=13)]
+        dict(PUB_TAGS=13, TMPL_BYTES=256), dict(PUB_TOPIC_CHARS=128, HTTP_URL_CHARS=40), dict(TCP_TAGS=13),
+        dict(BROKER_HOST_CHARS=128, BROKER_CRED_CHARS=63), dict(WILL_TOPIC_CHARS=63, WILL_PAYLOAD_CHARS=64),
+        dict(BROKER_HOST_CHARS=1, BROKER_CRED_CHARS=1, WILL_TOPIC_CHARS=1, WILL_PAYLOAD_CHARS=1)]
 EXPR = ["SPLC_STRIDE_MB_READ", "SPLC_STRIDE_MB_WRITE", "SPLC_STRIDE_SUB", "SPLC_OFF_SUB_PIN(1)",
         "SPLC_STRIDE_PUB_HTTP", "SPLC_OFF_PUB_TOPIC", "SPLC_OFF_HTTP_URL", "SPLC_OFF_PUB_TEMPLATE",
-        "SPLC_STRIDE_TCP_CLIENT", "SPLC_OFF_TCP_TEMPLATE"]
+        "SPLC_STRIDE_TCP_CLIENT", "SPLC_OFF_TCP_TEMPLATE",
+        "SPLC_STRIDE_BROKER_CLUSTER", "SPLC_OFF_CL_WILL", "SPLC_OFF_CL_TLS", "SPLC_OFF_CL_COMMIT",
+        "SPLC_OFF_BK_HOST", "SPLC_OFF_BK_CLIENT_ID", "SPLC_OFF_BK_USERNAME", "SPLC_OFF_BK_PASSWORD",
+        "SPLC_OFF_BK_STATUS", "SPLC_OFF_WL_TOPIC", "SPLC_OFF_WL_PAYLOAD",
+        "SPLC_BROKER_FLASH_BYTES", "SPLC_WILL_FLASH_BYTES"]
 
 def expect(c):
     s, sf = sub(c["SUB_PINS"], c["SUB_TOPIC_CHARS"], c["SUB_KEY_CHARS"])
     p, pf, hf = pubhttp(c["PUB_TAGS"], c["PUB_TOPIC_CHARS"], c["HTTP_URL_CHARS"], c["TMPL_BYTES"])
     t, tf = tcp(c["TCP_TAGS"], 63, 15, 31, 255)
+    cs, ct, (bt, bf), (wt, wf) = cluster(c["BROKER_HOST_CHARS"], c["BROKER_CRED_CHARS"],
+                                         c["WILL_TOPIC_CHARS"], c["WILL_PAYLOAD_CHARS"])
+    cl = [cs, ct["will"][0], ct["tls"][0], ct["commit"][0], bf["host"][0], bf["client_id"][0],
+          bf["username"][0], bf["password"][0], bf["status"][0], wf["topic"][0], wf["payload"][0], bt * 2, wt * 2]
     return [mb(c["MB_READ_PINS"])[0], mb(c["MB_WRITE_PINS"])[0], s, sf["pin1"][0],
-            p, pf["topic"][0], hf["url"][0], pf["template"][0], t, tf["template"][0]]
+            p, pf["topic"][0], hf["url"][0], pf["template"][0], t, tf["template"][0]] + cl
 
 with tempfile.TemporaryDirectory() as d:
     c_file, exe = pathlib.Path(d, "o.c"), pathlib.Path(d, "o")

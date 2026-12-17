@@ -29,3 +29,16 @@ def tcp(N, host, hb, reg, tmpl):
                     ("registration", R(reg+1)), ("reserved1", 4), ("template", R(tmpl+1))):
         f[name] = (o, n); o += n
     return o, f
+
+def cluster(H, C, WT, WP):
+    """Cụm Broker/Will/TLS/Commit. Trả (stride, các vùng, (tổng broker, trường broker), (tổng Will, trường Will))."""
+    cfg = 4 + R(H) + 3*R(C)
+    broker, will = cfg + 12, 1 + R(WT) + R(WP)
+    tls = broker + will
+    commit = -(-(tls + 71) // 32) * 32
+    top = {"broker": (0, broker), "will": (broker, will), "tls": (tls, 71), "commit": (commit, 7)}
+    bf = {"control": (0, 1), "port": (1, 1), "keepalive": (2, 1), "reserved": (3, 1), "host": (4, R(H)),
+          "client_id": (4 + R(H), R(C)), "username": (4 + R(H) + R(C), R(C)),
+          "password": (4 + R(H) + 2*R(C), R(C)), "status": (cfg, 12)}
+    wf = {"control": (0, 1), "topic": (1, R(WT)), "payload": (1 + R(WT), R(WP))}
+    return commit + 7, top, (broker, bf), (will, wf)

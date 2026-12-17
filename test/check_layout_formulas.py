@@ -5,7 +5,7 @@ Phần 2: quét nhiều tham số khác: các trường không đè nhau, không
 import itertools, math, pathlib, re, subprocess, sys, tempfile
 
 S = pathlib.Path(__file__).resolve().parent.parent / "simple_plc" / "services"
-from layout_formulas import R, mb, sub, pubhttp, tcp
+from layout_formulas import R, mb, sub, pubhttp, tcp, cluster
 
 # ---------------- PHẦN 1: đối chiếu với code ----------------
 def from_structs(items):
@@ -21,9 +21,9 @@ def from_structs(items):
     return {k: int(v) for (k, _), v in zip(items, out)}
 
 def define(path, name):
-    m = re.search(rf"^#define\s+{name}\s+(\d+)U?\b", (S/path).read_text(), re.M)
+    m = re.search(rf"^#define\s+{name}\s+(0x[0-9A-Fa-f]+|\d+)U?\b", (S/path).read_text(), re.M)
     if not m: sys.exit(f"không thấy {name} trong {path}")
-    return int(m.group(1))
+    return int(m.group(1), 0)
 
 failed = total = 0
 def check(name, got, want, quiet=False):
@@ -69,6 +69,31 @@ check("SUB.pin0", f["pin0"][0], define(H, "PLC_MQTT_SUB_OFF_PINS"))
 check("SUB.pin_len", f["pin0"][1], define(W, "SPLC_MQTT_SUB_PIN_REGS"))
 check("SUB.used", f["pin3"][0] + f["pin3"][1], define(W, "SPLC_MQTT_SUB_USED_REGS"))
 
+# Cụm Broker/Will/TLS/Commit: đối chiếu với struct wire, hằng offset trong plc_mqtt.c và địa chỉ V3
+BK = "SPLC_MqttBrokerConfig_t"
+bk = from_structs([("port", f"offsetof({BK},broker_port)/2"), ("keepalive", f"offsetof({BK},keepalive_sec)/2"),
+                   ("host", f"offsetof({BK},broker_host)/2"), ("client_id", f"offsetof({BK},client_id)/2"),
+                   ("username", f"offsetof({BK},username)/2"), ("password", f"offsetof({BK},password)/2"),
+                   ("status", f"offsetof({BK},status_flags)/2"), ("total", f"sizeof({BK})/2")])
+cs, ct, (bt, bf), (wt, wf) = cluster(define(W, "SPLC_MQTT_BROKER_HOST_MAX_CHARS"), define(W, "SPLC_MQTT_BROKER_CRED_MAX_CHARS"),
+                                     define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_WILL_TOPIC_MAX_CHARS"),
+                                     define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_WILL_PAYLOAD_MAX_CHARS"))
+for k in ("port", "keepalive", "host", "client_id", "username", "password", "status"):
+    check(f"BROKER.{k}", bf[k][0], bk[k])
+check("BROKER.total", bt, bk["total"])
+check("BROKER.total (hằng)", bt, define(W, "SPLC_MQTT_BROKER_CONFIG_REGS"))
+for k, c in (("control", "WL_CONTROL"), ("topic", "WL_TOPIC"), ("payload", "WL_PAYLOAD")):
+    check(f"WILL.{k}", wf[k][0], define("plc_mqtt/plc_mqtt.c", c))
+check("WILL.total", wt, define(W, "SPLC_MQTT_WILL_REGS"))
+b0 = define(W, "SPLC_MODBUS_REG_MQTT_BROKER_BASE")
+check("CLUSTER.will", ct["will"][0], define(W, "SPLC_MODBUS_REG_MQTT_WILL_BASE") - b0)
+check("CLUSTER.tls", ct["tls"][0], define(W, "SPLC_MODBUS_REG_MQTT_TLS_BASE") - b0)
+check("CLUSTER.tls_len", ct["tls"][1], define(W, "SPLC_MQTT_TLS_READ_REGS"))
+check("CLUSTER.commit", ct["commit"][0], define(W, "SPLC_MODBUS_REG_MQTT_COMMIT_BASE") - b0)
+check("CLUSTER.commit_len", ct["commit"][1], define(W, "SPLC_MQTT_COMMIT_REGS_TCP"))
+check("CLUSTER.flash broker", bt * 2, define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_BROKER_FLASH_SIZE"))
+check("CLUSTER.flash will", wt * 2, define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_WILL_FLASH_SIZE"))
+
 # ---------------- PHẦN 2: tham số khác ----------------
 def layout_ok(stride, fields):
     end = 0
@@ -90,6 +115,11 @@ for a in itertools.product(range(1, 17), (1, 31, 32, 33, 128), (1, 23, 24, 25, 6
 for a in itertools.product(range(1, 33), (2, 63, 64, 65, 256), (1, 87, 88, 255), (64, 512, 1024)):
     sweep("pubhttp", a, *pubhttp(*a))
 for a in itertools.product(range(1, 33), (15, 63, 64), (15, 16), (31, 32), (127, 255, 256)): sweep("tcp", a, *tcp(*a))
+for a in itertools.product((1, 63, 64, 65, 128, 255), (1, 31, 32, 33, 64), (1, 31, 32, 33, 64), (1, 29, 30, 31, 64)):
+    cs_, top, (bt_, bf_), (wt_, wf_) = cluster(*a)
+    sweep("cluster", a, cs_, top)
+    sweep("broker", a, bt_, bf_)
+    sweep("will", a, wt_, wf_)
 check(f"quét {n} layout: số ca đè trường hoặc vượt stride", len(bad), 0)
 if bad: print(bad[:10])
 

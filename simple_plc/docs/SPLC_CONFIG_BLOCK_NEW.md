@@ -1,7 +1,7 @@
 # SPLC_CONFIG_BLOCK_NEW: cấu hình khối và sinh địa chỉ (V4)
 
 Đường dẫn đích trong repo: `simple_plc/docs/SPLC_CONFIG_BLOCK_NEW.md`
-Cập nhật: 17/12/2026 (bản 4: công thức stride và offset của mọi khối có tham số nằm trong M1, mục 4.7). Nền: `splc` `main` `f228c9e`; file này nằm trên nhánh `v4`.
+Cập nhật: 17/12/2026 (bản 4: công thức stride và offset của mọi khối có tham số nằm trong M1, mục 4.7; cụm Broker/Will/TLS/Commit mục 4.8). Nền: `splc` `main` `f228c9e`; file này nằm trên nhánh `v4`.
 
 Viết lại từ đầu, số liệu lấy từ code ở `f228c9e`. Không kế thừa `SPLC_CONFIG_BLOCK.md` cũ.
 Nhãn: [ĐỌC] đã đọc trong code; [SUY LUẬN] tính tay từ số đã đọc; [ĐỀ XUẤT] chưa chốt; [CHỐT] chủ dự án đã quyết; [CHƯA XÁC MINH] chưa kiểm.
@@ -72,7 +72,7 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Zigbee | cố định | 64 thanh ghi | `plc_zigbee.h` |
 | Pub / HTTP | `SLOTS`, `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES` | 16, 8, 64, 87, 512 | `splc_mqtt_wire.h`, Payload |
 | Sub | `BLOCKS`, `MAX_PINS`, `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` | 8 khối, 4 pin, 32, 24, stride 128 (mục 4.7) | `splc_mqtt_wire.h` |
-| Cụm Broker/Will/TLS/Commit | cố định | `0x100` thanh ghi | mục 5.3 |
+| Cụm Broker/Will/TLS/Commit | `BROKER_HOST_CHARS`, `BROKER_CRED_CHARS`, `WILL_TOPIC_CHARS`, `WILL_PAYLOAD_CHARS`; TLS và Commit cố định | 64, 32, 32, 30 | `splc_mqtt_wire.h`, `plc_mqtt.h`; TLS theo ICD-003 (mục 4.8) |
 | Headers HTTP | `SLOTS`, `HDR_CHARS` | 16 × 48 thanh ghi (95 ký tự + NUL) | `plc_mqtt.h` |
 | TCP client | `BLOCKS`, `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS` | 2, 8, 63, 15, 31, 255 | `splc_tcp_wire.h` |
 | Mọi loại | `RSV` | 0; chỉ wifi-io khai khác 0 (mục 5.2, 5.5) | [CHỐT] |
@@ -126,7 +126,32 @@ Pub / HTTP, `D` = `ceil(N/8)`: tag `7`; `done` `7+N`; `error` `8+N`; số thập
 
 Hai quy tắc firmware tự chọn, App phải làm giống: stride Sub làm tròn lên bội 64; topic Pub nằm cuối phần đầu.
 
-Cụm Broker/Will/TLS/Commit giữ offset cố định (mục 5.3). Rule, Timer, Counter, Pulse, Wi-Fi, bảng cổng, Zigbee giữ stride cố định.
+Cụm Broker/Will/TLS/Commit tính theo mục 4.8. Rule, Timer, Counter, Pulse, Wi-Fi, bảng cổng, Zigbee giữ stride cố định.
+
+### 4.8 Cụm Broker / Will / TLS / Commit [CHỐT hướng B, 17/12/2026; công thức ĐO bằng `test/check_layout_formulas.py`]
+Bốn tham số chuỗi: `BROKER_HOST_CHARS` (64), `BROKER_CRED_CHARS` (32, dùng chung cho client_id, username, password như code), `WILL_TOPIC_CHARS` (32), `WILL_PAYLOAD_CHARS` (30). `R(c)` = `ceil(c/2)`, không có NUL (host 64 ký tự vừa đủ 32 thanh ghi). Macro trong code: `SPLC_CFG_BROKER_HOST_CHARS`, `SPLC_CFG_BROKER_CRED_CHARS`, `SPLC_CFG_WILL_TOPIC_CHARS`, `SPLC_CFG_WILL_PAYLOAD_CHARS`.
+
+| Vùng | Offset trong cụm | Độ dài |
+|---|---|---|
+| Broker: control, port, keepalive, dự trữ | `0` | 4 |
+| host | `4` | `R(HOST)` |
+| client_id | `4 + R(HOST)` | `R(CRED)` |
+| username | `4 + R(HOST) + R(CRED)` | `R(CRED)` |
+| password | `4 + R(HOST) + 2 × R(CRED)` | `R(CRED)` |
+| trạng thái (chỉ đọc) | `BK_CFG` = `4 + R(HOST) + 3 × R(CRED)` | 12 |
+| Will (control `+0`, topic `+1`, payload `+1+R(WILL_TOPIC)`) | `BK` = `BK_CFG + 12` | `WL` = `1 + R(WILL_TOPIC) + R(WILL_PAYLOAD)` |
+| TLS | `BK + WL` | 71 (cố định, mục dưới) |
+| Commit | `BK + WL + 71` làm tròn lên bội 32 | 7 |
+
+`STRIDE` cụm = offset Commit + 7, số lượng 1. Flash: Broker `2 × BK` byte, Will `2 × WL` byte (thanh ghi nào cũng 2 byte).
+
+Mặc định: `BK_CFG` = 84, `BK` = 96, `WL` = 32; Will `+96` (`0x3860`), TLS `+128` (`0x3880`), Commit `+224` (`0x38E0`), stride 231 (`0xE7`). Mục Headers kế tiếp vẫn ở `0x3900` vì `ALIGN` = `0x100` [ĐO test host]. Giá trị khớp code `f228c9e` (struct `SPLC_MqttBrokerConfig_t`, `BK_*`, `WL_*`, địa chỉ V3, kích thước Flash 192 và 64).
+
+Ba quy tắc firmware tự chọn, App phải làm giống: Will đứng ngay sau Broker; TLS đứng ngay sau Will; Commit làm tròn lên bội 32. Commit giữ 7 thanh ghi kể cả build không TCP (V3 là 6, thanh ghi thứ 7 chỉ đọc).
+
+TLS giữ cố định: không phải độ dài chuỗi mà là giao thức chuyển chứng chỉ (ICD-003): 71 thanh ghi đọc, trong đó cửa sổ chuyển 64 thanh ghi. Đổi nó là đổi ICD, ngoài phạm vi.
+
+Firmware hiện khóa cứng 96 và 32 bằng `_Static_assert` (`plc_mqtt.c`); chuyển sang tham số thuộc M3.
 
 ### 4.4 Template và sector Payload [ĐỌC `plc_payload_flash.h`; CHỐT chủ dự án]
 - Sector Payload 8192 B (`SPLC_FLASH_SECTOR_SIZE` = 0x2000) chứa ảnh template các slot Pub/HTTP: 16 slot × 512 B, thanh ghi `+64..+319` của mỗi slot, không có header.
@@ -163,7 +188,7 @@ Các mục xếp nối tiếp theo thứ tự `kind_id`, bắt đầu ở `CHAIN
 
 ### 5.3 ALIGN riêng và cụm Broker [CHỐT điểm 3: cách (a)]
 - Timer (`0x0B00..0x0B3F`) và Counter (`0x0B40..0x0B7F`) chung một khoảng `0x100` ở V3. `ALIGN` thuộc từng mục: Counter có `ALIGN` = `0x40`, nên đầu Counter = `ALIGN_0x40(đầu Timer + SPAN Timer)` = `0x0B40`. `ALIGN` đóng băng như `kind_id`.
-- Cụm Broker (`0x3800`, 96), Will (`0x3860`, 32), TLS (`0x3880`, 71), Commit (`0x38E0`) xếp trong `0x3800..0x38FF` với offset cố định. [ĐỀ XUẤT] Coi là một mục `SPAN` = `0x100`, offset bên trong là hằng.
+- Cụm Broker (`0x3800`, 96), Will (`0x3860`, 32), TLS (`0x3880`, 71), Commit (`0x38E0`) là một mục; offset bên trong và `SPAN` tính theo mục 4.8 [CHỐT hướng B]. Với giá trị mặc định cụm nằm trong `0x3800..0x38E6`.
 
 ### 5.4 Vùng cố định [CHỐT điểm 1 và 8; ĐỌC `plc_modbus_cfg.c`]
 Danh sách riêng, không nằm trong mapping. Chuỗi không được đè lên, kiểm bằng `_Static_assert`:
@@ -196,7 +221,7 @@ Danh sách riêng, không nằm trong mapping. Chuỗi không được đè lên
 | Zigbee | 64 | `0x40` | `0x1700` | `0x800` |
 | Pub/HTTP | 16 × 320 | `0x1400` | `0x2000` | 0 |
 | Sub | 8 × 128 | `0x400` | `0x3400` | 0 |
-| Cụm Broker | cố định | `0x100` | `0x3800` | 0 |
+| Cụm Broker | 1 × 231 | `0xE7` | `0x3800` | 0 |
 | Headers | 16 × 48 | `0x300` | `0x3900` | 0 |
 | TCP client | 2 × 208 | `0x1A0` | `0x3C00` | `0x5200` |
 | RULE_XFER | `0x10 + 100 × 16` | `0x650` | `0x9000` | 0 |
@@ -229,6 +254,7 @@ Phần này là đề xuất của firmware. App chưa xác nhận nên chưa l�
 5. Mặt nạ nháp đủ bit cho số khối của từng loại (mục 4.6: MQTT 32 bit, Sub và TCP 8 bit). [CHƯA XÁC MINH] Chưa kiểm mặt nạ của MB_READ, MB_WRITE, Timer, Counter.
 6. `MQTT_PUB_TAGS` và `TCP_TAGS` hợp lệ với công thức mục 4.3 và 4.2 (offset không đè nhau, template vừa `TMPL_BYTES`). Không còn điều kiện `≤ 9`.
 7. Độ dài chuỗi, `MQTT_PUB_TAGS` và `TCP_TAGS` hợp lệ với công thức mục 4.
+8. Bốn độ dài chuỗi của cụm Broker/Will (mục 4.8) đều ≥ 1.
 
 ## 7. Bảng mô tả khối và chữ ký layout [CHỐT điểm 6: đọc theo chỉ số; chi tiết ĐỀ XUẤT]
 
@@ -242,7 +268,7 @@ Bảng nằm trong vùng cố định `0x0A40..0x0AFF` (còn trống: [ĐỌC] m
 
 **Cửa sổ mục** (`0x0A50..0x0A5C`, 13 thanh ghi) [CHỐT điểm 6b, cách B]: `+0` chỉ số mục (đọc/ghi; thanh ghi chọn, đọc lại cho đúng giá trị đã ghi); `+1..+12` chỉ đọc: `kind_id`, `flags` (bit 0 = khối được build; tắt vẫn giữ chỗ), `base`, `count`, `stride`, `max_pins`, `p0..p4` (nghĩa theo `kind_id`), `rsv` (luôn 0, có trong chữ ký).
 
-Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES`. Sub: `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS`. Headers: `HDR_CHARS`. TCP client: `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS`. Loại khác: 0. [SUY LUẬN] `max_pins` của Sub là số pin; Rule và RULE_XFER dùng `count` làm số rule.
+Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES`. Sub: `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS`. Cụm Broker: `BROKER_HOST_CHARS`, `BROKER_CRED_CHARS`, `WILL_TOPIC_CHARS`, `WILL_PAYLOAD_CHARS`. Headers: `HDR_CHARS`. TCP client: `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS`. Loại khác: 0. [SUY LUẬN] `max_pins` của Sub là số pin; Rule và RULE_XFER dùng `count` làm số rule.
 
 **Cách App đọc:** đọc header; ghi chỉ số `i` vào `0x0A50`; đọc 13 thanh ghi; nếu `+0` khác `i` thì bỏ kết quả và đọc lại; lặp cho `i` = 0..(số mục − 1).
 
@@ -288,6 +314,7 @@ Chỉ còn một điểm.
 |---|---|---|
 | 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] đã viết ở mục 5.7 (V4 = 4, bit 18; wifi-io giữ báo 3 tới khi App xác nhận); chờ App, báo sau khi thiết kế chạy đúng trên wifi-io |
 
+- [CHỐT] Cụm Broker/Will/TLS/Commit: tham số hóa bốn độ dài chuỗi, TLS giữ cố định (mục 4.8).
 - [CHỐT] Điểm treo `CHAIN_START`/`RSV`: `RSV` ≠ 0 chỉ của wifi-io; board khác `RSV` = 0 và khai `CHAIN_START` sau vùng cố định, không ở `0x0100` (mục 5.2, 5.5).
 
 Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 và 6b (bảng đọc theo chỉ số, cửa sổ 13 thanh ghi, `LAYOUT_MISMATCH` = 8), 7 (hai macro số tag `MQTT_PUB_TAGS` và `TCP_TAGS`, phạm vi M1 cách (i), kết quả đọc ở mục 4.6), 8 (vùng cố định đã dò).
