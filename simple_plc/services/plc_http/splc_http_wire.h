@@ -11,13 +11,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "splc_opt.h"
+#include "splc_config_block.h"
+
 enum {
     SPLC_HTTP_URL_REGS      = 44,      /* +20..+63: 87 characters + NUL */
     SPLC_HTTP_URL_MAX_CHARS = 87,
     SPLC_HTTP_TMPL_REGS     = 256,     /* +64..+319: 512 characters, NOT NUL-terminated when full */
     SPLC_HTTP_TMPL_CHARS    = 512,
     SPLC_HTTP_BODY_MAX      = 512,
-    SPLC_HTTP_MAX_TAGS      = 8,
+    SPLC_HTTP_MAX_TAGS      = SPLC_CFG_PUB_TAGS,
     SPLC_HTTP_HEADERS_REGS  = 48,      /* per slot, 95 characters + NUL */
     SPLC_HTTP_HEADERS_CHARS = 95
 };
@@ -53,24 +56,26 @@ typedef struct {
     uint16_t timeout_sec;                           /* +3 */
     uint16_t busy_tag;                              /* +4 */
     uint16_t status_tag;                            /* +5 */
-    uint16_t tag_count;                             /* +6: 0..8 (0 = static webhook) */
+    uint16_t tag_count;                             /* +6: 0..MAX_TAGS (0 = static webhook) */
     uint16_t tag_indices[SPLC_HTTP_MAX_TAGS];       /* +7..+14: 0xFFFF when not used */
-    uint16_t done_tag;                              /* +15 */
-    uint16_t error_tag;                             /* +16 */
-    uint16_t tag_decimals;                          /* +17: 2 bits per tag, the App writes 0 */
-    uint16_t reserved[2];                           /* +18..+19: 0 */
-    uint16_t url[SPLC_HTTP_URL_REGS];               /* +20 */
-    uint16_t body_template[SPLC_HTTP_TMPL_REGS];    /* +64 */
+    uint16_t done_tag;                              /* SPLC_OFF_PUB_DONE (mặc định +15) */
+    uint16_t error_tag;
+    uint16_t tag_decimals[SPLC_PUB_DEC_REGS];       /* 2 bits per tag, 8 tags per register; the App writes 0 */
+    uint16_t reserved[2];                           /* 0 */
+    uint16_t url[SPLC_PUB_HEADER_REGS - SPLC_OFF_HTTP_URL]; /* URL + phần đệm tới template (mặc định +20..+63) */
+    uint16_t body_template[SPLC_HTTP_TMPL_REGS];    /* SPLC_PUB_HEADER_REGS (mặc định +64) */
 } splc_http_slot_t;
 
-_Static_assert(offsetof(splc_http_slot_t, tag_count) == 6U * 2U, "tag_count at +6");
-_Static_assert(offsetof(splc_http_slot_t, tag_indices) == 7U * 2U, "tag_indices at +7");
-_Static_assert(offsetof(splc_http_slot_t, done_tag) == 15U * 2U, "done_tag at +15");
-_Static_assert(offsetof(splc_http_slot_t, tag_decimals) == 17U * 2U, "tag_decimals at +17");
-_Static_assert(offsetof(splc_http_slot_t, reserved) == 18U * 2U, "reserved at +18");
-_Static_assert(offsetof(splc_http_slot_t, url) == 20U * 2U, "url at +20");
-_Static_assert(offsetof(splc_http_slot_t, body_template) == 64U * 2U, "template at +64");
-_Static_assert(sizeof(splc_http_slot_t) == 320U * 2U, "slot = 320 registers");
+_Static_assert(offsetof(splc_http_slot_t, tag_indices) == 2U * SPLC_OFF_PUB_TAGS, "tag_indices: cong thuc khac struct");
+_Static_assert(offsetof(splc_http_slot_t, done_tag) == 2U * SPLC_OFF_PUB_DONE, "done_tag: cong thuc khac struct");
+_Static_assert(offsetof(splc_http_slot_t, error_tag) == 2U * SPLC_OFF_PUB_ERROR, "error_tag: cong thuc khac struct");
+_Static_assert(offsetof(splc_http_slot_t, tag_decimals) == 2U * SPLC_OFF_PUB_DECIMALS, "tag_decimals: cong thuc khac struct");
+_Static_assert(offsetof(splc_http_slot_t, url) == 2U * SPLC_OFF_HTTP_URL, "url: cong thuc khac struct");
+_Static_assert(offsetof(splc_http_slot_t, body_template) == 2U * SPLC_OFF_PUB_TEMPLATE, "body_template: cong thuc khac struct");
+#if SPLC_CFG_PUB_TAGS == 8 && SPLC_CFG_PUB_TOPIC_CHARS == 64 && SPLC_CFG_HTTP_URL_CHARS == 87
+_Static_assert(SPLC_OFF_PUB_DONE == 15 && SPLC_OFF_PUB_DECIMALS == 17 && SPLC_OFF_HTTP_URL == 20 &&
+               SPLC_PUB_HEADER_REGS == 64, "bo cuc HTTP mac dinh bi doi");
+#endif
 _Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 == SPLC_HTTP_URL_REGS * 2, "url: 87 characters + NUL in 88 bytes");
 _Static_assert(SPLC_HTTP_HEADERS_CHARS + 1 == SPLC_HTTP_HEADERS_REGS * 2, "headers: 95 characters + NUL in 96 bytes");
 

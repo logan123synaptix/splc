@@ -36,11 +36,11 @@ static const char *TAG = "PLC_MQTT";
 #define TB_DEADBAND_HI  4U
 #define TB_DEADBAND_LO  5U
 #define TB_TAG_COUNT    6U
-#define TB_TAGS         7U     /* 8 registers */
-#define TB_DONE_TAG     15U    /* tag pulsed to 1 for one scan cycle after a publish; 0xFFFF = not used */
-#define TB_ERR_TAG      16U    /* same, after a failed publish attempt; 0xFFFF = not used */
-#define TB_DECIMALS     17U    /* decimal digits of bound tag k, 2 bits each (the App writes 0); +18..+31 reserved */
-#define TB_TOPIC        32U    /* 32 registers = 64 chars */
+#define TB_TAGS         SPLC_OFF_PUB_TAGS
+#define TB_DONE_TAG     SPLC_OFF_PUB_DONE
+#define TB_ERR_TAG      SPLC_OFF_PUB_ERROR
+#define TB_DECIMALS     SPLC_OFF_PUB_DECIMALS
+#define TB_TOPIC        SPLC_OFF_PUB_TOPIC
 #define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 64; 256 registers = 512 chars */
 
 #define TB_TOPIC_CHARS  SPLC_MQTT_MAX_TOPIC_CHARS
@@ -77,7 +77,7 @@ _Static_assert(WL_PAYLOAD + (WL_PAYLOAD_CHARS / 2U) == PLC_MQTT_WILL_REGS,
                "Will layout must end exactly at register 32");
 _Static_assert(PLC_MQTT_WILL_REGS * 2U == PLC_MQTT_WILL_FLASH_SIZE, "Will Flash image is 2 bytes per register");
 
-_Static_assert(SPLC_MQTT_REGS_PER_BLOCK == 320U, "publish block layout assumes 320 registers");
+_Static_assert(SPLC_CFG_PUB_TAGS != 8 || SPLC_MQTT_REGS_PER_BLOCK == 320U, "publish block mac dinh = 320 registers");
 _Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 64-register header");
 _Static_assert(SPLC_MQTT_BROKER_CONFIG_REGS == 96U, "broker layout assumes 96 registers");
 _Static_assert(TB_TEMPLATE + (TB_TMPL_CHARS / 2U) == SPLC_MQTT_REGS_PER_BLOCK,
@@ -220,11 +220,11 @@ static bool broker_app_configured(const uint16_t *brk)
     return broker_enabled(brk) && !broker_host_empty(brk);
 }
 
-/* Decimal digits of bound tag k (0..7): 2 bits each in the TB_DECIMALS register (+17), LSB
+/* Decimal digits of bound tag k: 2 bits each, 8 tags per register from TB_DECIMALS, LSB
  * first (docs/plc_mqtt_design.md section 13, Q8). The App writes 0 today. */
 static uint8_t tag_dec(const uint16_t *blk, unsigned k)
 {
-    return (uint8_t)((blk[TB_DECIMALS] >> (2U * k)) & 0x3U);
+    return (uint8_t)((blk[TB_DECIMALS + k / 8U] >> (2U * (k % 8U))) & 0x3U);
 }
 
 /* Reset the publish state of block i after its running config changed (boot,
@@ -536,7 +536,7 @@ static bool block_valid(const uint16_t *blk, const uint16_t *hdr, unsigned index
 
     const uint16_t tag_count = blk[TB_TAG_COUNT];
     if (tag_count < 1U || tag_count > SPLC_MQTT_MAX_TAGS_PER_BLOCK) {
-        log_warn(TAG, "COMMIT: block %u: tag_count=%u (need 1..8)", index, tag_count);
+        log_warn(TAG, "COMMIT: block %u: tag_count=%u (need 1..%u)", index, tag_count, (unsigned)SPLC_MQTT_MAX_TAGS_PER_BLOCK);
         return fail(SPLC_MQTT_COMMIT_ERR_INVALID_FIELD);
     }
     for (unsigned k = 0; k < SPLC_MQTT_MAX_TAGS_PER_BLOCK; k++) {
@@ -1103,9 +1103,9 @@ static int block_render(unsigned i, const int32_t *cur)
     uint32_t           epoch = 0U;
 
     regs_to_str(&s_brk[BK_CLIENT_ID], SPLC_MQTT_BROKER_CRED_MAX_CHARS, device);
+    memset(&in, 0, sizeof(in));             /* TRƯỚC khi gán: FMT có thể có nhiều ô tag hơn khối publish */
     in.device = (device[0] != '\0') ? device : s_default_device;
     in.count  = (uint8_t)blk[TB_TAG_COUNT];
-    memset(&in, 0, sizeof(in));             /* FMT may have room for more tags than a publish block */
     for (unsigned k = 0; k < SPLC_MQTT_MAX_TAGS_PER_BLOCK; k++) {
         in.tag[k] = blk[TB_TAGS + k];
         in.val[k] = (k < in.count) ? cur[k] : 0;

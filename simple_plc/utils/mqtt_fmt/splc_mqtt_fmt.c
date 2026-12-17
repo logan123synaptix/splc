@@ -6,10 +6,10 @@
 
 #include <float.h>
 
-/* Compact is a publish-only mode. 8 tags: {"d":[ (6) + 8*12 + 7 commas + ],"ts": (7) + 10 + } (1) = 127 (+NUL = 128). */
+/* Compact is a publish-only mode. {"d":[ (6) + N*12 + N-1 commas + ],"ts": (7) + 10 + } (1) + NUL; N = 8 -> 128. */
 _Static_assert(6U + SPLC_CFG_PUB_TAGS * SPLC_MQTT_FMT_NUM_MAX + (SPLC_CFG_PUB_TAGS - 1U) +
-                       7U + SPLC_MQTT_FMT_TS_MAX + 1U + 1U <= 128U,
-               "compact JSON must fit the smallest legal SPLC_MQTT_PAYLOAD_MAX");
+                       7U + SPLC_MQTT_FMT_TS_MAX + 1U + 1U <= SPLC_MQTT_PAYLOAD_MAX,
+               "compact JSON voi so tag Pub nay khong vua SPLC_MQTT_PAYLOAD_MAX");
 
 /* ---------------------------------------------------------------- writer */
 

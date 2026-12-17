@@ -140,7 +140,11 @@ plc_mqtt_write_result_t plc_mqtt_will_write(uint16_t offset, uint16_t quantity,
 /* HTTP Custom Headers of the 16 slots: 0x3900..0x3BFF, 48 registers per slot (95 characters + NUL).
  * Same draft / COMMIT (0x38E0) path as the slots. A slot that is not an enabled HTTP slot must have all
  * 48 registers at 0, otherwise COMMIT refuses with code 5 (SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO). */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_MQTT_HEADERS_BASE        ((unsigned)SPLC_BASE_HEADERS)
+#else
 #define PLC_MQTT_HEADERS_BASE        0x3900U
+#endif
 #define PLC_MQTT_HEADERS_REGS        768U
 
 /* FC03, offset 0..767: the RUNNING Headers. */
@@ -170,7 +174,8 @@ void plc_mqtt_discard_draft(void);
 
 /* Outbound image: the 64-register HEADER (+0..+63) of the 16 slots, 16 x 128 B = 2048 B, slot 0 first.
  * Each register is big-endian, exactly the word FC03 returns. */
-#define PLC_MQTT_FLASH_SIZE   2048U
+/* mặc định 2048; SPLC_CONFIG_FLASH_* còn cố định (M3), lệch thì build firmware báo */
+#define PLC_MQTT_FLASH_SIZE   ((unsigned)(SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_PUB_HEADER_REGS * 2))
 
 /* Payload image: registers +64..+319 of the 16 slots, 16 x 512 B = 8192 B, kept in the Payload sector. */
 #define PLC_MQTT_TMPL_FLASH_SIZE   8192U

@@ -291,7 +291,7 @@ static int render(const splc_http_slot_t *s)
     in.count  = (uint8_t)s->tag_count;
     for (unsigned k = 0; k < SPLC_MQTT_MAX_TAGS_PER_BLOCK; k++) {
         in.tag[k] = s->tag_indices[k];
-        in.dec[k] = (uint8_t)((s->tag_decimals >> (2U * k)) & 0x3U);
+        in.dec[k] = (uint8_t)((s->tag_decimals[k / 8U] >> (2U * (k % 8U))) & 0x3U);
 #if SPLC_REAL_ENABLE
         in.kind[k] = SPLC_MQTT_FMT_KIND_INT;
 #endif
