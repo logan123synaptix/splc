@@ -1,7 +1,7 @@
 # SPLC_CONFIG_BLOCK_NEW: cấu hình khối và sinh địa chỉ (V4)
 
 Đường dẫn đích trong repo: `simple_plc/docs/SPLC_CONFIG_BLOCK_NEW.md`
-Cập nhật: 17/12/2026 (bản 3, sau khi chốt thêm điểm 6b, 7 và cách khai số tag). Nền: `splc` `main` `f228c9e`; file này nằm trên nhánh `v4`.
+Cập nhật: 17/12/2026 (bản 4: công thức stride và offset của mọi khối có tham số nằm trong M1, mục 4.7). Nền: `splc` `main` `f228c9e`; file này nằm trên nhánh `v4`.
 
 Viết lại từ đầu, số liệu lấy từ code ở `f228c9e`. Không kế thừa `SPLC_CONFIG_BLOCK.md` cũ.
 Nhãn: [ĐỌC] đã đọc trong code; [SUY LUẬN] tính tay từ số đã đọc; [ĐỀ XUẤT] chưa chốt; [CHỐT] chủ dự án đã quyết; [CHƯA XÁC MINH] chưa kiểm.
@@ -65,13 +65,13 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Toàn chuỗi | `CHAIN_START` | `0x0100` | [CHỐT] |
 | Rule, RULE_XFER | `RULES` (số rule) | 100, 16 thanh ghi mỗi rule | `MAX_RULES` trong `splc_opt.h` |
 | Timer, Counter | `BLOCKS` | 8 và 8, mỗi khối 8 thanh ghi | `plc_fb.h` |
-| MB_READ, MB_WRITE | `BLOCKS`, `MAX_PINS` | 4 khối × 64 thanh ghi (4 pin) | `plc_mbm.h`, `plc_mbw.h` |
+| MB_READ, MB_WRITE | `BLOCKS`, `MAX_PINS` (mỗi loại riêng) | 4 khối, 4 pin, stride 64 (mục 4.7) | `plc_mbm.h`, `plc_mbw.h` |
 | Pulse | `BLOCKS` | 8 × 16 | `plc_pulse.h` |
 | Wi-Fi | cố định | một ảnh 57 thanh ghi | `plc_wifi.h` |
 | Bảng cổng RS-485 | `PORTS` | 4 × 16 | `plc_mbm.h` |
 | Zigbee | cố định | 64 thanh ghi | `plc_zigbee.h` |
 | Pub / HTTP | `SLOTS`, `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES` | 16, 8, 64, 87, 512 | `splc_mqtt_wire.h`, Payload |
-| Sub | `BLOCKS`, `MAX_PINS`, `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` | 8 khối × 128 thanh ghi, 4 pin × 16 | `splc_mqtt_wire.h` |
+| Sub | `BLOCKS`, `MAX_PINS`, `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` | 8 khối, 4 pin, 32, 24, stride 128 (mục 4.7) | `splc_mqtt_wire.h` |
 | Cụm Broker/Will/TLS/Commit | cố định | `0x100` thanh ghi | mục 5.3 |
 | Headers HTTP | `SLOTS`, `HDR_CHARS` | 16 × 48 thanh ghi (95 ký tự + NUL) | `plc_mqtt.h` |
 | TCP client | `BLOCKS`, `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS` | 2, 8, 63, 15, 31, 255 | `splc_tcp_wire.h` |
@@ -106,15 +106,32 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 ### 4.3 Số tag mỗi khối
 - [CHỐT điểm 7] Hai macro `MQTT_PUB_TAGS` (Pub và HTTP) và `TCP_TAGS` (TCP client), mục 3. Gọi chung là `N` khi nói về một loại. Không có trần thiết kế; `N` > 8 được phép ngay từ M1 ở tầng thuật toán, bảng mô tả và vector (mục 9).
 - [ĐỌC] Mỗi tag là một thanh ghi chỉ số tag. Số chữ số thập phân mỗi tag lưu 2 bit, một thanh ghi chứa 8 tag: `DEC_REGS` = `ceil(N / 8)`.
-- [SUY LUẬN] Offset trong khối Pub/HTTP với `N` = `MQTT_PUB_TAGS`: `+0..+6` không đổi; danh sách tag `+7..+6+N`; `done` ở `+7+N`; `error` ở `+8+N`; `tag_decimals` bắt đầu `+9+N`, dài `DEC_REGS`. Với `N` = 8 ra `+15`, `+16`, `+17` như hiện tại. Vị trí của topic, URL, template và phần dự trữ phía sau tính ở M2.
+- [SUY LUẬN] Offset trong khối Pub/HTTP với `N` = `MQTT_PUB_TAGS`: `+0..+6` không đổi; danh sách tag `+7..+6+N`; `done` ở `+7+N`; `error` ở `+8+N`; `tag_decimals` bắt đầu `+9+N`, dài `DEC_REGS`. Với `N` = 8 ra `+15`, `+16`, `+17` như hiện tại. Vị trí của topic, URL, template: mục 4.7.
 - [ĐỌC `splc_mqtt_fmt.c`, `.h`] Bộ phân tích template chỉ đọc một chữ số sau `val`/`tag`, nên `{val10}` bị từ chối. Mảng `tag[]`, `val[]`, `dec[]`, `kind[]` và một `_Static_assert` dùng `SPLC_MQTT_FMT_MAX_TAGS` = 8.
 - [ĐỀ XUẤT] `SPLC_MQTT_FMT_MAX_TAGS` = số lớn hơn trong `MQTT_PUB_TAGS` và `TCP_TAGS`, tính ở `splc_config_block.h`. Bộ phân tích đọc chỉ số nhiều chữ số, kiểm khoảng 1..tag_count, mỗi khối kiểm `tag_count` ≤ macro của loại đó. Template cũ `{val1}..{val8}` parse y hệt. Làm ở M3.
 - [SUY LUẬN] Đổi `N` đổi layout bên trong khối, không chỉ địa chỉ khối. App và firmware tính offset từ `N` của board.
 
+### 4.7 Công thức stride và offset [CHỐT chủ dự án, 17/12/2026]
+`P` = số pin, `N` = số tag, `R(c)` = `ceil(c/2)` thanh ghi. Với mặc định, mọi giá trị trùng code `f228c9e` [ĐO `test/check_layout_formulas.py`]. Macro trong code có tiền tố `SPLC_CFG_`; `MQTT_PUB_TAGS` là `SPLC_CFG_PUB_TAGS`.
+
+| Khối | Offset | Stride |
+|---|---|---|
+| MB_READ, MB_WRITE | pin `i`: `16 + 12i` | `16 + 12P` |
+| Sub | topic `8`; pin `i`: `8 + R(TOPIC) + i × (4 + R(KEY))` | `8 + R(TOPIC) + P × (4 + R(KEY))`, làm tròn lên bội 64 |
+| Pub / HTTP | xem dưới | `H + TMPL_BYTES/2` |
+| Headers | một chuỗi | `R(HDR_CHARS + 1)` |
+| TCP client | mục 4.2 | mục 4.2 |
+
+Pub / HTTP, `D` = `ceil(N/8)`: tag `7`; `done` `7+N`; `error` `8+N`; số thập phân `9+N`; URL (HTTP) `11+N+D`; phần đầu `H` = max(`9+N+D+R(TOPIC)`, `11+N+D+R(URL+1)`); topic (Pub) `H − R(TOPIC)`; template `H`.
+
+Hai quy tắc firmware tự chọn, App phải làm giống: stride Sub làm tròn lên bội 64; topic Pub nằm cuối phần đầu.
+
+Cụm Broker/Will/TLS/Commit giữ offset cố định (mục 5.3). Rule, Timer, Counter, Pulse, Wi-Fi, bảng cổng, Zigbee giữ stride cố định.
+
 ### 4.4 Template và sector Payload [ĐỌC `plc_payload_flash.h`; CHỐT chủ dự án]
 - Sector Payload 8192 B (`SPLC_FLASH_SECTOR_SIZE` = 0x2000) chứa ảnh template các slot Pub/HTTP: 16 slot × 512 B, thanh ghi `+64..+319` của mỗi slot, không có header.
 - `TMPL_BYTES` phải là ước của 8192 và `SLOTS × TMPL_BYTES ≤ 8192`.
-- Stride Pub/HTTP = phần đầu + `TMPL_BYTES / 2`. Mặc định 64 + 256 = 320.
+- Stride Pub/HTTP = `H + TMPL_BYTES / 2` (mục 4.7). Mặc định 64 + 256 = 320.
 
 ### 4.5 Số rule [ĐỌC `splc_flash_define.h`, `splc_opt.h`]
 - Bản ghi Rule trong Flash = 8 (header) + 32 × RULES + 128 (FB) + 260 (đoạn Pulse, chỉ khi `SPLC_PULSE_ENABLE`), phải vừa sector 8192 B. [SUY LUẬN] RULES ≤ 243 có Pulse, ≤ 251 không có.
@@ -244,12 +261,12 @@ Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h`
 
 Cả bốn mốc thuộc V4. wifi-io dùng cách tính mới ở mọi mốc, giá trị bằng V3. Sang mốc sau chỉ khi mốc trước cho kết quả giống hệt (địa chỉ, offset, Flash record) trên wifi-io.
 
-- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: hai file thư viện, thuật toán sinh địa chỉ, profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4 và bit capability 18 theo mục 5.7 (giá trị đề xuất), test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
-- **M2, offset trong khối tính từ tham số:** thay struct cố định bằng offset tính ra từ công thức, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ.
+- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: hai file thư viện, thuật toán sinh địa chỉ, công thức stride và offset của mọi khối có tham số (mục 4.7), profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4 và bit capability 18 theo mục 5.7 (giá trị đề xuất), test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
+- **M2, firmware dùng offset từ công thức:** thay struct cố định bằng offset ở mục 4.7, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ.
 - **M3, kích thước theo tham số:** mảng tĩnh, mặt nạ nháp, Flash record, số sector Payload theo tham số; bộ phân tích template nhiều chữ số; `SPLC_MQTT_FMT_MAX_TAGS` theo hai macro số tag.
 - **M4, lớp board người dùng:** `SPLC_BOARD_USER`, số tag sinh từ layout, mặt nạ nháp 64 bit. Khi có nhu cầu.
 
-Board chỉ đổi số khối hoặc số pin cần M1 và M3. Board đổi số tag hoặc độ dài chuỗi cần M2 và M3.
+Địa chỉ, stride, offset theo tham số đã đúng từ M1. Để firmware chạy thật: board đổi số khối hoặc số pin cần M3; board đổi số tag hoặc độ dài chuỗi cần M2 và M3.
 
 [ĐỀ XUẤT] Cho tới khi M3 xong, firmware chỉ build với số tag ≤ 8 (assert tạm ở lớp firmware, không ở thuật toán và vector). Chủ dự án xác nhận.
 
@@ -268,5 +285,7 @@ Chỉ còn một điểm.
 | Điểm | Nội dung | Trạng thái |
 |---|---|---|
 | 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] đã viết ở mục 5.7 (V4 = 4, bit 18; wifi-io giữ báo 3 tới khi App xác nhận); chờ App, báo sau khi thiết kế chạy đúng trên wifi-io |
+
+- Board để `RSV` = 0 với `CHAIN_START` = `0x0100` bị đè lên `0x0800` [ĐO test host]. [ĐỀ XUẤT] board đó khai `CHAIN_START` = `0x0B00`. Chờ chủ dự án.
 
 Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 và 6b (bảng đọc theo chỉ số, cửa sổ 13 thanh ghi, `LAYOUT_MISMATCH` = 8), 7 (hai macro số tag `MQTT_PUB_TAGS` và `TCP_TAGS`, phạm vi M1 cách (i), kết quả đọc ở mục 4.6), 8 (vùng cố định đã dò).
