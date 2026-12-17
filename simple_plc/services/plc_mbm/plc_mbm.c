@@ -49,8 +49,8 @@ _Static_assert(SPLC_MBM_PORT_COUNT >= 1 && SPLC_MBM_PORT_COUNT <= (int)PLC_MBM_P
 #define F_PIN_COUNT    11U
 #define F_READ_MODE    12U
 #define F_TRIG_TAG     13U
-#define F_PINS         16U
-#define PIN_REGS       12U
+#define F_PINS         ((unsigned)SPLC_MB_HEADER_REGS)
+#define PIN_REGS       ((unsigned)SPLC_MB_PIN_REGS)
 #define P_TAG          0U
 #define P_OFFSET       1U
 #define P_TYPE         2U

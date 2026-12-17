@@ -33,12 +33,12 @@ static const char *TAG = "PLC_MBW";
 #define F_BUSY_TAG     13U
 #define F_ERROR_TAG    14U
 #define F_ERRCODE_TAG  15U
-#define F_PAYLOAD      16U
+#define F_PAYLOAD      ((unsigned)SPLC_MB_HEADER_REGS)
 #define F_CH_TAG       16U  /* Channel mode */
 #define F_CMD_TAG      17U
 #define F_PARAM_TAG    18U
 
-#define PIN_REGS       12U
+#define PIN_REGS       ((unsigned)SPLC_MB_PIN_REGS)
 #define P_TAG          0U
 #define P_OFFSET       1U
 #define P_TYPE         2U

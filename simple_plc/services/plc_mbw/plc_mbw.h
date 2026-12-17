@@ -70,6 +70,7 @@
 #include <stdint.h>
 
 #include "splc_opt.h"
+#include "splc_config_block.h"
 
 #if SPLC_MBW_ENABLE
 
@@ -77,14 +78,32 @@
 extern "C" {
 #endif
 
+/* Số khối, số pin, stride: công thức trong splc_config_block.h (board khai tham số).
+ * Địa chỉ gốc: theo chuỗi khi board khai profile, 0x1100 khi không.
+ * Mặc định: 4 khối, 4 pin, stride 64. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_MBW_BASE          ((unsigned)SPLC_BASE_MB_WRITE)
+#else
 #define PLC_MBW_BASE          0x1100U
-#define PLC_MBW_BLOCKS        4U
-#define PLC_MBW_BLOCK_REGS    64U
-#define PLC_MBW_REGS          (PLC_MBW_BLOCKS * PLC_MBW_BLOCK_REGS)   /* 256 */
-#define PLC_MBW_FLASH_SIZE    (PLC_MBW_REGS * 2U)                     /* 512 */
-#define PLC_MBW_MAX_PINS      4U
+#endif
+#define PLC_MBW_BLOCKS        ((unsigned)SPLC_CFG_MB_WRITE_BLOCKS)
+#define PLC_MBW_BLOCK_REGS    ((unsigned)SPLC_STRIDE_MB_WRITE)
+#define PLC_MBW_REGS          (PLC_MBW_BLOCKS * PLC_MBW_BLOCK_REGS)   /* mặc định 256 */
+#define PLC_MBW_FLASH_SIZE    (PLC_MBW_REGS * 2U)                     /* mặc định 512 */
+#define PLC_MBW_MAX_PINS      ((unsigned)SPLC_CFG_MB_WRITE_PINS)
 #define PLC_MBW_MAX_COUNT     16U   /* Direct: registers / coils per frame the firmware accepts */
 #define PLC_MBW_MAX_CHANNELS  32U   /* ChannelIndexed: channels per block (lit state is a 32-bit mask) */
+
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(SPLC_CFG_MB_WRITE_BLOCKS >= 1 && SPLC_CFG_MB_WRITE_BLOCKS <= 8,
+               "MB_WRITE: 1..8 khoi (mat na nhap 8 bit)");
+_Static_assert(SPLC_CFG_MB_WRITE_PINS >= 1, "MB_WRITE: so pin >= 1");
+_Static_assert(PLC_MBW_BLOCK_REGS >= 19U, "MB_WRITE: ChannelIndexed dung offset 16..18");
+#if SPLC_CFG_MB_WRITE_BLOCKS == 4 && SPLC_CFG_MB_WRITE_PINS == 4
+_Static_assert(PLC_MBW_BLOCK_REGS == 64U && PLC_MBW_REGS == 256U && PLC_MBW_FLASH_SIZE == 512U,
+               "MB_WRITE mac dinh phai bang gia tri cu (V3)");
+#endif
+#endif
 
 typedef enum {
     PLC_MBW_WRITE_OK = 0,

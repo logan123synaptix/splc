@@ -82,6 +82,7 @@
 #include <stdint.h>
 
 #include "splc_opt.h"
+#include "splc_config_block.h"
 
 #if SPLC_MBM_ENABLE
 
@@ -91,10 +92,17 @@
 extern "C" {
 #endif
 
+/* Số khối, số pin, stride: công thức trong splc_config_block.h (board khai tham số).
+ * Địa chỉ gốc: theo chuỗi khi board khai profile, 0x1000 khi không.
+ * Mặc định: 4 khối, 4 pin, stride 64. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_MBM_BASE          ((unsigned)SPLC_BASE_MB_READ)
+#else
 #define PLC_MBM_BASE          0x1000U
-#define PLC_MBM_BLOCKS        4U
-#define PLC_MBM_BLOCK_REGS    64U
-#define PLC_MBM_REGS          (PLC_MBM_BLOCKS * PLC_MBM_BLOCK_REGS)   /* 256 */
+#endif
+#define PLC_MBM_BLOCKS        ((unsigned)SPLC_CFG_MB_READ_BLOCKS)
+#define PLC_MBM_BLOCK_REGS    ((unsigned)SPLC_STRIDE_MB_READ)
+#define PLC_MBM_REGS          (PLC_MBM_BLOCKS * PLC_MBM_BLOCK_REGS)   /* mặc định 256 */
 /* RS-485 port table (SPLC-SPEC-MBM-003). */
 #define PLC_MBM_PORT_BASE         0x1400U
 #define PLC_MBM_PORT_MAX          4U                                   /* wire capacity, not the device's port count */
@@ -109,7 +117,17 @@ extern "C" {
 
 /* Flash image: the 256 block registers, then the 64 port-table registers. */
 #define PLC_MBM_FLASH_SIZE    ((PLC_MBM_REGS + PLC_MBM_PORT_TABLE_REGS) * 2U)   /* 640 */
-#define PLC_MBM_MAX_PINS      4U
+#define PLC_MBM_MAX_PINS      ((unsigned)SPLC_CFG_MB_READ_PINS)
+
+#if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(SPLC_CFG_MB_READ_BLOCKS >= 1 && SPLC_CFG_MB_READ_BLOCKS <= 8,
+               "MB_READ: 1..8 khoi (mat na nhap 8 bit)");
+_Static_assert(SPLC_CFG_MB_READ_PINS >= 1, "MB_READ: so pin >= 1");
+#if SPLC_CFG_MB_READ_BLOCKS == 4 && SPLC_CFG_MB_READ_PINS == 4
+_Static_assert(PLC_MBM_BLOCK_REGS == 64U && PLC_MBM_REGS == 256U && PLC_MBM_FLASH_SIZE == 640U,
+               "MB_READ mac dinh phai bang gia tri cu (V3)");
+#endif
+#endif
 
 /* Capability bit MODBUS_MASTER of 0x0A08 (App header SPLC_CAP_MODBUS_MASTER). */
 #define PLC_MBM_CAP_MODBUS_MASTER  0x00000100UL

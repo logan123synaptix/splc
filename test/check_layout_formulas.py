@@ -8,16 +8,17 @@ S = pathlib.Path(__file__).resolve().parent.parent / "simple_plc" / "services"
 from layout_formulas import R, mb, sub, pubhttp, tcp, cluster
 
 # ---------------- PHẦN 1: đối chiếu với code ----------------
-def from_structs(items):
+def from_structs(items, opts="", inc=()):
     """items: (nhãn, biểu thức C) -> giá trị do gcc tính từ header thật."""
     src = ('#include <stdio.h>\n#include <stddef.h>\n#include "plc_mqtt/splc_mqtt_wire.h"\n'
            '#include "plc_http/splc_http_wire.h"\n#include "plc_tcp_client/splc_tcp_wire.h"\n'
+           + "".join(f'#include "{h}"\n' for h in inc) +
            'int main(void){\n' + "".join(f'printf("%d\\n",(int)({e}));\n' for _, e in items) + "return 0;}\n")
     with tempfile.TemporaryDirectory() as d:
         c, x = pathlib.Path(d, "a.c"), pathlib.Path(d, "a")
         c.write_text(src)
-        pathlib.Path(d, "splcopts.h").write_text("")   # splc_opt.h cần file này; rỗng = mặc định
-        subprocess.run(["gcc", f"-I{d}", f"-I{S}", f"-I{S.parent / 'config'}", str(c), "-o", str(x)], check=True)
+        pathlib.Path(d, "splcopts.h").write_text(opts)   # splc_opt.h cần file này; rỗng = mặc định
+        subprocess.run(["gcc", f"-I{d}", f"-I{S}", f"-I{S.parent / 'config'}", f"-I{S.parent / 'port' / 'modbus_serial'}", str(c), "-o", str(x)], check=True)
         out = subprocess.check_output([str(x)], text=True).split()
     return {k: int(v) for (k, _), v in zip(items, out)}
 
@@ -54,12 +55,21 @@ for tag, s, f, m in (("pub", stride, pf, pub_map), ("http", stride, hf, http_map
     check(f"{tag}.stride", s, code[f"{tag}.stride"])
     for k in m: check(f"{tag}.{k}", f[k][0], code[f"{tag}.{k}"])
 
-for name, path in (("MB_READ", "plc_mbm/plc_mbm"), ("MB_WRITE", "plc_mbw/plc_mbw")):
-    s, f = mb(define(path + ".h", "PLC_M%s_MAX_PINS" % ("BM" if "mbm" in path else "BW")))
-    check(f"{name}.stride", s, define(path + ".h", "PLC_M%s_BLOCK_REGS" % ("BM" if "mbm" in path else "BW")))
-    pins = define(path + ".c", "F_PINS" if "mbm" in path else "F_PAYLOAD")
-    check(f"{name}.pin0", f["pin0"][0], pins)
-check("MB_READ.pin_len", mb(4)[1]["pin0"][1], define("plc_mbm/plc_mbm.c", "PIN_REGS"))
+# MB_READ / MB_WRITE: các hằng giờ là biểu thức công thức, nên để gcc tính từ header thật (plc_mbm.h, plc_mbw.h)
+# rồi so với công thức Python độc lập và với giá trị V3 cũ (4 khối, 4 pin, stride 64, header 16, pin 12).
+MBK = ("PLC_MBM_MAX_PINS", "PLC_MBM_BLOCK_REGS", "PLC_MBM_BLOCKS", "PLC_MBW_MAX_PINS", "PLC_MBW_BLOCK_REGS",
+       "PLC_MBW_BLOCKS", "SPLC_OFF_MB_PIN(0)", "SPLC_MB_PIN_REGS")
+mc = from_structs([(k, k) for k in MBK], opts="#define SPLC_MBM_ENABLE 1\n#define SPLC_MBW_ENABLE 1\n",
+                  inc=("plc_mbm/plc_mbm.h", "plc_mbw/plc_mbw.h"))
+for name, pre in (("MB_READ", "PLC_MBM"), ("MB_WRITE", "PLC_MBW")):
+    s_, f_ = mb(mc[pre + "_MAX_PINS"])
+    check(f"{name}.stride", s_, mc[pre + "_BLOCK_REGS"])
+    check(f"{name}.pin0", f_["pin0"][0], mc["SPLC_OFF_MB_PIN(0)"])
+    check(f"{name}.pin_len", f_["pin0"][1], mc["SPLC_MB_PIN_REGS"])
+    for k, v in {"_BLOCKS": 4, "_MAX_PINS": 4, "_BLOCK_REGS": 64}.items():
+        check(f"{name} mặc định = V3: {pre + k}", mc[pre + k], v)
+check("MB mặc định = V3: SPLC_OFF_MB_PIN(0)", mc["SPLC_OFF_MB_PIN(0)"], 16)
+check("MB mặc định = V3: SPLC_MB_PIN_REGS", mc["SPLC_MB_PIN_REGS"], 12)
 
 W, H = "plc_mqtt/splc_mqtt_wire.h", "plc_mqtt_sub/plc_mqtt_sub.h"
 # Sub: các hằng giờ là biểu thức công thức trong splc_config_block.h, nên để gcc tính từ header thật
