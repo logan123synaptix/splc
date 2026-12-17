@@ -38,7 +38,20 @@
 #include "mb_port.h"   /* adapter for libs/mb_master_slave (port/mb_port/) */
 #endif
 
+
+/* Bảng mô tả khối 0x0A40 (SPLC_CONFIG_BLOCK_NEW.md mục 7): có khi build khai SPLC_BOARD_PROFILE_H. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define SPLC_LAYOUT_TABLE_ENABLE 1
+#include "splc_layout_table.h"
+#else
+#define SPLC_LAYOUT_TABLE_ENABLE 0
+#endif
+
 static const char *TAG = "PLC_MODBUS_CFG";
+
+#if SPLC_LAYOUT_TABLE_ENABLE
+static splc_lt_t s_x_layout;   /* thanh ghi chọn 0x0A50, dùng chung mọi transport */
+#endif
 
 /* Drop the Zigbee draft on every COMMIT path that ends without applying it. */
 #if SPLC_ZIGBEE_ENABLE
@@ -202,7 +215,7 @@ static void read_device_resource_info(uint16_t offset, uint16_t quantity, uint16
     }
 }
 
-#define SPLC_HAS_HW_CAPS (SPLC_MQTT_ENABLE || SPLC_MBM_ENABLE || (SPLC_MODBUS_MAX_TRANSPORTS > 1) || SPLC_WIFI_ENABLE || SPLC_REAL_ENABLE || SPLC_ZIGBEE_ENABLE)
+#define SPLC_HAS_HW_CAPS (SPLC_MQTT_ENABLE || SPLC_MBM_ENABLE || (SPLC_MODBUS_MAX_TRANSPORTS > 1) || SPLC_WIFI_ENABLE || SPLC_REAL_ENABLE || SPLC_ZIGBEE_ENABLE || SPLC_LAYOUT_TABLE_ENABLE)
 #if SPLC_HAS_HW_CAPS
 /* --- HARDWARE_CAPABILITIES (0x0A08-0x0A09, RO, uint32, High Word first) -------------------------
  * App contract: docs/platform/SimplePLC_App_MCU_Structs_v2.0 (paa) and simpleplc_protocol_v2_0.h,
@@ -253,6 +266,9 @@ static void read_hw_capabilities(uint16_t offset, uint16_t quantity, uint16_t *r
 #endif
 #if SPLC_ZIGBEE_ENABLE
     caps |= plc_zigbee_capability();       /* 0x8000, only once the host registered its Zigbee port */
+#endif
+#if SPLC_LAYOUT_TABLE_ENABLE
+    caps |= SPLC_CAP_LAYOUT_TABLE;     /* 0x00040000 */
 #endif
     if (g_device_resource_info.max_rules > 0U)        { caps |= SPLC_CAP_BASE_LOGIC; }
     if (g_device_resource_info.vreg_retain_count > 0U) { caps |= SPLC_CAP_RETENTIVE; }
@@ -1504,6 +1520,16 @@ static void read_tcp_blocks(uint16_t offset, uint16_t quantity, uint16_t *regist
 }
 #endif
 
+#if SPLC_LAYOUT_TABLE_ENABLE
+/* The table entry keeps the request inside 0x0A40..0x0A5C, so splc_lt_read() cannot refuse it. */
+static void read_layout_table(uint16_t address, uint16_t quantity, uint16_t *registers_out)
+{
+    for (uint16_t i = 0; i < quantity; i++) {
+        (void)splc_lt_read(&s_x_layout, (uint16_t)(address + i), &registers_out[i]);
+    }
+}
+#endif
+
 typedef struct {
     uint16_t        start_addr;
     uint16_t        end_addr;   /* Inclusive */
@@ -1534,6 +1560,9 @@ static const modbus_block_t s_blocks[] = {
     { 0x0A0A, 0x0A0A, true,  read_rs485_port_count,       NULL },   /* RO */
 #endif
     { 0x0A20, 0x0A24, true,  read_diag_block,             NULL },   /* 0x0A20 writes handled in cb_write_*, not here */
+#if SPLC_LAYOUT_TABLE_ENABLE
+    { SPLC_LT_HDR_ADDR, SPLC_LT_LAST_ADDR, false, read_layout_table, NULL },   /* 0x0A50 writes handled in cb_write_multiple_registers */
+#endif
     { 0x0B00, 0x0B7F, true,  plc_fb_read,                 NULL },   /* FC16 writes handled in cb_write_multiple_registers (needs distinct exceptions) */
 #if SPLC_MQTT_ENABLE
     { 0x2000, 0x33FF, true,  plc_mqtt_telemetry_read,     NULL },   /* outbound slots 0..15, 16 x 320; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
@@ -1602,6 +1631,75 @@ _Static_assert(PLC_MQTT_TLS_BASE == 0x3880U && PLC_MQTT_TLS_BASE + PLC_MQTT_TLS_
 #if SPLC_PULSE_ENABLE
 _Static_assert(PLC_PULSE_BASE == 0x1200U, "PULSE base");
 _Static_assert(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U == 0x12FFU, "PULSE window = 0x1200..0x12FF");
+#endif
+
+#if SPLC_LAYOUT_TABLE_ENABLE
+/* Bảng phải nói đúng điều firmware đang phục vụ. Tham số chưa tham số hóa được thì khóa ở giá trị
+ * hiện tại; M2/M3 gỡ dần từng dòng khi loại khối đó dùng công thức. */
+#define LT_NOW(p, v)  _Static_assert((p) == (v), "M1: firmware chua doi duoc " #p)
+_Static_assert(SPLC_CFG_RULES == MAX_RULES, "so rule trong bang khac MAX_RULES");
+LT_NOW(SPLC_CFG_CHAIN_START, 0x0100);
+LT_NOW(SPLC_CFG_TIMER_BLOCKS, 8);
+LT_NOW(SPLC_CFG_COUNTER_BLOCKS, 8);
+LT_NOW(SPLC_CFG_MB_READ_BLOCKS, 4);
+LT_NOW(SPLC_CFG_MB_WRITE_BLOCKS, 4);
+LT_NOW(SPLC_CFG_PULSE_BLOCKS, 8);
+LT_NOW(SPLC_CFG_PORTS, 4);
+LT_NOW(SPLC_CFG_PUB_SLOTS, 16);
+LT_NOW(SPLC_CFG_SUB_BLOCKS, 8);
+LT_NOW(SPLC_CFG_HDR_SLOTS, 16);
+LT_NOW(SPLC_CFG_TCP_BLOCKS, 2);
+LT_NOW(SPLC_CFG_MB_READ_PINS, 4);
+LT_NOW(SPLC_CFG_MB_WRITE_PINS, 4);
+LT_NOW(SPLC_CFG_SUB_PINS, 4);
+LT_NOW(SPLC_CFG_SUB_TOPIC_CHARS, 32);
+LT_NOW(SPLC_CFG_SUB_KEY_CHARS, 24);
+LT_NOW(SPLC_CFG_PUB_TAGS, 8);
+LT_NOW(SPLC_CFG_PUB_TOPIC_CHARS, 64);
+LT_NOW(SPLC_CFG_HTTP_URL_CHARS, 87);
+LT_NOW(SPLC_CFG_TMPL_BYTES, 512);
+LT_NOW(SPLC_CFG_HDR_CHARS, 95);
+LT_NOW(SPLC_CFG_BROKER_HOST_CHARS, 64);
+LT_NOW(SPLC_CFG_BROKER_CRED_CHARS, 32);
+LT_NOW(SPLC_CFG_WILL_TOPIC_CHARS, 32);
+LT_NOW(SPLC_CFG_WILL_PAYLOAD_CHARS, 30);
+LT_NOW(SPLC_CFG_TCP_TAGS, 8);
+LT_NOW(SPLC_CFG_TCP_HOST_CHARS, 63);
+LT_NOW(SPLC_CFG_TCP_HB_CHARS, 15);
+LT_NOW(SPLC_CFG_TCP_REG_CHARS, 31);
+LT_NOW(SPLC_CFG_TCP_TMPL_CHARS, 255);
+_Static_assert(SPLC_BASE_RULE == 0x0100U, "dia chi RULE trong bang khac firmware");
+_Static_assert(SPLC_BASE_TIMER == PLC_FB_ADDR_BASE, "dia chi TIMER trong bang khac firmware");
+_Static_assert(SPLC_BASE_COUNTER == PLC_FB_ADDR_BASE + 0x40U, "dia chi COUNTER trong bang khac firmware");
+_Static_assert(SPLC_BASE_RULE_XFER == 0x9000U, "dia chi RULE_XFER trong bang khac firmware");
+#if SPLC_MBM_ENABLE
+_Static_assert(SPLC_BASE_MB_READ == PLC_MBM_BASE, "dia chi MB_READ trong bang khac firmware");
+_Static_assert(SPLC_BASE_PORT_TABLE == PLC_MBM_PORT_BASE, "dia chi PORT_TABLE trong bang khac firmware");
+#endif
+#if SPLC_MBM_ENABLE && SPLC_MBW_ENABLE
+_Static_assert(SPLC_BASE_MB_WRITE == PLC_MBW_BASE, "dia chi MB_WRITE trong bang khac firmware");
+#endif
+#if SPLC_PULSE_ENABLE
+_Static_assert(SPLC_BASE_PULSE == PLC_PULSE_BASE, "dia chi PULSE trong bang khac firmware");
+#endif
+#if SPLC_WIFI_ENABLE
+_Static_assert(SPLC_BASE_WIFI == PLC_WIFI_BASE, "dia chi WIFI trong bang khac firmware");
+#endif
+#if SPLC_ZIGBEE_ENABLE
+_Static_assert(SPLC_BASE_ZIGBEE == PLC_ZIGBEE_BASE, "dia chi ZIGBEE trong bang khac firmware");
+#endif
+#if SPLC_MQTT_ENABLE
+_Static_assert(SPLC_BASE_PUB_HTTP == PLC_MQTT_TELEMETRY_BASE, "dia chi PUB_HTTP trong bang khac firmware");
+_Static_assert(SPLC_BASE_BROKER_CLUSTER == PLC_MQTT_BROKER_BASE, "dia chi BROKER_CLUSTER trong bang khac firmware");
+_Static_assert(SPLC_BASE_HEADERS == PLC_MQTT_HEADERS_BASE, "dia chi HEADERS trong bang khac firmware");
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+_Static_assert(SPLC_BASE_SUB == PLC_MQTT_SUB_BASE, "dia chi SUB trong bang khac firmware");
+#endif
+#if SPLC_TCP_ENABLE
+_Static_assert(SPLC_BASE_TCP_CLIENT == PLC_TCP_BASE, "dia chi TCP_CLIENT trong bang khac firmware");
+#endif
+#undef LT_NOW
 #endif
 
 static const modbus_block_t *find_block(uint16_t address)
@@ -1673,6 +1771,20 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
      * A request that merely ENDS at/after 0x0A20 from below starts in an
      * unmapped gap and is rejected by the table path as usual.
      */
+#if SPLC_LAYOUT_TABLE_ENABLE
+    /* Layout table: only the select register 0x0A50 is writable, one register at a time. */
+    if (address >= SPLC_LT_HDR_ADDR && address <= SPLC_LT_LAST_ADDR) {
+        if (quantity != 1U) {
+            return NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
+        }
+        switch (splc_lt_write(&s_x_layout, address, registers[0])) {
+        case SPLC_LT_WR_OK:            return NMBS_ERROR_NONE;
+        case SPLC_LT_WR_ILLEGAL_VALUE: return NMBS_EXCEPTION_ILLEGAL_DATA_VALUE;
+        default:                       return NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
+        }
+    }
+#endif
+
     if (address >= 0x0900U && address <= 0x09FFU) {
         return write_runtime_tag_values(address, quantity, registers);
     }
@@ -2045,6 +2157,13 @@ static bool transport_config_ok(const modbus_transport_t *t, const char *who)
 void plc_modbus_cfg_init(const modbus_transport_t *transport)
 {
     s_initialized  = false;
+#if SPLC_LAYOUT_TABLE_ENABLE
+    splc_lt_init(&s_x_layout);
+    if (g_device_resource_info.wire_profile != SPLC_CFG_WIRE_PROFILE) {
+        log_warn(TAG, "layout table: wire_profile %u khac SPLC_CFG_WIRE_PROFILE %u",
+                 (unsigned)g_device_resource_info.wire_profile, (unsigned)SPLC_CFG_WIRE_PROFILE);
+    }
+#endif
     s_transport    = *transport;
     s_boot_tick_ms = sx_get_tick_ms();
 

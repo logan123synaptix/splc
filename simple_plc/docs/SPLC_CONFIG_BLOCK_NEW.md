@@ -280,9 +280,11 @@ Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BY
 
 **Phạm vi M1 và cách kiểm** [ĐỀ XUẤT]: `splc_layout_table.h` là thư viện thuần logic (sinh dữ liệu bảng, hàm đọc theo địa chỉ, hàm ghi thanh ghi chọn, CRC-32), chưa nối vào `plc_modbus_cfg.c`; việc nối là một bước firmware riêng để chủ dự án build và nạp. Board khai thêm `SPLC_CFG_WIRE_PROFILE`; `flags` mặc định 1, board tắt khối bằng `SPLC_LT_FLAGS_<TÊN>` = 0 [ĐỀ XUẤT]. Kiểm bằng `test/layout_table.py` (bản Python tham chiếu độc lập, chữ ký bằng `zlib.crc32`) và `test/test_layout_table_host.py` (dịch bản C, so từng thanh ghi cho wifi-io và các profile khác).
 
+**Nối vào firmware (bước cuối của M1):** `plc_modbus_cfg.c` phục vụ bảng và khai bit 18 khi build khai `SPLC_BOARD_PROFILE_H`; board không khai thì như cũ. Ghi `0x0A50` mỗi lần 1 thanh ghi; ghi nhiều hơn, hoặc ghi chỗ khác trong bảng: exception `0x02`. Cờ khối suy từ `SPLC_*_ENABLE`. Cho tới khi M2/M3 xong, `_Static_assert` khóa các tham số ở giá trị firmware đang phục vụ (riêng số rule theo `MAX_RULES`). Kiểm trên host: `test/test_layout_modbus_host.py`.
+
 **Lưới an toàn:** App so chữ ký board báo với chữ ký mình tính từ hai file và profile; lệch thì cảnh báo thay vì đọc sai âm thầm. Board lạ thì đọc bảng.
 
-**Đã chốt (điểm 6b):** mã lỗi `LAYOUT_MISMATCH` = 8 (thêm vào `SPLC_ErrorCode` trong `plc_error.h`, [ĐỌC] enum hiện có 0..7); thanh ghi chọn chỉ số là thanh ghi đầu cửa sổ mục, có echo; giữ `rsv` mỗi mục. Thanh ghi chọn `0x0A50` là thanh ghi ghi duy nhất trong vùng này, cần một trình xử lý ghi chỉ chấp nhận địa chỉ đó. `SPLC_ERROR_LAYOUT_MISMATCH` = 8 đã thêm vào `plc_error.h` (không đổi giá trị cũ). `SPLC_WIRE_PROFILE_V4` = 4 đã thêm vào enum ở `plc_device.h`; `SPLC_CAP_LAYOUT_TABLE` (bit 18) định nghĩa trong `splc_layout_table.h`. Cả hai còn là đề xuất của điểm 5 (mục 11), chưa nối vào `plc_modbus_cfg.c`, và wifi-io vẫn báo 3.
+**Đã chốt (điểm 6b):** mã lỗi `LAYOUT_MISMATCH` = 8 (thêm vào `SPLC_ErrorCode` trong `plc_error.h`, [ĐỌC] enum hiện có 0..7); thanh ghi chọn chỉ số là thanh ghi đầu cửa sổ mục, có echo; giữ `rsv` mỗi mục. Thanh ghi chọn `0x0A50` là thanh ghi ghi duy nhất trong vùng này, cần một trình xử lý ghi chỉ chấp nhận địa chỉ đó. `SPLC_ERROR_LAYOUT_MISMATCH` = 8 đã thêm vào `plc_error.h` (không đổi giá trị cũ). `SPLC_WIRE_PROFILE_V4` = 4 đã thêm vào enum ở `plc_device.h`; `SPLC_CAP_LAYOUT_TABLE` (bit 18) định nghĩa trong `splc_layout_table.h`. Cả hai còn là đề xuất của điểm 5 (mục 11); wifi-io vẫn báo 3.
 
 ## 8. Đồng bộ với App
 

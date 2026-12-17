@@ -1,6 +1,7 @@
 /* Bảng mô tả khối 0x0A40 (SPLC_CONFIG_BLOCK_NEW.md, mục 7). Thuần logic, không phụ thuộc phần cứng.
  * Sinh dữ liệu bảng từ splc_config_block.h, đọc theo địa chỉ, xử lý ghi thanh ghi chọn, CRC-32.
- * Chưa nối vào plc_modbus_cfg.c: firmware hiện tại chưa include file này.
+ * plc_modbus_cfg.c include file này khi build khai SPLC_BOARD_PROFILE_H. File phải được include
+ * SAU splc_opt.h để cờ khối suy đúng từ SPLC_*_ENABLE.
  * Board phải khai SPLC_CFG_WIRE_PROFILE (cùng giá trị với wire_profile trong resource info). */
 #ifndef SPLC_LAYOUT_TABLE_H
 #define SPLC_LAYOUT_TABLE_H
@@ -14,7 +15,7 @@
 #endif
 
 /* Bit 18 của HARDWARE_CAPABILITIES (0x0A08): board có bảng mô tả khối 0x0A40.
- * [ĐỀ XUẤT mục 5.7, chờ App xác nhận]. Chưa nối vào plc_modbus_cfg.c. */
+ * [ĐỀ XUẤT mục 5.7, chờ App xác nhận]. */
 #define SPLC_CAP_LAYOUT_TABLE   0x00040000UL
 _Static_assert(SPLC_CAP_LAYOUT_TABLE == (1UL << 18), "SPLC_CAP_LAYOUT_TABLE phai la bit 18");
 
@@ -35,8 +36,8 @@ enum { SPLC_LT_F_KIND, SPLC_LT_F_FLAGS, SPLC_LT_F_BASE, SPLC_LT_F_COUNT, SPLC_LT
        SPLC_LT_F_MAX_PINS, SPLC_LT_F_P0, SPLC_LT_F_P1, SPLC_LT_F_P2, SPLC_LT_F_P3, SPLC_LT_F_P4,
        SPLC_LT_F_RSV };
 
-/* ---- flags: bit 0 = khối được build (tắt vẫn giữ chỗ). [ĐỀ XUẤT] Mặc định 1; board tắt khối
- *      thì khai -DSPLC_LT_FLAGS_<TÊN>=0. Các bit khác bằng 0. ---- */
+/* ---- flags: bit 0 = khối được build (tắt vẫn giữ chỗ), suy từ SPLC_*_ENABLE; macro ENABLE không
+ *      khai (test host thuần thư viện) thì tính là 1. Các bit khác bằng 0. ---- */
 #ifndef SPLC_LT_FLAGS_RULE
 #define SPLC_LT_FLAGS_RULE 1
 #endif
@@ -47,37 +48,81 @@ enum { SPLC_LT_F_KIND, SPLC_LT_F_FLAGS, SPLC_LT_F_BASE, SPLC_LT_F_COUNT, SPLC_LT
 #define SPLC_LT_FLAGS_COUNTER 1
 #endif
 #ifndef SPLC_LT_FLAGS_MB_READ
+#if (defined(SPLC_MBM_ENABLE) && !SPLC_MBM_ENABLE)
+#define SPLC_LT_FLAGS_MB_READ 0
+#else
 #define SPLC_LT_FLAGS_MB_READ 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_MB_WRITE
+#if (defined(SPLC_MBM_ENABLE) && !SPLC_MBM_ENABLE) || (defined(SPLC_MBW_ENABLE) && !SPLC_MBW_ENABLE)
+#define SPLC_LT_FLAGS_MB_WRITE 0
+#else
 #define SPLC_LT_FLAGS_MB_WRITE 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_PULSE
+#if (defined(SPLC_PULSE_ENABLE) && !SPLC_PULSE_ENABLE)
+#define SPLC_LT_FLAGS_PULSE 0
+#else
 #define SPLC_LT_FLAGS_PULSE 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_WIFI
+#if (defined(SPLC_WIFI_ENABLE) && !SPLC_WIFI_ENABLE)
+#define SPLC_LT_FLAGS_WIFI 0
+#else
 #define SPLC_LT_FLAGS_WIFI 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_PORT_TABLE
+#if (defined(SPLC_MBM_ENABLE) && !SPLC_MBM_ENABLE)
+#define SPLC_LT_FLAGS_PORT_TABLE 0
+#else
 #define SPLC_LT_FLAGS_PORT_TABLE 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_ZIGBEE
+#if (defined(SPLC_ZIGBEE_ENABLE) && !SPLC_ZIGBEE_ENABLE)
+#define SPLC_LT_FLAGS_ZIGBEE 0
+#else
 #define SPLC_LT_FLAGS_ZIGBEE 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_PUB_HTTP
+#if (defined(SPLC_MQTT_ENABLE) && !SPLC_MQTT_ENABLE)
+#define SPLC_LT_FLAGS_PUB_HTTP 0
+#else
 #define SPLC_LT_FLAGS_PUB_HTTP 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_SUB
+#if (defined(SPLC_MQTT_ENABLE) && !SPLC_MQTT_ENABLE) || (defined(SPLC_MQTT_SUB_ENABLE) && !SPLC_MQTT_SUB_ENABLE)
+#define SPLC_LT_FLAGS_SUB 0
+#else
 #define SPLC_LT_FLAGS_SUB 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_BROKER_CLUSTER
+#if (defined(SPLC_MQTT_ENABLE) && !SPLC_MQTT_ENABLE)
+#define SPLC_LT_FLAGS_BROKER_CLUSTER 0
+#else
 #define SPLC_LT_FLAGS_BROKER_CLUSTER 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_HEADERS
+#if (defined(SPLC_MQTT_ENABLE) && !SPLC_MQTT_ENABLE)
+#define SPLC_LT_FLAGS_HEADERS 0
+#else
 #define SPLC_LT_FLAGS_HEADERS 1
 #endif
+#endif
 #ifndef SPLC_LT_FLAGS_TCP_CLIENT
+#if (defined(SPLC_TCP_ENABLE) && !SPLC_TCP_ENABLE)
+#define SPLC_LT_FLAGS_TCP_CLIENT 0
+#else
 #define SPLC_LT_FLAGS_TCP_CLIENT 1
+#endif
 #endif
 #ifndef SPLC_LT_FLAGS_RULE_XFER
 #define SPLC_LT_FLAGS_RULE_XFER 1
