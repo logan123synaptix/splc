@@ -62,13 +62,23 @@ for name, path in (("MB_READ", "plc_mbm/plc_mbm"), ("MB_WRITE", "plc_mbw/plc_mbw
 check("MB_READ.pin_len", mb(4)[1]["pin0"][1], define("plc_mbm/plc_mbm.c", "PIN_REGS"))
 
 W, H = "plc_mqtt/splc_mqtt_wire.h", "plc_mqtt_sub/plc_mqtt_sub.h"
-s, f = sub(define(W, "SPLC_MQTT_SUB_MAX_PINS"), 32, define(W, "SPLC_MQTT_SUB_KEY_CHARS"))
-check("SUB.stride", s, define(W, "SPLC_MQTT_SUB_BLOCK_REGS"))
-check("SUB.topic", f["topic"][0], define(H, "PLC_MQTT_SUB_OFF_TOPIC"))
-check("SUB.topic_len", f["topic"][1], define(W, "SPLC_MQTT_SUB_TOPIC_REGS"))
-check("SUB.pin0", f["pin0"][0], define(H, "PLC_MQTT_SUB_OFF_PINS"))
-check("SUB.pin_len", f["pin0"][1], define(W, "SPLC_MQTT_SUB_PIN_REGS"))
-check("SUB.used", f["pin3"][0] + f["pin3"][1], define(W, "SPLC_MQTT_SUB_USED_REGS"))
+# Sub: các hằng giờ là biểu thức công thức trong splc_config_block.h, nên để gcc tính từ header thật
+# rồi so với công thức Python độc lập và với giá trị V3 cũ (stride 128, topic ở 8, pin đầu ở 24, 88 dùng).
+SUBK = ("SPLC_MQTT_SUB_MAX_PINS", "SPLC_MQTT_SUB_KEY_CHARS", "SPLC_MQTT_SUB_TOPIC_CHARS", "SPLC_MQTT_SUB_BLOCK_REGS",
+        "SPLC_MQTT_SUB_TOPIC_REGS", "SPLC_MQTT_SUB_PIN_REGS", "SPLC_MQTT_SUB_USED_REGS", "SPLC_OFF_SUB_TOPIC",
+        "SPLC_OFF_SUB_PIN(0)", "SPLC_MQTT_SUB_KEY_REGS", "SPLC_MQTT_SUB_BLOCKS")
+sc = from_structs([(k, k) for k in SUBK])
+s, f = sub(sc["SPLC_MQTT_SUB_MAX_PINS"], sc["SPLC_MQTT_SUB_TOPIC_CHARS"], sc["SPLC_MQTT_SUB_KEY_CHARS"])
+check("SUB.stride", s, sc["SPLC_MQTT_SUB_BLOCK_REGS"])
+check("SUB.topic", f["topic"][0], sc["SPLC_OFF_SUB_TOPIC"])
+check("SUB.topic_len", f["topic"][1], sc["SPLC_MQTT_SUB_TOPIC_REGS"])
+check("SUB.pin0", f["pin0"][0], sc["SPLC_OFF_SUB_PIN(0)"])
+check("SUB.pin_len", f["pin0"][1], sc["SPLC_MQTT_SUB_PIN_REGS"])
+check("SUB.used", f["pin3"][0] + f["pin3"][1], sc["SPLC_MQTT_SUB_USED_REGS"])
+for k, v in {"SPLC_MQTT_SUB_BLOCKS": 8, "SPLC_MQTT_SUB_BLOCK_REGS": 128, "SPLC_OFF_SUB_TOPIC": 8, "SPLC_OFF_SUB_PIN(0)": 24,
+             "SPLC_MQTT_SUB_USED_REGS": 88, "SPLC_MQTT_SUB_TOPIC_REGS": 16, "SPLC_MQTT_SUB_PIN_REGS": 16,
+             "SPLC_MQTT_SUB_KEY_REGS": 12}.items():
+    check(f"SUB mặc định = V3: {k}", sc[k], v)
 
 # Cụm Broker/Will/TLS/Commit: đối chiếu với struct wire, hằng offset trong plc_mqtt.c và địa chỉ V3
 BK = "SPLC_MqttBrokerConfig_t"

@@ -123,9 +123,9 @@ extern "C" {
 #define PLC_MQTT_SUB_OFF_PIN_COUNT  4U
 #define PLC_MQTT_SUB_OFF_VALID_TAG  5U
 #define PLC_MQTT_SUB_OFF_ERR_TAG    6U
-#define PLC_MQTT_SUB_OFF_TOPIC      8U
+#define PLC_MQTT_SUB_OFF_TOPIC      ((unsigned)SPLC_OFF_SUB_TOPIC)
 #define PLC_MQTT_SUB_TOPIC_REGS     ((unsigned)SPLC_MQTT_SUB_TOPIC_REGS)       /* 16 = 32 chars */
-#define PLC_MQTT_SUB_OFF_PINS       24U
+#define PLC_MQTT_SUB_OFF_PINS       ((unsigned)SPLC_OFF_SUB_PIN(0))
 #define PLC_MQTT_SUB_PIN_REGS       ((unsigned)SPLC_MQTT_SUB_PIN_REGS)         /* 16 */
 #define PLC_MQTT_SUB_PIN_OFF_TAG     0U
 #define PLC_MQTT_SUB_PIN_OFF_TYPE    1U
@@ -135,16 +135,18 @@ extern "C" {
 #define PLC_MQTT_SUB_KEY_CHARS      ((unsigned)SPLC_MQTT_SUB_KEY_CHARS)        /* 24 */
 #define PLC_MQTT_SUB_MAX_PINS      ((unsigned)SPLC_MQTT_SUB_MAX_PINS)          /* 4 */
 #define PLC_MQTT_SUB_PAYLOAD_MAX   480U     /* bytes of the RAM receive buffer per block; a longer message is dropped */
-#define PLC_MQTT_SUB_TOPIC_MAX     32U      /* characters, without the NUL */
+#define PLC_MQTT_SUB_TOPIC_MAX     ((unsigned)SPLC_MQTT_SUB_TOPIC_CHARS)   /* characters, without the NUL */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(PLC_MQTT_SUB_OFF_TOPIC + PLC_MQTT_SUB_TOPIC_REGS == PLC_MQTT_SUB_OFF_PINS, "pins follow the topic");
 _Static_assert(PLC_MQTT_SUB_OFF_PINS + PLC_MQTT_SUB_MAX_PINS * PLC_MQTT_SUB_PIN_REGS == PLC_MQTT_SUB_USED_REGS,
-               "4 pins end at offset 88");
+               "the last pin ends at USED_REGS");
 _Static_assert(PLC_MQTT_SUB_PIN_OFF_KEY + PLC_MQTT_SUB_KEY_REGS == PLC_MQTT_SUB_PIN_REGS, "the key ends the pin");
-_Static_assert(PLC_MQTT_SUB_TOPIC_REGS * 2U == PLC_MQTT_SUB_TOPIC_MAX, "topic regs vs chars");
+_Static_assert(PLC_MQTT_SUB_TOPIC_REGS == (PLC_MQTT_SUB_TOPIC_MAX + 1U) / 2U, "topic regs vs chars");
 _Static_assert(PLC_MQTT_SUB_USED_REGS + PLC_MQTT_SUB_RESERVED_REGS == PLC_MQTT_SUB_BLOCK_REGS, "used + reserved = block");
-_Static_assert(PLC_MQTT_SUB_FLASH_SIZE == 1408U, "Sub Flash image is 8 x 88 x 2 = 1408 bytes");
+#if SPLC_CFG_SUB_BLOCKS == 8 && SPLC_CFG_SUB_PINS == 4 && SPLC_CFG_SUB_TOPIC_CHARS == 32 && SPLC_CFG_SUB_KEY_CHARS == 24
+_Static_assert(PLC_MQTT_SUB_FLASH_SIZE == 1408U, "Sub Flash image mac dinh is 8 x 88 x 2 = 1408 bytes");
+#endif
 #endif
 
 /* Capability bit MQTT_SUB of 0x0A08 (App header SPLC_CAP_MQTT_SUB). */

@@ -78,16 +78,18 @@ extern "C" {
 #else
 #define SPLC_MODBUS_REG_MQTT_SUB_BASE         0x3400
 #endif
-#define SPLC_MQTT_SUB_BLOCKS                  8
-#define SPLC_MQTT_SUB_BLOCK_REGS              128
-#define SPLC_MQTT_SUB_USED_REGS               88    /* offset 0..87 */
-#define SPLC_MQTT_SUB_RESERVED_REGS           (SPLC_MQTT_SUB_BLOCK_REGS - SPLC_MQTT_SUB_USED_REGS)  /* 40: offset 88..127, must be 0 */
-#define SPLC_MQTT_SUB_REGS                    (SPLC_MQTT_SUB_BLOCKS * SPLC_MQTT_SUB_BLOCK_REGS)     /* 1024 */
-#define SPLC_MQTT_SUB_TOPIC_REGS              16
-#define SPLC_MQTT_SUB_PIN_REGS                16    /* tag, type, default (2), key (12) */
-#define SPLC_MQTT_SUB_KEY_REGS                12
-#define SPLC_MQTT_SUB_KEY_CHARS               24
-#define SPLC_MQTT_SUB_MAX_PINS                4
+/* Số khối, stride, độ dài topic/key, số pin: công thức trong splc_config_block.h (board khai tham số). */
+#define SPLC_MQTT_SUB_BLOCKS                  SPLC_CFG_SUB_BLOCKS
+#define SPLC_MQTT_SUB_BLOCK_REGS              SPLC_STRIDE_SUB                                         /* làm tròn lên bội 64 */
+#define SPLC_MQTT_SUB_USED_REGS               SPLC_SUB_USED_REGS                                      /* offset 0..USED-1 */
+#define SPLC_MQTT_SUB_RESERVED_REGS           (SPLC_MQTT_SUB_BLOCK_REGS - SPLC_MQTT_SUB_USED_REGS)    /* phải bằng 0 */
+#define SPLC_MQTT_SUB_REGS                    (SPLC_MQTT_SUB_BLOCKS * SPLC_MQTT_SUB_BLOCK_REGS)
+#define SPLC_MQTT_SUB_TOPIC_CHARS             SPLC_CFG_SUB_TOPIC_CHARS
+#define SPLC_MQTT_SUB_TOPIC_REGS              SPLC_REGS(SPLC_CFG_SUB_TOPIC_CHARS)
+#define SPLC_MQTT_SUB_PIN_REGS                SPLC_SUB_PIN_REGS                                       /* tag, type, default (2), key */
+#define SPLC_MQTT_SUB_KEY_REGS                SPLC_REGS(SPLC_CFG_SUB_KEY_CHARS)
+#define SPLC_MQTT_SUB_KEY_CHARS               SPLC_CFG_SUB_KEY_CHARS
+#define SPLC_MQTT_SUB_MAX_PINS                SPLC_CFG_SUB_PINS
 
 /* Broker + Last Will. */
 #ifdef SPLC_BOARD_PROFILE_H
@@ -321,9 +323,18 @@ _Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS =
 _Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x387F");
 _Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE + 0xC7, "TLS ends at broker +0xC6");
 _Static_assert(SPLC_MQTT_SUB_USED_REGS == 8 + SPLC_MQTT_SUB_TOPIC_REGS + SPLC_MQTT_SUB_MAX_PINS * SPLC_MQTT_SUB_PIN_REGS,
-               "sub block: 8 header regs + topic + 4 pins x 16 = 88");
+               "sub block: 8 header regs + topic + pin x PIN_REGS");
 _Static_assert(SPLC_MQTT_SUB_PIN_REGS == 4 + SPLC_MQTT_SUB_KEY_REGS, "pin: tag, type, default x2, key");
-_Static_assert(SPLC_MQTT_SUB_KEY_CHARS == SPLC_MQTT_SUB_KEY_REGS * 2, "key chars vs regs");
+_Static_assert(SPLC_MQTT_SUB_KEY_REGS == (SPLC_MQTT_SUB_KEY_CHARS + 1) / 2, "key chars vs regs");
+_Static_assert(SPLC_MQTT_SUB_KEY_CHARS >= 1 && SPLC_MQTT_SUB_TOPIC_CHARS >= 1, "Sub: topic va key >= 1 ky tu");
+_Static_assert(SPLC_MQTT_SUB_MAX_PINS >= 1, "Sub: so pin >= 1");
+_Static_assert(SPLC_MQTT_SUB_BLOCKS >= 1 && SPLC_MQTT_SUB_BLOCKS <= 8, "Sub: mat na nhap 8 bit, toi da 8 khoi");
+_Static_assert(SPLC_MQTT_SUB_RESERVED_REGS >= 0, "Sub: stride nho hon so thanh ghi dung");
+#if SPLC_CFG_SUB_BLOCKS == 8 && SPLC_CFG_SUB_PINS == 4 && SPLC_CFG_SUB_TOPIC_CHARS == 32 && SPLC_CFG_SUB_KEY_CHARS == 24
+_Static_assert(SPLC_MQTT_SUB_BLOCK_REGS == 128 && SPLC_MQTT_SUB_USED_REGS == 88 && SPLC_MQTT_SUB_RESERVED_REGS == 40 &&
+               SPLC_MQTT_SUB_REGS == 1024 && SPLC_MQTT_SUB_TOPIC_REGS == 16 && SPLC_MQTT_SUB_PIN_REGS == 16 &&
+               SPLC_MQTT_SUB_KEY_REGS == 12, "Sub mac dinh phai bang gia tri cu (V3)");
+#endif
 #endif
 
 #ifdef __cplusplus
