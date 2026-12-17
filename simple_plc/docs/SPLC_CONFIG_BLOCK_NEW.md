@@ -242,7 +242,3 @@ Board chỉ đổi số khối hoặc số pin cần M1 và M3. Board đổi s�
 | 6b | Mã lỗi 8 hay 9; thanh ghi chọn chỉ số; `rsv` mỗi mục | cần chủ dự án / App xác nhận |
 
 Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 (bảng đọc theo chỉ số), 8 (vùng cố định đã dò).
-
-## 12. Việc ngoài phạm vi tài liệu còn treo từ phiên trước
-
-Tag Conn vẫn giữ 1 khi tắt khối TCP đang nối (T7); bản OS `st67_modbus_tcp.c` chưa có bản sửa reset; chưa chạy T2–T11; sự cố 15/12 (PLC_WDT kênh NET); `test_mqtt_v3_host.py` FAIL 5 ca; `test_mqtt_map_host.py` FileNotFoundError; comment cũ ở `plc_mqtt.c:179`.
