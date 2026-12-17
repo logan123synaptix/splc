@@ -108,7 +108,7 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 - [ĐỌC] Mỗi tag là một thanh ghi chỉ số tag. Số chữ số thập phân mỗi tag lưu 2 bit, một thanh ghi chứa 8 tag: `DEC_REGS` = `ceil(N / 8)`.
 - [SUY LUẬN] Offset trong khối Pub/HTTP với `N` = `MQTT_PUB_TAGS`: `+0..+6` không đổi; danh sách tag `+7..+6+N`; `done` ở `+7+N`; `error` ở `+8+N`; `tag_decimals` bắt đầu `+9+N`, dài `DEC_REGS`. Với `N` = 8 ra `+15`, `+16`, `+17` như hiện tại. Vị trí của topic, URL, template: mục 4.7.
 - [ĐỌC `splc_mqtt_fmt.c`, `.h`] Bộ phân tích template chỉ đọc một chữ số sau `val`/`tag`, nên `{val10}` bị từ chối. Mảng `tag[]`, `val[]`, `dec[]`, `kind[]` và một `_Static_assert` dùng `SPLC_MQTT_FMT_MAX_TAGS` = 8.
-- [ĐỀ XUẤT] `SPLC_MQTT_FMT_MAX_TAGS` = số lớn hơn trong `MQTT_PUB_TAGS` và `TCP_TAGS`, tính ở `splc_config_block.h`. Bộ phân tích đọc chỉ số nhiều chữ số, kiểm khoảng 1..tag_count, mỗi khối kiểm `tag_count` ≤ macro của loại đó. Template cũ `{val1}..{val8}` parse y hệt. Làm ở M3.
+- [ĐỀ XUẤT] `SPLC_MQTT_FMT_MAX_TAGS` = số lớn hơn trong `MQTT_PUB_TAGS` và `TCP_TAGS`, tính ở `splc_config_block.h`. Bộ phân tích đọc chỉ số nhiều chữ số, kiểm khoảng 1..tag_count, mỗi khối kiểm `tag_count` ≤ macro của loại đó. Template cũ `{val1}..{val8}` parse y hệt. Làm cùng M2 của loại đó (mục 9), không để sang M3.
 - [SUY LUẬN] Đổi `N` đổi layout bên trong khối, không chỉ địa chỉ khối. App và firmware tính offset từ `N` của board.
 
 ### 4.7 Công thức stride và offset [CHỐT chủ dự án, 17/12/2026]
@@ -290,18 +290,18 @@ Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h`
 Cả bốn mốc thuộc V4. wifi-io dùng cách tính mới ở mọi mốc, giá trị bằng V3. Sang mốc sau chỉ khi mốc trước cho kết quả giống hệt (địa chỉ, offset, Flash record) trên wifi-io.
 
 - **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: hai file thư viện, thuật toán sinh địa chỉ, công thức stride và offset của mọi khối có tham số (mục 4.7), profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4 và bit capability 18 theo mục 5.7 (giá trị đề xuất), test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
-- **M2, firmware dùng offset từ công thức:** thay struct cố định bằng offset ở mục 4.7, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ.
-- **M3, kích thước theo tham số:** mảng tĩnh, mặt nạ nháp, Flash record, số sector Payload theo tham số; bộ phân tích template nhiều chữ số; `SPLC_MQTT_FMT_MAX_TAGS` theo hai macro số tag.
+- **M2, firmware dùng offset từ công thức** [CHỐT 17/12/2026]: thay struct cố định bằng offset ở mục 4.7 và 4.8, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ. Với loại có số tag (Pub/HTTP, TCP client), M2 của loại đó gồm luôn phần số tag: mảng tĩnh theo số tag (mục 4.6), bộ phân tích template nhiều chữ số, `SPLC_MQTT_FMT_MAX_TAGS` theo hai macro số tag. Firmware không include header mới khi còn hằng khóa cứng 8.
+- **M3, kích thước theo tham số:** phần còn lại: số khối, mặt nạ nháp, Flash record, số sector Payload, độ dài chuỗi cụm Broker/Will (mục 4.8) theo tham số.
 - **M4, lớp board người dùng:** `SPLC_BOARD_USER`, số tag sinh từ layout, mặt nạ nháp 64 bit. Khi có nhu cầu.
 
-Địa chỉ, stride, offset theo tham số đã đúng từ M1. Để firmware chạy thật: board đổi số khối hoặc số pin cần M3; board đổi số tag hoặc độ dài chuỗi cần M2 và M3.
+Địa chỉ, stride, offset theo tham số đã đúng từ M1. Để firmware chạy thật: board đổi số khối hoặc số pin cần M3; board đổi số tag cần M2 (đã gồm phần số tag); board đổi độ dài chuỗi cần M2 và M3.
 
-[ĐỀ XUẤT] Cho tới khi M3 xong, firmware chỉ build với số tag ≤ 8 (assert tạm ở lớp firmware, không ở thuật toán và vector). Chủ dự án xác nhận.
+[CHỐT] Không có assert tạm "số tag ≤ 8": số tag là tham số, thư viện phải xử lý đúng số block và số tag mà board khai (mục 4.3). Số 8 chỉ là hằng đang gõ cứng; phần số tag đi cùng M2 của loại đó nên không có khoảng hở giữa M2 và M3.
 
 ## 10. Kiểm thử
 
 1. Test host (gcc, không build ARM): thuật toán ra đúng bảng 5.6 cho wifi-io; mọi `_Static_assert` có ca vi phạm kiểm được.
-2. Vector JSON cho ít nhất: wifi-io; một profile `RSV` = 0 với số khối khác; một profile có `CHAIN_START` khác (nhiều rule); một profile có số tag khác 8 (ví dụ `MQTT_PUB_TAGS` = 13), từ M1 ở mức địa chỉ và bảng mô tả; firmware chạy thật từ M3.
+2. Vector JSON cho ít nhất: wifi-io; một profile `RSV` = 0 với số khối khác; một profile có `CHAIN_START` khác (nhiều rule); một profile có số tag khác 8 (ví dụ `MQTT_PUB_TAGS` = 13), từ M1 ở mức địa chỉ và bảng mô tả; firmware chạy thật khi phần số tag của M2 xong.
 3. Mỗi loại đổi ở M2: build ARM wifi-io (chủ dự án tự build, nạp), so địa chỉ và bản ghi Flash với trước.
 4. Chữ ký layout: đổi một giá trị thì chữ ký đổi; cùng giá trị thì giống.
 5. Bản sao thuật toán phía App lệch: chặn bằng vector và `SPLC_BLOCK_MAPPING_VERSION` trong chữ ký.
@@ -314,6 +314,7 @@ Chỉ còn một điểm.
 |---|---|---|
 | 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] đã viết ở mục 5.7 (V4 = 4, bit 18; wifi-io giữ báo 3 tới khi App xác nhận); chờ App, báo sau khi thiết kế chạy đúng trên wifi-io |
 
+- [CHỐT] Số tag không có assert tạm ≤ 8; phần số tag làm cùng M2 (mục 9).
 - [CHỐT] Cụm Broker/Will/TLS/Commit: tham số hóa bốn độ dài chuỗi, TLS giữ cố định (mục 4.8).
 - [CHỐT] Điểm treo `CHAIN_START`/`RSV`: `RSV` ≠ 0 chỉ của wifi-io; board khác `RSV` = 0 và khai `CHAIN_START` sau vùng cố định, không ở `0x0100` (mục 5.2, 5.5).
 
