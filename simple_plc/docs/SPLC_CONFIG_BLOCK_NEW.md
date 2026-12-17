@@ -184,6 +184,23 @@ Danh sách riêng, không nằm trong mapping. Chuỗi không được đè lên
 
 Cách đọc: sau Rule (`0x0740`, làm tròn `0x0800`) cộng `0x300` ra `0x0B00`, nhảy qua `0x0800..0x0AFF`. Sau Counter (`0x0B80`, làm tròn `0x0C00`) cộng `0x400` ra `0x1000`. Sau bảng cổng (`0x1440`, làm tròn `0x1500`) cộng `0x200` ra `0x1700`. Sau Zigbee (`0x1740`, làm tròn `0x1800`) cộng `0x800` ra `0x2000`. Sau TCP (`0x3DA0`, làm tròn `0x3E00`) cộng `0x5200` ra `0x9000`. Chuỗi kết thúc ở `0x9650`, làm tròn `0x9700`, thấp hơn `0xA000`.
 
+### 5.7 Đề xuất cho App (điểm 5) [ĐỀ XUẤT, chờ App xác nhận]
+
+Phần này là đề xuất của firmware. App chưa xác nhận nên chưa là [CHỐT]. Code M1 dùng đúng các giá trị dưới đây và ghi rõ trong code là "đề xuất".
+
+**Hiện trạng** [ĐỌC `plc_device.h`, `plc_modbus_cfg.c`]
+- `SPLC_WireProfile` có `V1` = 1, `V2` = 2, `V3` = 3. wifi-io khai V3; các board Zigbee và gateway khai V2.
+- Thanh ghi `HARDWARE_CAPABILITIES` (`0x0A08..0x0A09`, 32 bit, word cao trước) đang dùng các bit 0, 1, 4, 5, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17. Còn trống: bit 2, 3, 6, 13 và từ 18 trở lên.
+
+**Đề xuất**
+1. **WireProfile V4:** thêm `SPLC_WIRE_PROFILE_V4 = 4`. Mỗi board có đúng một hằng WireProfile; hai nơi báo giá trị đó luôn bằng nhau: `wire_profile` trong resource info và header `+2` của bảng `0x0A40`. Giá trị này nằm trong chữ ký CRC-32 (mục 7).
+2. **Bit capability mới:** `SPLC_CAP_LAYOUT_TABLE` = bit 18 (`0x00040000`), nghĩa là "board có bảng mô tả khối `0x0A40`". Chọn bit 18 thay vì bit 2, 3, 6, 13 vì [CHƯA XÁC MINH] không biết App có đang dành riêng các bit đó không.
+3. **Cách App nhận biết:** thấy bit 18 thì đọc bảng `0x0A40` (đọc theo chỉ số, mục 7) và tự tính địa chỉ; không thấy thì dùng cách cũ theo V1, V2, V3. Bit capability là tín hiệu chính, vì App cũ không hiểu profile 4 vẫn đọc được thanh ghi này.
+4. **wifi-io:** là board V4 và dùng cách tính mới ở mọi mốc (mục 1). Về giá trị WireProfile báo ra, [ĐỀ XUẤT] giữ **3** cho tới khi App xác nhận chấp nhận profile 4, vì [CHƯA XÁC MINH] chưa biết App cũ phản ứng thế nào khi thấy `wire_profile` = 4. Trong thời gian đó bit 18 vẫn được báo, nên App mới đọc được bảng. Chuyển sang 4 chỉ là đổi một hằng của board; chữ ký CRC-32 đổi theo và vector JSON phải sinh lại.
+5. **Board khác:** board mới khai 4 ngay từ đầu.
+
+**Việc firmware gửi cho App cùng đề xuất này:** gói ở mục 8 và hai câu hỏi: App có chấp nhận profile 4 không; bit 18 có xung đột với bit App đã dành riêng không.
+
 ## 6. Giới hạn kiểm bằng `_Static_assert`
 
 1. `RSV` là bội của `0x100`; mọi đầu mục là bội của `ALIGN` của mục đó.
@@ -199,7 +216,7 @@ Cách đọc: sau Rule (`0x0740`, làm tròn `0x0800`) cộng `0x300` ra `0x0B00
 Bảng nằm trong vùng cố định `0x0A40..0x0AFF` (còn trống: [ĐỌC] mục 5.4). Có từ M1, kể cả wifi-io. Chỉ đọc theo chỉ số để số loại khối không bị giới hạn bởi chỗ chứa.
 
 **Header** (`0x0A40..0x0A4B`, 12 thanh ghi) [ĐỀ XUẤT]:
-- `+0` phiên bản bảng; `+1` `SPLC_BLOCK_MAPPING_VERSION`; `+2` WireProfile (điểm 5, mục 11).
+- `+0` phiên bản bảng; `+1` `SPLC_BLOCK_MAPPING_VERSION`; `+2` WireProfile (điểm 5, mục 5.7).
 - `+3` số mục; `+4` số thanh ghi mỗi cửa sổ mục (13, để App bỏ qua trường thêm sau); `+5` `CHAIN_START`.
 - `+6..+7` chữ ký CRC-32 (word cao trước, như quy ước V3 cho giá trị 32 bit).
 - `+8..+11` dự trữ (bằng 0).
@@ -227,7 +244,7 @@ Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h`
 
 Cả bốn mốc thuộc V4. wifi-io dùng cách tính mới ở mọi mốc, giá trị bằng V3. Sang mốc sau chỉ khi mốc trước cho kết quả giống hệt (địa chỉ, offset, Flash record) trên wifi-io.
 
-- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: hai file thư viện, thuật toán sinh địa chỉ, profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4, test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
+- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: hai file thư viện, thuật toán sinh địa chỉ, profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4 và bit capability 18 theo mục 5.7 (giá trị đề xuất), test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
 - **M2, offset trong khối tính từ tham số:** thay struct cố định bằng offset tính ra từ công thức, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ.
 - **M3, kích thước theo tham số:** mảng tĩnh, mặt nạ nháp, Flash record, số sector Payload theo tham số; bộ phân tích template nhiều chữ số; `SPLC_MQTT_FMT_MAX_TAGS` theo hai macro số tag.
 - **M4, lớp board người dùng:** `SPLC_BOARD_USER`, số tag sinh từ layout, mặt nạ nháp 64 bit. Khi có nhu cầu.
@@ -250,6 +267,6 @@ Chỉ còn một điểm.
 
 | Điểm | Nội dung | Trạng thái |
 |---|---|---|
-| 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] hoãn; báo App sau khi thiết kế chạy đúng trên wifi-io |
+| 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] đã viết ở mục 5.7 (V4 = 4, bit 18; wifi-io giữ báo 3 tới khi App xác nhận); chờ App, báo sau khi thiết kế chạy đúng trên wifi-io |
 
 Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 và 6b (bảng đọc theo chỉ số, cửa sổ 13 thanh ghi, `LAYOUT_MISMATCH` = 8), 7 (hai macro số tag `MQTT_PUB_TAGS` và `TCP_TAGS`, phạm vi M1 cách (i), kết quả đọc ở mục 4.6), 8 (vùng cố định đã dò).
