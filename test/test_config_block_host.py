@@ -47,7 +47,8 @@ with tempfile.TemporaryDirectory() as d:
 
     bad = [
         ("RSV lẻ", [WIFI_IO, "-DSPLC_RSV_RULE=0x340"], "RSV phai la boi"),
-        ("đè vùng 0x0800 (RSV=0 từ 0x0100)", [], "de len 0x0800"),
+        ("đè vùng 0x0800 (RSV=0 từ 0x0100)", ["-DSPLC_CFG_CHAIN_START=0x0100"], "de len 0x0800"),
+        ("thiếu CHAIN_START", [], "Board phai khai SPLC_CFG_CHAIN_START"),
         ("CHAIN_START thấp", ["-DSPLC_CFG_CHAIN_START=0"], "CHAIN_START khong hop le"),
         ("vượt 0xA000", ["-DSPLC_CFG_CHAIN_START=0x9000"], "chuoi vuot 0xA000"),
     ]

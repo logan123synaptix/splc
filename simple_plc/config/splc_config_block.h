@@ -10,8 +10,8 @@
 #endif
 
 /* ---- tham số (mặc định = giá trị code hiện tại) ---- */
-#ifndef SPLC_CFG_CHAIN_START
-#define SPLC_CFG_CHAIN_START      0x0100
+#ifndef SPLC_CFG_CHAIN_START   /* không có mặc định: board bắt buộc khai (mục 4, mục 6) */
+#error "Board phai khai SPLC_CFG_CHAIN_START"
 #endif
 #ifndef SPLC_CFG_RULES
 #define SPLC_CFG_RULES            100

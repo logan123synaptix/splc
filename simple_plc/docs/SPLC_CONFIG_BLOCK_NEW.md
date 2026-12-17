@@ -62,7 +62,7 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 
 | Loại | Tham số | Mặc định | Nguồn |
 |---|---|---|---|
-| Toàn chuỗi | `CHAIN_START` | `0x0100` | [CHỐT] |
+| Toàn chuỗi | `CHAIN_START` | không có mặc định, board bắt buộc khai; wifi-io khai `0x0100`, board khác khai sau vùng cố định (≥ `0x0B00`, mục 5.2) | [CHỐT] |
 | Rule, RULE_XFER | `RULES` (số rule) | 100, 16 thanh ghi mỗi rule | `MAX_RULES` trong `splc_opt.h` |
 | Timer, Counter | `BLOCKS` | 8 và 8, mỗi khối 8 thanh ghi | `plc_fb.h` |
 | MB_READ, MB_WRITE | `BLOCKS`, `MAX_PINS` (mỗi loại riêng) | 4 khối, 4 pin, stride 64 (mục 4.7) | `plc_mbm.h`, `plc_mbw.h` |
@@ -75,7 +75,7 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Cụm Broker/Will/TLS/Commit | cố định | `0x100` thanh ghi | mục 5.3 |
 | Headers HTTP | `SLOTS`, `HDR_CHARS` | 16 × 48 thanh ghi (95 ký tự + NUL) | `plc_mqtt.h` |
 | TCP client | `BLOCKS`, `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS` | 2, 8, 63, 15, 31, 255 | `splc_tcp_wire.h` |
-| Mọi loại | `RSV` | 0 (wifi-io khai riêng, mục 5.5) | |
+| Mọi loại | `RSV` | 0; chỉ wifi-io khai khác 0 (mục 5.2, 5.5) | [CHỐT] |
 
 [CHỐT] Số khối, pin, tag, độ dài mọi chuỗi (kể cả `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` và ba chuỗi host, heartbeat, registration của TCP client), kích thước template, số rule đều là tham số. Không có trần thiết kế; trần chỉ đến từ `_Static_assert` (mục 6) và từ code hiện tại (mục 4.3).
 
@@ -156,7 +156,9 @@ Các mục xếp nối tiếp theo thứ tự `kind_id`, bắt đầu ở `CHAIN
 
 ### 5.2 RSV [CHỐT]
 - Khoảng trống chèn thêm sau mục, tính bằng thanh ghi, cộng **sau** `ALIGN`, phải là bội của `0x100`. Mỗi khoảng trống có đúng một giá trị.
-- wifi-io dùng `RSV` để các mục sau rơi đúng địa chỉ V3. Board khác để 0. Sau này thuật toán ổn có thể bỏ `RSV`; bỏ nó làm dời địa chỉ nên phải đi cùng đổi WireProfile và App xác nhận.
+- [CHỐT] `RSV` ≠ 0 chỉ là đặc thù của wifi-io, để địa chỉ trùng V3 cho việc test và để App không phải đổi. Mọi board khác để `RSV` = 0.
+- [CHỐT] Board khác không đặt `CHAIN_START` ở `0x0100`, dù ít hay nhiều hơn 100 rule. Lý do [SUY LUẬN]: số rule chỉ làm khối Rule ngắn lại, các khối sau vẫn nối tiếp và dài hàng nghìn thanh ghi; với `RSV` = 0 không có khoảng trống để nhảy qua `0x0800..0x0AFF`, nên chuỗi sẽ đè vùng cố định [ĐO test host]. Board `RSV` = 0 tự khai `CHAIN_START` sau vùng cố định (≥ `0x0B00`); `_Static_assert` chặn nếu khai sai.
+- wifi-io dùng `RSV` để các mục sau rơi đúng địa chỉ V3. Sau này thuật toán ổn có thể bỏ `RSV`; bỏ nó làm dời địa chỉ nên phải đi cùng đổi WireProfile và App xác nhận.
 - `RSV` nằm trong chữ ký layout và bảng mô tả (mục 7).
 
 ### 5.3 ALIGN riêng và cụm Broker [CHỐT điểm 3: cách (a)]
@@ -176,7 +178,7 @@ Danh sách riêng, không nằm trong mapping. Chuỗi không được đè lên
 
 ### 5.5 Rule và vùng truyền Rule [CHỐT điểm 2]
 - Bảng đang chạy là mục sinh (Rule, `kind_id` 1). Vùng truyền Rule gồm thanh ghi điều khiển `0x9000..0x9005` và bảng nháp `0x9010..` là mục sinh RULE_XFER (`kind_id` 15), đứng cuối mapping.
-- Board cần nhiều rule hơn mức vừa đoạn `0x0100..0x07FF` (112 rule) khai `CHAIN_START` sau vùng cố định (ví dụ `0x0B00`); `_Static_assert` báo nếu chuỗi đè lên vùng cố định.
+- [CHỐT] Board khác wifi-io (`RSV` = 0) luôn khai `CHAIN_START` sau vùng cố định (ví dụ `0x0B00`), không phụ thuộc số rule (mục 5.2); `_Static_assert` báo nếu chuỗi đè lên vùng cố định. Đoạn `0x0100..0x07FF` (112 rule) chỉ còn nghĩa với wifi-io.
 - wifi-io giữ bảng nháp ở `0x9000` bằng `RSV`, nên App không phải đổi gì với các thanh ghi này.
 
 ### 5.6 Kết quả tính tay cho wifi-io [SUY LUẬN, cần test host xác nhận]
@@ -221,7 +223,7 @@ Phần này là đề xuất của firmware. App chưa xác nhận nên chưa l�
 ## 6. Giới hạn kiểm bằng `_Static_assert`
 
 1. `RSV` là bội của `0x100`; mọi đầu mục là bội của `ALIGN` của mục đó.
-2. Chuỗi không đè lên các vùng ở mục 5.4; `CHAIN_START` ≥ `0x0100`; chuỗi kết thúc trước `0xA000`.
+2. Chuỗi không đè lên các vùng ở mục 5.4; `CHAIN_START` ≥ `0x0100`; chuỗi kết thúc trước `0xA000`. Board không khai `SPLC_CFG_CHAIN_START` thì build báo lỗi (`#error`) [CHỐT].
 3. `SLOTS × TMPL_BYTES ≤ 8192` và `TMPL_BYTES` là ước của 8192.
 4. Bản ghi Rule và bản ghi Config vừa sector 8192 B (mục 4.5).
 5. Mặt nạ nháp đủ bit cho số khối của từng loại (mục 4.6: MQTT 32 bit, Sub và TCP 8 bit). [CHƯA XÁC MINH] Chưa kiểm mặt nạ của MB_READ, MB_WRITE, Timer, Counter.
@@ -286,6 +288,6 @@ Chỉ còn một điểm.
 |---|---|---|
 | 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] đã viết ở mục 5.7 (V4 = 4, bit 18; wifi-io giữ báo 3 tới khi App xác nhận); chờ App, báo sau khi thiết kế chạy đúng trên wifi-io |
 
-- Board để `RSV` = 0 với `CHAIN_START` = `0x0100` bị đè lên `0x0800` [ĐO test host]. [ĐỀ XUẤT] board đó khai `CHAIN_START` = `0x0B00`. Chờ chủ dự án.
+- [CHỐT] Điểm treo `CHAIN_START`/`RSV`: `RSV` ≠ 0 chỉ của wifi-io; board khác `RSV` = 0 và khai `CHAIN_START` sau vùng cố định, không ở `0x0100` (mục 5.2, 5.5).
 
 Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 và 6b (bảng đọc theo chỉ số, cửa sổ 13 thanh ghi, `LAYOUT_MISMATCH` = 8), 7 (hai macro số tag `MQTT_PUB_TAGS` và `TCP_TAGS`, phạm vi M1 cách (i), kết quả đọc ở mục 4.6), 8 (vùng cố định đã dò).
