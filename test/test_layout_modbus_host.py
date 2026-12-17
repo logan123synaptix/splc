@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("không khai profile: không có bảng, không có bit 18",
           bool(res) and res[0] == [0, 0, 0, 0, 0] and res[1] == [2] and res[2][1] & 4 == 0)
 
-    r = build(d, extra=["#define SPLC_CFG_TCP_TAGS 13"])
+    r = build(d, extra=["#define SPLC_CFG_PUB_TAGS 13"])
     check("profile đổi tham số chưa hỗ trợ: không dịch được", r.returncode != 0 and "M1: firmware chua doi" in r.stderr)
 
 print("KẾT QUẢ:", "OK" if not fails else f"{fails} FAIL")

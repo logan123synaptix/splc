@@ -16,7 +16,8 @@ def from_structs(items):
     with tempfile.TemporaryDirectory() as d:
         c, x = pathlib.Path(d, "a.c"), pathlib.Path(d, "a")
         c.write_text(src)
-        subprocess.run(["gcc", f"-I{S}", str(c), "-o", str(x)], check=True)
+        pathlib.Path(d, "splcopts.h").write_text("")   # splc_opt.h cần file này; rỗng = mặc định
+        subprocess.run(["gcc", f"-I{d}", f"-I{S}", f"-I{S.parent / 'config'}", str(c), "-o", str(x)], check=True)
         out = subprocess.check_output([str(x)], text=True).split()
     return {k: int(v) for (k, _), v in zip(items, out)}
 
