@@ -1,7 +1,7 @@
 # SPLC_CONFIG_BLOCK_NEW: cấu hình khối và sinh địa chỉ (V4)
 
 Đường dẫn đích trong repo: `simple_plc/docs/SPLC_CONFIG_BLOCK_NEW.md`
-Cập nhật: 17/12/2026 (bản 2, sau khi chốt điểm 1, 2, 3, 4, 6, 8). Nền: `splc` `main` `f228c9e`.
+Cập nhật: 17/12/2026 (bản 3, sau khi chốt thêm điểm 6b, 7 và cách khai số tag). Nền: `splc` `main` `f228c9e`; file này nằm trên nhánh `v4`.
 
 Viết lại từ đầu, số liệu lấy từ code ở `f228c9e`. Không kế thừa `SPLC_CONFIG_BLOCK.md` cũ.
 Nhãn: [ĐỌC] đã đọc trong code; [SUY LUẬN] tính tay từ số đã đọc; [ĐỀ XUẤT] chưa chốt; [CHỐT] chủ dự án đã quyết; [CHƯA XÁC MINH] chưa kiểm.
@@ -70,14 +70,16 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Wi-Fi | cố định | một ảnh 57 thanh ghi | `plc_wifi.h` |
 | Bảng cổng RS-485 | `PORTS` | 4 × 16 | `plc_mbm.h` |
 | Zigbee | cố định | 64 thanh ghi | `plc_zigbee.h` |
-| Pub / HTTP | `SLOTS`, `MAX_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES` | 16, 8, 64, 87, 512 | `splc_mqtt_wire.h`, Payload |
+| Pub / HTTP | `SLOTS`, `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES` | 16, 8, 64, 87, 512 | `splc_mqtt_wire.h`, Payload |
 | Sub | `BLOCKS`, `MAX_PINS`, `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` | 8 khối × 128 thanh ghi, 4 pin × 16 | `splc_mqtt_wire.h` |
 | Cụm Broker/Will/TLS/Commit | cố định | `0x100` thanh ghi | mục 5.3 |
 | Headers HTTP | `SLOTS`, `HDR_CHARS` | 16 × 48 thanh ghi (95 ký tự + NUL) | `plc_mqtt.h` |
-| TCP client | `BLOCKS`, `MAX_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS` | 2, 8, 63, 15, 31, 255 | `splc_tcp_wire.h` |
+| TCP client | `BLOCKS`, `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS` | 2, 8, 63, 15, 31, 255 | `splc_tcp_wire.h` |
 | Mọi loại | `RSV` | 0 (wifi-io khai riêng, mục 5.5) | |
 
 [CHỐT] Số khối, pin, tag, độ dài mọi chuỗi (kể cả `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS` và ba chuỗi host, heartbeat, registration của TCP client), kích thước template, số rule đều là tham số. Không có trần thiết kế; trần chỉ đến từ `_Static_assert` (mục 6) và từ code hiện tại (mục 4.3).
+
+[CHỐT điểm 7] Số tag có đúng **hai macro**, định nghĩa ở `splc_config_block.h`: `MQTT_PUB_TAGS` dùng chung cho MQTT Pub và HTTP (chung slot Outbound và chung sector Payload), `TCP_TAGS` riêng cho TCP client (khối và layout riêng). Board profile **không** có tham số `MAX_TAGS` riêng. Tên macro là tên tạm, chủ dự án đổi được khi duyệt.
 
 ## 4. Công thức dẫn xuất
 
@@ -91,22 +93,23 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Offset | Nội dung |
 |---|---|
 | `+0..+10` | điều khiển, cổng, thời gian, các tag trigger/conn/busy/done/error, số tag (11 thanh ghi, không đổi) |
-| `+11` | danh sách tag, dài N |
-| `+11+N` | dự trữ 1 |
-| `+12+N` | host (`HOST_REGS`) |
-| `+12+N+HOST_REGS` | heartbeat (`HB_REGS`) |
-| `+12+N+HOST_REGS+HB_REGS` | registration (`REG_REGS`) |
-| `+12+N+HOST_REGS+HB_REGS+REG_REGS` | dự trữ 4 |
-| `+16+N+HOST_REGS+HB_REGS+REG_REGS` | template (`TMPL_REGS`) |
+| `+11` | danh sách tag, dài `TCP_TAGS` |
+| `+11+TCP_TAGS` | dự trữ 1 |
+| `+12+TCP_TAGS` | host (`HOST_REGS`) |
+| `+12+TCP_TAGS+HOST_REGS` | heartbeat (`HB_REGS`) |
+| `+12+TCP_TAGS+HOST_REGS+HB_REGS` | registration (`REG_REGS`) |
+| `+12+TCP_TAGS+HOST_REGS+HB_REGS+REG_REGS` | dự trữ 4 |
+| `+16+TCP_TAGS+HOST_REGS+HB_REGS+REG_REGS` | template (`TMPL_REGS`) |
 
-`STRIDE_TCP` = `16 + N + HOST_REGS + HB_REGS + REG_REGS + TMPL_REGS`. Với mặc định: 16 + 8 + 32 + 8 + 16 + 128 = 208, các offset ra `+20`, `+52`, `+60`, `+76`, `+80` như hiện tại.
+`STRIDE_TCP` = `16 + TCP_TAGS + HOST_REGS + HB_REGS + REG_REGS + TMPL_REGS`. Với mặc định: 16 + 8 + 32 + 8 + 16 + 128 = 208, các offset ra `+20`, `+52`, `+60`, `+76`, `+80` như hiện tại.
 
 ### 4.3 Số tag mỗi khối
+- [CHỐT điểm 7] Hai macro `MQTT_PUB_TAGS` (Pub và HTTP) và `TCP_TAGS` (TCP client), mục 3. Gọi chung là `N` khi nói về một loại. Không có trần thiết kế; `N` > 8 được phép ngay từ M1 ở tầng thuật toán, bảng mô tả và vector (mục 9).
 - [ĐỌC] Mỗi tag là một thanh ghi chỉ số tag. Số chữ số thập phân mỗi tag lưu 2 bit, một thanh ghi chứa 8 tag: `DEC_REGS` = `ceil(N / 8)`.
-- [ĐỌC `splc_mqtt_fmt.c`, `.h`] Bộ phân tích template chỉ đọc một chữ số sau `val`/`tag`, nên `{val10}` bị từ chối. Mảng `tag[]`, `val[]` và một `_Static_assert` dùng `SPLC_MQTT_FMT_MAX_TAGS` = 8.
-- [CHỐT] Số tag không có trần thiết kế. [ĐỀ XUẤT] Bộ phân tích đọc chỉ số nhiều chữ số, kiểm khoảng 1..tag_count, kích thước mảng lấy từ `MAX_TAGS` của board. Template cũ `{val1}..{val8}` parse y hệt. Làm ở M3; đến lúc đó `_Static_assert` giữ `MAX_TAGS` ≤ 9.
-- [SUY LUẬN] Đổi N đổi layout bên trong khối, không chỉ địa chỉ khối. App và firmware tính offset từ N của board.
-- [CHƯA XÁC MINH] Offset nội bộ của Pub/HTTP theo N và các mảng tĩnh dùng hằng số tag: còn phải đọc (điểm mở 7).
+- [SUY LUẬN] Offset trong khối Pub/HTTP với `N` = `MQTT_PUB_TAGS`: `+0..+6` không đổi; danh sách tag `+7..+6+N`; `done` ở `+7+N`; `error` ở `+8+N`; `tag_decimals` bắt đầu `+9+N`, dài `DEC_REGS`. Với `N` = 8 ra `+15`, `+16`, `+17` như hiện tại. Vị trí của topic, URL, template và phần dự trữ phía sau tính ở M2.
+- [ĐỌC `splc_mqtt_fmt.c`, `.h`] Bộ phân tích template chỉ đọc một chữ số sau `val`/`tag`, nên `{val10}` bị từ chối. Mảng `tag[]`, `val[]`, `dec[]`, `kind[]` và một `_Static_assert` dùng `SPLC_MQTT_FMT_MAX_TAGS` = 8.
+- [ĐỀ XUẤT] `SPLC_MQTT_FMT_MAX_TAGS` = số lớn hơn trong `MQTT_PUB_TAGS` và `TCP_TAGS`, tính ở `splc_config_block.h`. Bộ phân tích đọc chỉ số nhiều chữ số, kiểm khoảng 1..tag_count, mỗi khối kiểm `tag_count` ≤ macro của loại đó. Template cũ `{val1}..{val8}` parse y hệt. Làm ở M3.
+- [SUY LUẬN] Đổi `N` đổi layout bên trong khối, không chỉ địa chỉ khối. App và firmware tính offset từ `N` của board.
 
 ### 4.4 Template và sector Payload [ĐỌC `plc_payload_flash.h`; CHỐT chủ dự án]
 - Sector Payload 8192 B (`SPLC_FLASH_SECTOR_SIZE` = 0x2000) chứa ảnh template các slot Pub/HTTP: 16 slot × 512 B, thanh ghi `+64..+319` của mỗi slot, không có header.
@@ -119,6 +122,12 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 - RAM: bảng đang chạy và bảng nháp, mỗi bảng 32 B mỗi rule.
 - Địa chỉ: RULE_XFER kết thúc trước `0xA000`, nên tối đa 255 rule về mặt địa chỉ.
 - Hiện `MAX_RULES` chỉ giảm được vì Wire Profile V3 cố định cả hai bảng ở 100 rule. Từ V4 nó là tham số, trần là các giới hạn trên.
+
+### 4.6 Kết quả đọc code điểm 7 [ĐỌC `f228c9e`]
+- **Mảng tĩnh theo số tag (4 hằng, đều bằng 8 hiện tại):** `SPLC_MQTT_MAX_TAGS_PER_BLOCK` (`splc_mqtt_wire.h:192`, `plc_mqtt.c:134,135,247,538,542,1195,1197,1234`), `SPLC_HTTP_MAX_TAGS` (`splc_http_wire.h:57`, `plc_http.c:147,150`), `SPLC_TCP_MAX_TAGS` (`splc_tcp_wire.h:90`, `plc_tcp_client.c:125,129`), `SPLC_MQTT_FMT_MAX_TAGS` (mảng trong input của bộ định dạng; `plc_mqtt.c:1108`, `plc_http.c:292`, `plc_tcp_client.c:459`). Một `_Static_assert` trong `splc_mqtt_fmt.c:10`: JSON compact với 8 tag dài 127 byte, vừa payload tối thiểu 128.
+- **Offset gõ tay theo `N` = 8:** Pub `TB_TAGS` 7, `TB_DONE_TAG` 15, `TB_ERR_TAG` 16, `TB_DECIMALS` 17, `TB_TOPIC` 32, `TB_TEMPLATE` 64 (`plc_mqtt.c:31..47`); HTTP done 15, error 16, decimals 17, URL 20, template 64; TCP tag_indices 11, reserved0 19, host 20, template 80. Cả ba có `_Static_assert offsetof(...)` ghim các giá trị này.
+- **Mặt nạ nháp:** MQTT (Pub/HTTP, broker, Will, Headers) `uint32_t`, bit slot `0..BLOCKS-1`, broker `BLOCKS`, Will `BLOCKS+1`, Headers `BLOCKS+2`, assert `BLOCKS + 2 < 32`. Sub và TCP client: `uint8_t`, một bit mỗi khối, assert số khối ≤ 8. HTTP không có mặt nạ riêng (dùng slot của MQTT).
+- RAM nháp Pub/HTTP = `SLOTS × STRIDE × 2` byte (10240 B với mặc định), chưa kể nháp Headers.
 
 ## 5. Xếp địa chỉ
 
@@ -181,31 +190,31 @@ Cách đọc: sau Rule (`0x0740`, làm tròn `0x0800`) cộng `0x300` ra `0x0B00
 2. Chuỗi không đè lên các vùng ở mục 5.4; `CHAIN_START` ≥ `0x0100`; chuỗi kết thúc trước `0xA000`.
 3. `SLOTS × TMPL_BYTES ≤ 8192` và `TMPL_BYTES` là ước của 8192.
 4. Bản ghi Rule và bản ghi Config vừa sector 8192 B (mục 4.5).
-5. Mặt nạ nháp đủ bit cho số khối của từng loại. [CHƯA XÁC MINH] Kiểu và giới hạn hiện tại của từng mặt nạ; chưa thấy assert cho MB_READ, MB_WRITE, Timer, Counter (điểm mở 7).
-6. `MAX_TAGS` ≤ 9 cho tới khi bộ phân tích template hỗ trợ nhiều chữ số (M3).
-7. Độ dài chuỗi và `MAX_TAGS` hợp lệ với công thức mục 4.
+5. Mặt nạ nháp đủ bit cho số khối của từng loại (mục 4.6: MQTT 32 bit, Sub và TCP 8 bit). [CHƯA XÁC MINH] Chưa kiểm mặt nạ của MB_READ, MB_WRITE, Timer, Counter.
+6. `MQTT_PUB_TAGS` và `TCP_TAGS` hợp lệ với công thức mục 4.3 và 4.2 (offset không đè nhau, template vừa `TMPL_BYTES`). Không còn điều kiện `≤ 9`.
+7. Độ dài chuỗi, `MQTT_PUB_TAGS` và `TCP_TAGS` hợp lệ với công thức mục 4.
 
 ## 7. Bảng mô tả khối và chữ ký layout [CHỐT điểm 6: đọc theo chỉ số; chi tiết ĐỀ XUẤT]
 
 Bảng nằm trong vùng cố định `0x0A40..0x0AFF` (còn trống: [ĐỌC] mục 5.4). Có từ M1, kể cả wifi-io. Chỉ đọc theo chỉ số để số loại khối không bị giới hạn bởi chỗ chứa.
 
 **Header** (`0x0A40..0x0A4B`, 12 thanh ghi) [ĐỀ XUẤT]:
-- `+0` phiên bản bảng; `+1` `SPLC_BLOCK_MAPPING_VERSION`; `+2` WireProfile (điểm mở 5).
-- `+3` số mục; `+4` số thanh ghi mỗi mục (12, để App bỏ qua trường thêm sau); `+5` `CHAIN_START`.
+- `+0` phiên bản bảng; `+1` `SPLC_BLOCK_MAPPING_VERSION`; `+2` WireProfile (điểm 5, mục 11).
+- `+3` số mục; `+4` số thanh ghi mỗi cửa sổ mục (13, để App bỏ qua trường thêm sau); `+5` `CHAIN_START`.
 - `+6..+7` chữ ký CRC-32 (word cao trước, như quy ước V3 cho giá trị 32 bit).
-- `+8` thanh ghi chọn chỉ số mục (đọc/ghi); `+9..+11` dự trữ.
+- `+8..+11` dự trữ (bằng 0).
 
-**Cửa sổ mục** (`0x0A50..0x0A5B`, 12 thanh ghi, chỉ đọc): `kind_id`, `flags` (bit 0 = khối được build; tắt vẫn giữ chỗ), `base`, `count`, `stride`, `max_pins`, `p0..p4` (nghĩa theo `kind_id`), `rsv`.
+**Cửa sổ mục** (`0x0A50..0x0A5C`, 13 thanh ghi) [CHỐT điểm 6b, cách B]: `+0` chỉ số mục (đọc/ghi; thanh ghi chọn, đọc lại cho đúng giá trị đã ghi); `+1..+12` chỉ đọc: `kind_id`, `flags` (bit 0 = khối được build; tắt vẫn giữ chỗ), `base`, `count`, `stride`, `max_pins`, `p0..p4` (nghĩa theo `kind_id`), `rsv` (luôn 0, có trong chữ ký).
 
-Nghĩa `p0..p4`: Pub/HTTP: `MAX_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES`. Sub: `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS`. Headers: `HDR_CHARS`. TCP client: `MAX_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS`. Loại khác: 0. [SUY LUẬN] `max_pins` của Sub là số pin; Rule và RULE_XFER dùng `count` làm số rule.
+Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES`. Sub: `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS`. Headers: `HDR_CHARS`. TCP client: `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS`. Loại khác: 0. [SUY LUẬN] `max_pins` của Sub là số pin; Rule và RULE_XFER dùng `count` làm số rule.
 
-**Cách App đọc:** đọc header, ghi chỉ số `i` vào `+8`, đọc cửa sổ 12 thanh ghi, lặp cho `i` = 0..(số mục − 1).
+**Cách App đọc:** đọc header; ghi chỉ số `i` vào `0x0A50`; đọc 13 thanh ghi; nếu `+0` khác `i` thì bỏ kết quả và đọc lại; lặp cho `i` = 0..(số mục − 1).
 
-**Chữ ký:** CRC-32/ISO-HDLC trên header (trừ chữ ký và thanh ghi chọn chỉ số) và mọi mục, mỗi thanh ghi serialize 2 byte big-endian. Gồm cả `rsv`, `CHAIN_START`, `SPLC_BLOCK_MAPPING_VERSION`.
+**Chữ ký:** CRC-32/ISO-HDLC trên header (trừ chữ ký `+6..+7`) và 12 trường dữ liệu `+1..+12` của mọi mục (không gồm thanh ghi chọn `+0`), mỗi thanh ghi serialize 2 byte big-endian. Gồm cả `rsv`, `CHAIN_START`, `SPLC_BLOCK_MAPPING_VERSION`.
 
 **Lưới an toàn:** App so chữ ký board báo với chữ ký mình tính từ hai file và profile; lệch thì cảnh báo thay vì đọc sai âm thầm. Board lạ thì đọc bảng.
 
-**Cần chốt thêm:** mã lỗi `LAYOUT_MISMATCH` là 8 hay 9 ([ĐỌC `plc_error.h`] enum hiện chỉ có 0..7); vị trí thanh ghi chọn chỉ số; có giữ `rsv` mỗi mục không; WireProfile V4 và bit capability (điểm mở 5). Thanh ghi chọn chỉ số là thanh ghi ghi mới trong vùng cố định, cần thêm trình xử lý ghi.
+**Đã chốt (điểm 6b):** mã lỗi `LAYOUT_MISMATCH` = 8 (thêm vào `SPLC_ErrorCode` trong `plc_error.h`, [ĐỌC] enum hiện có 0..7); thanh ghi chọn chỉ số là thanh ghi đầu cửa sổ mục, có echo; giữ `rsv` mỗi mục. Thanh ghi chọn `0x0A50` là thanh ghi ghi duy nhất trong vùng này, cần một trình xử lý ghi chỉ chấp nhận địa chỉ đó. WireProfile V4 và bit capability thuộc điểm 5 (mục 11).
 
 ## 8. Đồng bộ với App
 
@@ -218,27 +227,29 @@ Gói bàn giao: hai file `splc_locate_block_mapping.h` và `splc_config_block.h`
 
 Cả bốn mốc thuộc V4. wifi-io dùng cách tính mới ở mọi mốc, giá trị bằng V3. Sang mốc sau chỉ khi mốc trước cho kết quả giống hệt (địa chỉ, offset, Flash record) trên wifi-io.
 
-- **M1, nền tảng:** hai file thư viện, thuật toán sinh địa chỉ, profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số), chữ ký CRC-32, mã lỗi, WireProfile V4, test host, vector JSON.
+- **M1, nền tảng** [CHỐT điểm 7, phạm vi (i)]: hai file thư viện, thuật toán sinh địa chỉ, profile mặc định wifi-io, bảng mô tả `0x0A40` (đọc theo chỉ số, cửa sổ 13 thanh ghi), chữ ký CRC-32, mã lỗi `LAYOUT_MISMATCH` = 8, WireProfile V4, test host, vector JSON. Thuật toán, bảng mô tả và vector chấp nhận `MQTT_PUB_TAGS` và `TCP_TAGS` > 8. Firmware chạy thật với số tag > 8 chưa nằm trong M1.
 - **M2, offset trong khối tính từ tham số:** thay struct cố định bằng offset tính ra từ công thức, từng loại một (TCP client trước). `_Static_assert` so với `offsetof` của struct cũ.
-- **M3, kích thước theo tham số:** mảng tĩnh, mặt nạ nháp, Flash record, số sector Payload theo tham số; bộ phân tích template nhiều chữ số.
-- **M4, lớp board người dùng:** `SPLC_BOARD_USER`, `MAX_TAGS` sinh từ layout, mặt nạ nháp 64 bit. Khi có nhu cầu.
+- **M3, kích thước theo tham số:** mảng tĩnh, mặt nạ nháp, Flash record, số sector Payload theo tham số; bộ phân tích template nhiều chữ số; `SPLC_MQTT_FMT_MAX_TAGS` theo hai macro số tag.
+- **M4, lớp board người dùng:** `SPLC_BOARD_USER`, số tag sinh từ layout, mặt nạ nháp 64 bit. Khi có nhu cầu.
 
 Board chỉ đổi số khối hoặc số pin cần M1 và M3. Board đổi số tag hoặc độ dài chuỗi cần M2 và M3.
+
+[ĐỀ XUẤT] Cho tới khi M3 xong, firmware chỉ build với số tag ≤ 8 (assert tạm ở lớp firmware, không ở thuật toán và vector). Chủ dự án xác nhận.
 
 ## 10. Kiểm thử
 
 1. Test host (gcc, không build ARM): thuật toán ra đúng bảng 5.6 cho wifi-io; mọi `_Static_assert` có ca vi phạm kiểm được.
-2. Vector JSON cho ít nhất: wifi-io; một profile `RSV` = 0 với số khối khác; một profile có `CHAIN_START` khác (nhiều rule); một profile tag khác 8 (từ M2).
+2. Vector JSON cho ít nhất: wifi-io; một profile `RSV` = 0 với số khối khác; một profile có `CHAIN_START` khác (nhiều rule); một profile có số tag khác 8 (ví dụ `MQTT_PUB_TAGS` = 13), từ M1 ở mức địa chỉ và bảng mô tả; firmware chạy thật từ M3.
 3. Mỗi loại đổi ở M2: build ARM wifi-io (chủ dự án tự build, nạp), so địa chỉ và bản ghi Flash với trước.
 4. Chữ ký layout: đổi một giá trị thì chữ ký đổi; cùng giá trị thì giống.
 5. Bản sao thuật toán phía App lệch: chặn bằng vector và `SPLC_BLOCK_MAPPING_VERSION` trong chữ ký.
 
 ## 11. Điểm còn mở
 
+Chỉ còn một điểm.
+
 | Điểm | Nội dung | Trạng thái |
 |---|---|---|
-| 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] chốt với App, để sau |
-| 7 | Offset nội bộ Pub/HTTP theo N; mọi mảng tĩnh dùng hằng số tag; kiểu và giới hạn mặt nạ nháp | [CHƯA XÁC MINH] cần đọc code |
-| 6b | Mã lỗi 8 hay 9; thanh ghi chọn chỉ số; `rsv` mỗi mục | cần chủ dự án / App xác nhận |
+| 5 | Số hiệu WireProfile V4, bit capability | [ĐỀ XUẤT] hoãn; báo App sau khi thiết kế chạy đúng trên wifi-io |
 
-Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 (bảng đọc theo chỉ số), 8 (vùng cố định đã dò).
+Đã chốt: điểm 1 (mapping chỉ liệt kê khối sinh), 2 (`CHAIN_START` tham số, RULE_XFER), 3 (`ALIGN` riêng), 4 (mọi chuỗi là tham số), 6 và 6b (bảng đọc theo chỉ số, cửa sổ 13 thanh ghi, `LAYOUT_MISMATCH` = 8), 7 (hai macro số tag `MQTT_PUB_TAGS` và `TCP_TAGS`, phạm vi M1 cách (i), kết quả đọc ở mục 4.6), 8 (vùng cố định đã dò).
