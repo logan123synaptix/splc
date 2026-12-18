@@ -1,6 +1,6 @@
 /**
  * @file splc_tcp_wire.h
- * @brief SimplePLC Wire Profile - TCP Client blocks (Modbus register map, 0x3C00..0x3D9F)
+ * @brief SimplePLC Wire Profile - TCP Client blocks (Modbus register map, default 0x3C00..0x3D9F)
  *
  * Source of truth: the table the App team fixed on 15/12/2026 (docs/firmware/SPLC_LAYOUT_TCP_CLIENT.md,
  * section 8). Strings are ASCII, two characters per register, first character in the HIGH byte.

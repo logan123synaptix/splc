@@ -4,11 +4,12 @@
 /*
  * plc_tcp_client.h - Layer 3 (PLC Application Services)
  *
- * TCP Client blocks: 2 persistent connections the host keeps open (Registration, Heartbeat, Cyclic or
+ * TCP Client blocks: N persistent connections the host keeps open (N = SPLC_CFG_TCP_BLOCKS, default 2) (Registration, Heartbeat, Cyclic or
  * Event payload from a template). Layout: splc_tcp_wire.h and docs/firmware/SPLC_LAYOUT_TCP_CLIENT.md.
  * Like plc_mqtt_sub it only holds the LOGIC and the data: there is no network client in this library.
  *
- * Wire (FC03 / FC06 / FC16): 2 blocks x 208 registers at 0x3C00..0x3D9F, block k at 0x3C00 + 0xD0 * k
+ * Wire (FC03 / FC06 / FC16): N blocks x stride registers from the TCP base, block k at base + stride * k.
+ * Default (N = 2, stride 208): 0x3C00..0x3D9F, block k at 0x3C00 + 0xD0 * k
  * (splc_tcp_wire.h). Like plc_mqtt_sub, host writes do NOT touch the running blocks: they go to a DRAFT
  * block (copied from the running block on the first write to it, so a partial write keeps the rest) and are
  * checked at the MQTT COMMIT (0x38E0, together with the publish, subscribe, broker and Will drafts):
@@ -42,8 +43,8 @@
  * reports how many running blocks are enabled and gates nothing.
  * Capability: bit 17 of 0x0A08 (PLC_TCP_CAP_TCP_CLIENT), declared once the host has called splc_tcp_register().
  *
- * Config image (Config section bit SPLC_CONFIG_FLASH_BIT_TCP = 0x0400): both blocks, all 208
- * registers of each, big-endian, block 0 then block 1 = PLC_TCP_FLASH_SIZE (832) bytes.
+ * Config image (Config section bit SPLC_CONFIG_FLASH_BIT_TCP = 0x0400): every block, all stride
+ * registers of each, big-endian, block 0 first = PLC_TCP_FLASH_SIZE bytes (default 832).
  *
  * Compiled only with SPLC_TCP_ENABLE = 1 (needs SPLC_MQTT_ENABLE = 1: the commit window lives in
  * plc_mqtt), so a build with it 0 keeps its exact baseline size.
@@ -67,7 +68,7 @@ extern "C" {
 #define PLC_TCP_CAP_TCP_CLIENT 0x00020000UL
 
 #define PLC_TCP_BASE         ((unsigned)SPLC_MODBUS_REG_TCP_BASE)   /* 0x3C00 */
-#define PLC_TCP_BLOCKS       ((unsigned)SPLC_TCP_BLOCKS)            /* 2 */
+#define PLC_TCP_BLOCKS       ((unsigned)SPLC_TCP_BLOCKS)            /* default 2 */
 #define PLC_TCP_BLOCK_REGS   ((unsigned)SPLC_TCP_BLOCK_REGS)        /* mặc định 208 */
 #define PLC_TCP_REGS         ((unsigned)SPLC_TCP_REGS)              /* mặc định 416 */
 #define PLC_TCP_FLASH_SIZE   (PLC_TCP_BLOCKS * PLC_TCP_BLOCK_REGS * 2U) /* mặc định 832 */
@@ -83,28 +84,28 @@ typedef enum {
     PLC_TCP_WRITE_BAD_ADDRESS      /* -> Modbus 0x02 */
 } plc_tcp_write_result_t;
 
-/* Boot: both blocks disabled (all registers 0). Call once, before plc_rule_flash_load(). */
+/* Boot: every block disabled (all registers 0). Call once, before plc_rule_flash_load(). */
 void plc_tcp_client_init(void);
 
-/* FC16 (FC06 arrives as quantity 1) into the DRAFT. A request that runs past register 415 (0x3D9F) is
+/* FC16 (FC06 arrives as quantity 1) into the DRAFT. A request that runs past the last register of the window (default 415 = 0x3D9F) is
  * BAD_ADDRESS and changes nothing. Content is checked at COMMIT, not here. */
 plc_tcp_write_result_t plc_tcp_client_write(uint16_t offset, uint16_t quantity, const uint16_t *registers);
 
-bool plc_tcp_client_validate_draft(void);   /* true also when nothing was written (both blocks) */
+bool plc_tcp_client_validate_draft(void);   /* true also when nothing was written (every block) */
 void plc_tcp_client_commit_draft(void);     /* call only after validate returned true */
 void plc_tcp_client_discard_draft(void);
 
-/* Number of RUNNING blocks that are enabled (0..2): register 0x38E6 (a report only, it gates no slot). */
+/* Number of RUNNING blocks that are enabled (0..N): register 0x38E6 (a report only, it gates no slot). */
 unsigned plc_tcp_client_active_count(void);
 
 /* PLC_TCP_CAP_TCP_CLIENT once a host has registered its send function, else 0 (like plc_http_capabilities()). */
 uint32_t plc_tcp_client_capabilities(void);
 
-/* CLEAR_RULES / FACTORY_RESET: both blocks disabled (all registers 0), draft dropped. */
+/* CLEAR_RULES / FACTORY_RESET: every block disabled (all registers 0), draft dropped. */
 void plc_tcp_client_clear_all(void);
 
-/* FC03 of `quantity` registers at `offset` (0..415): the RUNNING blocks. Returns false (and writes
- * nothing) when the request runs past offset 415. */
+/* FC03 of `quantity` registers at `offset` (0..window-1, default 415): the RUNNING blocks. Returns false (and writes
+ * nothing) when the request runs past the window end. */
 bool plc_tcp_client_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 
 /* Flash image: PLC_TCP_FLASH_SIZE bytes, all registers of the RUNNING blocks, big-endian. */
@@ -130,7 +131,7 @@ void plc_tcp_client_scan(uint32_t now_ms);
 #define PLC_TCP_BACKSTOP_SEC 20U
 
 typedef struct {
-    uint8_t     slot;       /* 0..1: pass it back to splc_tcp_complete() */
+    uint8_t     slot;       /* 0..N-1: pass it back to splc_tcp_complete() */
     uint16_t    req_id;     /* never 0: pass it back to splc_tcp_complete() */
     const char *data;       /* the rendered template, NUL-terminated, at most 255 bytes */
     size_t      len;
