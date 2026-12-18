@@ -1648,6 +1648,20 @@ _Static_assert(PLC_MQTT_SUB_BASE == 0x3400U && PLC_MQTT_SUB_BASE + PLC_MQTT_SUB_
 _Static_assert(PLC_MQTT_TLS_BASE == 0x3880U && PLC_MQTT_TLS_BASE + PLC_MQTT_TLS_READ_REGS - 1U == 0x38C6U, "TLS read window = 0x3880..0x38C6");
 #endif
 #endif
+/* A served window must not run into the next block of the address chain (the chain only counts COUNT x STRIDE,
+ * the firmware may serve more). Next block in SPLC_BLOCK_MAPPING: PULSE -> WIFI, WIFI -> PORT_TABLE, ZIGBEE -> PUB_HTTP. */
+#ifdef SPLC_BOARD_PROFILE_H
+#if SPLC_PULSE_ENABLE
+_Static_assert(PLC_PULSE_WINDOW_REGS <= SPLC_BASE_WIFI - SPLC_BASE_PULSE, "PULSE window overlaps the next block");
+#endif
+#if SPLC_WIFI_ENABLE
+_Static_assert(PLC_WIFI_REGS <= SPLC_BASE_PORT_TABLE - SPLC_BASE_WIFI, "WIFI window overlaps the next block");
+#endif
+#if SPLC_ZIGBEE_ENABLE
+_Static_assert(PLC_ZIGBEE_REGS <= SPLC_BASE_PUB_HTTP - SPLC_BASE_ZIGBEE, "ZIGBEE window overlaps the next block");
+#endif
+#endif
+
 #if SPLC_PULSE_ENABLE && !defined(SPLC_BOARD_PROFILE_H)   /* no profile = the V3 layout */
 _Static_assert(PLC_PULSE_BASE == 0x1200U, "PULSE base");
 _Static_assert(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U == 0x12FFU, "PULSE window = 0x1200..0x12FF");

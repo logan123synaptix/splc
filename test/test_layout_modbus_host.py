@@ -109,5 +109,16 @@ with tempfile.TemporaryDirectory() as tmp:
         check(f"{label}: hàng FB, PULSE, WIFI, ZIGBEE đúng công thức", all(x in w for x in want))
         check(f"{label}: các cửa sổ đọc không chồng lấn", ordered)
 
+    # Step 3: a served window must not run into the next block of the chain (PULSE window 256 = exactly the
+    # distance to WIFI at default; 257 overlaps). Checked at compile time, any board with a profile.
+    r = build(d, extra=["#define SPLC_CFG_PULSE_WINDOW_REGS 256"])
+    check("cửa sổ PULSE 256 (đúng bằng khoảng cách tới WIFI): dịch được", r.returncode == 0)
+    r = build(d, extra=["#define SPLC_CFG_PULSE_WINDOW_REGS 257"])
+    check("cửa sổ PULSE 257: đè khối kế, không dịch được", r.returncode != 0 and "PULSE window overlaps the next block" in r.stderr)
+    r = build(d, extra=["#define SPLC_CFG_PULSE_WINDOW_REGS 512"])
+    check("cửa sổ PULSE 512: đè khối kế, không dịch được", r.returncode != 0 and "PULSE window overlaps the next block" in r.stderr)
+    r = build(d, off=("PULSE",), extra=["#define SPLC_CFG_PULSE_WINDOW_REGS 512"])
+    check("PULSE tắt: không kiểm cửa sổ PULSE", r.returncode == 0)
+
 print("KẾT QUẢ:", "OK" if not fails else f"{fails} FAIL")
 sys.exit(1 if fails else 0)
