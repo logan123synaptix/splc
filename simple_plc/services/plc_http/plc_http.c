@@ -160,7 +160,7 @@ uint8_t plc_http_slot_check(const uint16_t *regs, const uint16_t *headers)
         return SPLC_MQTT_COMMIT_ERR_INVALID_FIELD;
     }
 
-    char url[URL_BYTES];                    /* 87 characters + NUL: no NUL in 88 bytes = too long */
+    char url[URL_BYTES];                    /* URL_CHARS characters + NUL (87 by default): no NUL in the window = too long */
     if (!get_str(s->url, URL_BYTES, url) || !url_ok(url)) {
         return SPLC_MQTT_COMMIT_ERR_URL_INVALID;
     }

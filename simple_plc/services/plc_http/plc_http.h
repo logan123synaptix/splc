@@ -25,7 +25,7 @@ typedef struct {
     bool        use_mtls;
     uint8_t     ca_source;
     uint16_t    timeout_sec;   /* the host enforces it and always ends with splc_http_complete() */
-    const char *url;           /* NUL-terminated, at most 87 characters */
+    const char *url;           /* NUL-terminated, at most SPLC_CFG_HTTP_URL_CHARS characters (87 by default) */
     const char *headers;       /* "Name: Value\r\n" lines, Content-Type included */
     const char *body;          /* NUL-terminated */
     size_t      body_len;

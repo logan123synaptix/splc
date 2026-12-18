@@ -15,8 +15,8 @@
 #include "splc_config_block.h"
 
 enum {
-    SPLC_HTTP_URL_REGS      = 44,      /* +20..+63: 87 characters + NUL */
-    SPLC_HTTP_URL_MAX_CHARS = 87,
+    SPLC_HTTP_URL_REGS      = SPLC_REGS_FOR_CHARS(SPLC_CFG_HTTP_URL_CHARS),   /* URL_CHARS characters + NUL; default 44 (+20..+63) */
+    SPLC_HTTP_URL_MAX_CHARS = SPLC_CFG_HTTP_URL_CHARS,                       /* default 87 */
     SPLC_HTTP_TMPL_REGS     = 256,     /* +64..+319: 512 characters, NOT NUL-terminated when full */
     SPLC_HTTP_TMPL_CHARS    = 512,
     SPLC_HTTP_BODY_MAX      = 512,
@@ -76,7 +76,12 @@ _Static_assert(offsetof(splc_http_slot_t, body_template) == 2U * SPLC_OFF_PUB_TE
 _Static_assert(SPLC_OFF_PUB_DONE == 15 && SPLC_OFF_PUB_DECIMALS == 17 && SPLC_OFF_HTTP_URL == 20 &&
                SPLC_PUB_HEADER_REGS == 64, "bo cuc HTTP mac dinh bi doi");
 #endif
-_Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 == SPLC_HTTP_URL_REGS * 2, "url: 87 characters + NUL in 88 bytes");
+_Static_assert(SPLC_HTTP_URL_MAX_CHARS + 1 <= SPLC_HTTP_URL_REGS * 2 && SPLC_HTTP_URL_MAX_CHARS + 1 > (SPLC_HTTP_URL_REGS - 1) * 2,
+               "url: URL_CHARS characters + NUL fill the registers (rounded up to 2 bytes per register)");
+_Static_assert(SPLC_HTTP_URL_REGS <= sizeof(((splc_http_slot_t *)0)->url) / 2, "url: URL_CHARS does not fit the slot header");
+#if SPLC_CFG_HTTP_URL_CHARS == 87
+_Static_assert(SPLC_HTTP_URL_REGS == 44, "URL mac dinh: 87 ky tu = 44 thanh ghi (V3)");
+#endif
 _Static_assert(SPLC_HTTP_HEADERS_CHARS + 1 <= SPLC_HTTP_HEADERS_REGS * 2 &&
                SPLC_HTTP_HEADERS_CHARS + 1 > (SPLC_HTTP_HEADERS_REGS - 1) * 2,
                "headers: HDR_CHARS characters + NUL fill the registers (rounded up to 2 bytes per register)");

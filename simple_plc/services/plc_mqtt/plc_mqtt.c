@@ -77,8 +77,8 @@ _Static_assert(WL_PAYLOAD + SPLC_REGS(WL_PAYLOAD_CHARS) == PLC_MQTT_WILL_REGS,
                "Will layout must end exactly at the last Will register");
 _Static_assert(PLC_MQTT_WILL_REGS * 2U == PLC_MQTT_WILL_FLASH_SIZE, "Will Flash image is 2 bytes per register");
 
-_Static_assert(SPLC_CFG_PUB_TAGS != 8 || SPLC_MQTT_REGS_PER_BLOCK == 320U, "publish block mac dinh = 320 registers");
-_Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 64-register header");
+_Static_assert(!SPLC_MQTT_PUB_GEOM_DEFAULT || SPLC_MQTT_REGS_PER_BLOCK == 320U, "publish block mac dinh = 320 registers");
+_Static_assert(TB_TOPIC + SPLC_REGS(TB_TOPIC_CHARS) == TB_TEMPLATE, "the topic ends where the template starts (end of the header)");
 _Static_assert(BK_STATUS + 12U == SPLC_MQTT_BROKER_CONFIG_REGS, "broker: 12 status registers after the writable ones");
 _Static_assert(TB_TEMPLATE + (TB_TMPL_CHARS / 2U) == SPLC_MQTT_REGS_PER_BLOCK,
                "publish block layout must end exactly at register 320");
