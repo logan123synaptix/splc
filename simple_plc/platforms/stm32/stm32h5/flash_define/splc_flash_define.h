@@ -85,7 +85,7 @@
  * sectors). plc_rule_flash.c writes and validates a record in chunks (header
  * programmed last), so rule_num > 1 is supported on the host test only.
  *
- * Payload region: the 16 Outbound (MQTT publish / HTTP) payload templates, 16 x 512 B, ONE copy, referenced from
+ * Payload region: the Outbound (MQTT publish / HTTP) payload templates, PUB_SLOTS x TMPL_BYTES (default 16 x 512 B), ONE copy, referenced from
  * the Config record by payload_seq + payload_crc32.
  * Config region: ONE copy (no backup) of the Config record, see "Config record" at the end of this file
  * and services/plc_config_flash/plc_config_flash.h.
@@ -402,9 +402,9 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
  *   offset 16..    sections in flag-bit order: MB_READ | MB_WRITE | TYPES | ZIGBEE | WILL | WIFI |
  *                  BROKER | OUTBOUND | SUB | HEADERS | TCP
  *
- * Sections hold the plc_*_export() images. BROKER (192 B) = plc_mqtt_broker_export(). OUTBOUND
- * (2056 B) = payload_seq (4 B) + payload_crc32 (4 B, CRC-32/ISO-HDLC of the whole Payload sector;
- * both 0 when every slot payload is empty) + plc_mqtt_outbound_export() (16 x 128 B). SUB (1408 B)
+ * Sections hold the plc_*_export() images. Sizes below are the defaults. BROKER (192 B) = plc_mqtt_broker_export(). OUTBOUND
+ * (2056 B at 16 slots) = payload_seq (4 B) + payload_crc32 (4 B, CRC-32/ISO-HDLC of the whole Payload sector;
+ * both 0 when every slot payload is empty) + plc_mqtt_outbound_export() (PUB_SLOTS x 128 B, default 16 x 128 B). SUB (1408 B)
  * = plc_mqtt_sub_export(). The Last Will section
  * is written only when a Will is configured (plc_mqtt_will_is_default() == false). A flag bit this
  * build does not know, a ver it does not know, or a body_len that disagrees with the flags makes
