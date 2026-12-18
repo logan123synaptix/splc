@@ -35,7 +35,7 @@ uint16_t crc16_modbus_update(uint16_t, uint8_t);\n""",
 #define PLC_FB_FLASH_SIZE_V1 112U
 void plc_fb_export(uint8_t *); bool plc_fb_import(const uint8_t *); bool plc_fb_import_v1(const uint8_t *);\n""",
     "plc_mqtt.h": """#include <stdint.h>
-#define PLC_MQTT_TMPL_FLASH_SIZE 8192U
+#define PLC_MQTT_TMPL_FLASH_SIZE @TMPL_FLASH@U
 void plc_mqtt_tmpl_export(uint8_t *);\n""",
     "plc_pulse.h": """#include <stdint.h>
 #include <stdbool.h>
@@ -113,8 +113,8 @@ static plc_config_status_t cfg_status = PLC_CONFIG_OK; static int cfg_hdr_presen
 static plc_payload_load_t load_ret = PLC_PAYLOAD_LOAD_OK; static int load_calls, apply_calls; static const uint8_t *apply_arg; static uint32_t load_seq, load_crc;
 bool plc_payload_flash_save(const uint8_t *img, uint32_t prev, uint32_t *s, uint32_t *c) {
     order[norder++] = 1; pay_prev_seen = prev; *s = pay_save_ok ? pay_seq_ret : 0; *c = pay_save_ok ? pay_crc_ret : 0;
-    return pay_save_ok && img[0] == 0x7E && img[8191] == 0x7E; }
-plc_payload_load_t plc_payload_flash_load(uint32_t s, uint32_t c, uint8_t *out) { load_calls++; load_seq = s; load_crc = c; if (load_ret == PLC_PAYLOAD_LOAD_OK) memset(out, 0x7E, 8192); return load_ret; }
+    return pay_save_ok && img[0] == 0x7E && img[PLC_MQTT_TMPL_FLASH_SIZE - 1] == 0x7E; }
+plc_payload_load_t plc_payload_flash_load(uint32_t s, uint32_t c, uint8_t *out) { load_calls++; load_seq = s; load_crc = c; if (load_ret == PLC_PAYLOAD_LOAD_OK) memset(out, 0x7E, PLC_MQTT_TMPL_FLASH_SIZE); return load_ret; }
 bool plc_payload_flash_erase(void) { return true; }
 plc_config_status_t plc_config_flash_check(uint32_t want, uint32_t *id) { if (id) *id = cfg_flash_deploy; if (!want) return PLC_CONFIG_OK; return cfg_status; }
 bool plc_config_flash_payload_ref(uint32_t *s, uint32_t *c) { *s = ref_seq; *c = ref_crc; return ref_ok; }
@@ -222,14 +222,34 @@ int main(void) {
 inc = [os.path.join(ROOT, p) for p in ("splc_config", "simple_plc/app", "simple_plc/config",
        "simple_plc/platforms/stm32/stm32h5/flash_define", "simple_plc/docs/firmware",
        "simple_plc/services/plc_rule_flash", "simple_plc/services/plc_config_flash", "simple_plc/services/plc_payload_flash")]
-with tempfile.TemporaryDirectory() as tmp:
-    for n, t in STUBS.items():
-        open(os.path.join(tmp, n), "w").write("#pragma once\n" + t)
-    open(os.path.join(tmp, "main.c"), "w").write(MAIN)
-    exe = os.path.join(tmp, "t.exe")
-    cmd = ["gcc", "-std=gnu11", "-Wall", "-I" + tmp] + ["-I" + d for d in inc]
-    cmd += ["-DSPLC_MQTT_ENABLE=1", "-DSPLC_PULSE_ENABLE=1"]
-    cmd += [os.path.join(tmp, "main.c"), os.path.join(LIB, "services", "plc_rule_flash", "plc_rule_flash.c"), "-o", exe]
-    if subprocess.run(cmd).returncode:
-        sys.exit(2)
-    sys.exit(subprocess.run([exe]).returncode)
+# (TMPL_BYTES, Pub/HTTP slots, value of PLC_MQTT_TMPL_FLASH_SIZE the fake MQTT module reports).
+# The size is computed here, independently of the library, so plc_rule_flash.c's own
+# _Static_assert (PLC_PAYLOAD_FLASH_IMAGE_SIZE == PLC_MQTT_TMPL_FLASH_SIZE) is a real cross-check.
+CASES = [(512, 16, 8192), (256, 16, 4096), (1024, 16, 16384), (2048, 16, 32768), (512, 20, 10240)]
+if os.environ.get("RF_MUTANT_FIXED_8192"):          # mutation: the fake module keeps reporting 8192
+    CASES = [(t, n, 8192) for t, n, _ in CASES]
+
+def run_case(T, slots, tmpl_flash):
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, t in STUBS.items():
+            open(os.path.join(tmp, n), "w").write("#pragma once\n" + t.replace("@TMPL_FLASH@", str(tmpl_flash)))
+        open(os.path.join(tmp, "main.c"), "w").write(MAIN)
+        exe = os.path.join(tmp, "t.exe")
+        cmd = ["gcc", "-std=gnu11", "-Wall", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-I" + tmp] + ["-I" + d for d in inc]
+        cmd += ["-DSPLC_MQTT_ENABLE=1", "-DSPLC_PULSE_ENABLE=1", "-DSPLC_CFG_TMPL_BYTES=%d" % T, "-DSPLC_CFG_PUB_SLOTS=%d" % slots]
+        cmd += [os.path.join(tmp, "main.c"), os.path.join(LIB, "services", "plc_rule_flash", "plc_rule_flash.c"), "-o", exe]
+        if subprocess.run(cmd).returncode:
+            print("BUILD FAIL TMPL_BYTES=%d SLOTS=%d" % (T, slots))
+            return 2
+        r = subprocess.run([exe], capture_output=True, text=True)
+        last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "(no output)"
+        if r.returncode and "TOTAL FAIL" not in last:
+            last = "CRASH: " + (r.stderr.strip().splitlines() or ["?"])[0][:120]   # sanitizer abort
+        print("== TMPL_BYTES=%d SLOTS=%d image=%d: %s" % (T, slots, tmpl_flash, last))
+        return r.returncode
+
+rc = 0
+for T, slots, size in CASES:
+    rc |= run_case(T, slots, size)
+print("KẾT QUẢ:", "OK" if rc == 0 else "LỖI")
+sys.exit(1 if rc else 0)

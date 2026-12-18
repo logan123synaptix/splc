@@ -101,9 +101,17 @@ with tempfile.TemporaryDirectory() as tmp:
     def run(*a):
         r = subprocess.run([os.path.join(tmp, "t"), *map(str, a)], capture_output=True, text=True)
         return r.returncode, r.stdout.strip().splitlines(), r.stderr[:300]
-    for T in (256, 512, 768):
-        tag = f"TMPL_BYTES={T}"
-        defs = ['-DSPLC_BOARD_PROFILE_H="boards/splc_profile_wifi_io.h"', f"-DSPLC_CFG_TMPL_BYTES={T}",
+    # wifi-io keeps its V3 addresses through the 0x5200 gap, so its chain tops out at TMPL_BYTES = 768 (the chain
+    # assert refuses 1024). A board with no gap (RSV = 0, chain from 0x0B00) takes 1024 and 2048: same profile
+    # file with every RSV forced to 0 and CHAIN_START moved.
+    prof = open(os.path.join(LIB, "config/boards/splc_profile_wifi_io.h"), encoding="utf-8").read()
+    os.makedirs(os.path.join(tmp, "boards"), exist_ok=True)
+    put("boards/splc_profile_nogap.h", prof.replace("#ifndef SPLC_RSV_RULE\n#define SPLC_RSV_RULE             0x300\n#endif\n", "").split("#define SPLC_RSV_COUNTER")[0] + "#endif\n")
+    NOGAP = ["-DSPLC_CFG_CHAIN_START=0x0B00"]
+    for T, extra in ((256, []), (512, []), (768, []), (1024, NOGAP), (2048, NOGAP)):
+        tag = f"TMPL_BYTES={T}" + (" (RSV=0)" if extra else "")
+        prof_h = "splc_profile_nogap.h" if extra else "splc_profile_wifi_io.h"
+        defs = [f'-DSPLC_BOARD_PROFILE_H="boards/{prof_h}"', f"-DSPLC_CFG_TMPL_BYTES={T}", *extra,
                 f"-DSPLC_MQTT_PAYLOAD_MAX={min(T + 1, 512)}"]   # render buffer is its own parameter (128..512): worst case of a full template = T + NUL
         r = subprocess.run(["gcc", "-std=gnu11", "-w", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                             "-I" + tmp, *["-I" + d for d in inc], *defs, *src, "-lm", "-o", os.path.join(tmp, "t")],
