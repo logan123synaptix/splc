@@ -51,8 +51,8 @@
  * COMMIT). This is the firmware's reading of the ICD; the ICD is silent on it.
  *
  * RS-485 ports (SPLC-SPEC-MBM-003, 0x1400..0x143F): the device has
- * SPLC_MBM_PORT_COUNT (1..4) ports, reported at 0x0A0A. The App writes one
- * 16-register record per port (+0 enabled | port number 1..4, +1..+2 baud,
+ * SPLC_MBM_PORT_COUNT (1..PORTS) ports, reported at 0x0A0A. The App writes one
+ * 16-register record per port (+0 enabled | port number 1..PORTS, +1..+2 baud,
  * +3 parity 0 none / 1 even / 2 odd, +4 (data bits << 8) | stop bits, +5 timeout,
  * +6 inter-frame delay, +7 retries, +8..+13 name). The table goes through the same
  * draft / COMMIT / Flash path as the blocks (saved right after them in the bit-12
@@ -105,27 +105,34 @@ extern "C" {
 #define PLC_MBM_REGS          (PLC_MBM_BLOCKS * PLC_MBM_BLOCK_REGS)   /* mặc định 256 */
 /* RS-485 port table (SPLC-SPEC-MBM-003). */
 #define PLC_MBM_PORT_BASE         0x1400U
-#define PLC_MBM_PORT_MAX          4U                                   /* wire capacity, not the device's port count */
+#define PLC_MBM_PORT_MAX          ((unsigned)SPLC_CFG_PORTS)           /* wire capacity, not the device's port count (default 4) */
 #define PLC_MBM_PORT_REGS         16U
-#define PLC_MBM_PORT_TABLE_REGS   (PLC_MBM_PORT_MAX * PLC_MBM_PORT_REGS)   /* 64 */
+#define PLC_MBM_PORT_TABLE_REGS   (PLC_MBM_PORT_MAX * PLC_MBM_PORT_REGS)   /* default 64 */
 
 /* Raw value of the `port` field of an MB_READ / MB_WRITE block that selects the Zigbee byte pipe
  * instead of an RS-485 port (valid only when SPLC_ZIGBEE_ENABLE = 1). Confirmed by the App team in
- * SPLC-SPEC-ZIGBEE-006-ICD v2.0.0 ("PortIndex = 4"): "port 5" = raw 4, outside the 0..3 of the
- * four RS-485 ports. */
-#define PLC_MBM_PORT_ZIGBEE       4U
+ * SPLC-SPEC-ZIGBEE-006-ICD v2.0.0 ("PortIndex = 4"): "port 5" = raw 4, outside the 0..PORTS-1 of the
+ * RS-485 ports (default PORTS = 4). */
+#define PLC_MBM_PORT_ZIGBEE       ((unsigned)SPLC_PORT_INDEX_ZIGBEE)   /* = PORTS (default 4) */
 
-/* Flash image: the 256 block registers, then the 64 port-table registers. */
-#define PLC_MBM_FLASH_SIZE    ((PLC_MBM_REGS + PLC_MBM_PORT_TABLE_REGS) * 2U)   /* 640 */
+/* Flash image: the block registers, then the port-table registers (default 256 + 64). */
+#define PLC_MBM_FLASH_SIZE    ((PLC_MBM_REGS + PLC_MBM_PORT_TABLE_REGS) * 2U)   /* default 640 */
 #define PLC_MBM_MAX_PINS      ((unsigned)SPLC_CFG_MB_READ_PINS)
 
 #if !defined(__cplusplus) && defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(SPLC_CFG_MB_READ_BLOCKS >= 1 && SPLC_CFG_MB_READ_BLOCKS <= 8,
                "MB_READ: 1..8 khoi (mat na nhap 8 bit)");
 _Static_assert(SPLC_CFG_MB_READ_PINS >= 1, "MB_READ: so pin >= 1");
+#if SPLC_CFG_PORTS == 4
+_Static_assert(PLC_MBM_PORT_TABLE_REGS == 64U && PLC_MBM_PORT_ZIGBEE == 4U,
+               "default PORTS = 4 must keep the V3 port table (64 regs) and Zigbee index 4");
+#endif
 #if SPLC_CFG_MB_READ_BLOCKS == 4 && SPLC_CFG_MB_READ_PINS == 4
-_Static_assert(PLC_MBM_BLOCK_REGS == 64U && PLC_MBM_REGS == 256U && PLC_MBM_FLASH_SIZE == 640U,
+_Static_assert(PLC_MBM_BLOCK_REGS == 64U && PLC_MBM_REGS == 256U,
                "MB_READ mac dinh phai bang gia tri cu (V3)");
+#if SPLC_CFG_PORTS == 4
+_Static_assert(PLC_MBM_FLASH_SIZE == 640U, "default MB_READ + default PORTS must keep the V3 Flash image (640 B)");
+#endif
 #endif
 #endif
 

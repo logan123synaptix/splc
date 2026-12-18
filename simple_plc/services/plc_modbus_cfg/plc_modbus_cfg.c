@@ -1585,7 +1585,7 @@ static const modbus_block_t s_blocks[] = {
 #if SPLC_MBW_ENABLE
     { 0x1100, 0x11FF, true,  plc_mbw_read,                NULL },   /* MB_WRITE; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #endif
-    { 0x1400, 0x143F, true,  plc_mbm_ports_read,          NULL },   /* RS-485 port table (MBM-003); FC16 writes handled in cb_write_multiple_registers */
+    { PLC_MBM_PORT_BASE, (uint16_t)(PLC_MBM_PORT_BASE + PLC_MBM_PORT_TABLE_REGS - 1U), true, plc_mbm_ports_read, NULL },   /* RS-485 port table (MBM-003), default 0x1400..0x143F; FC16 writes handled in cb_write_multiple_registers */
 #endif
 #if SPLC_PULSE_ENABLE
     { 0x1200, 0x12FF, true,  plc_pulse_read,              NULL },   /* PULSE_OUT config, 8 x 16 regs at 0x1200..0x127F, 0x1280..0x12FF read as 0; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
@@ -1662,7 +1662,6 @@ LT_NOW(SPLC_CFG_CHAIN_START, 0x0100);
 LT_NOW(SPLC_CFG_TIMER_BLOCKS, 8);
 LT_NOW(SPLC_CFG_COUNTER_BLOCKS, 8);
 LT_NOW(SPLC_CFG_PULSE_BLOCKS, 8);
-LT_NOW(SPLC_CFG_PORTS, 4);
 LT_NOW(SPLC_CFG_PUB_SLOTS, 16);
 _Static_assert(SPLC_BASE_RULE == 0x0100U, "dia chi RULE trong bang khac firmware");
 _Static_assert(SPLC_BASE_TIMER == PLC_FB_ADDR_BASE, "dia chi TIMER trong bang khac firmware");
@@ -1851,7 +1850,7 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
                 == PLC_MBW_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;
     }
 #endif
-    /* RS-485 port table 0x1400..0x143F: same draft / COMMIT path as the blocks. */
+    /* RS-485 port table (default 0x1400..0x143F): same draft / COMMIT path as the blocks. */
     if (address >= PLC_MBM_PORT_BASE && address < PLC_MBM_PORT_BASE + PLC_MBM_PORT_TABLE_REGS) {
         return (plc_mbm_ports_write((uint16_t)(address - PLC_MBM_PORT_BASE), quantity, registers)
                 == PLC_MBM_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;

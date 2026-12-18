@@ -33,7 +33,7 @@ static const char *TAG = "PLC_MBM";
 _Static_assert(SPLC_MBM_PORT_COUNT >= 1 && SPLC_MBM_PORT_COUNT <= (int)PLC_MBM_PORT_MAX,
                "SPLC_MBM_PORT_COUNT must be 1..PLC_MBM_PORT_MAX");
 /* RAM keeps the records of the ports the device HAS; the wire and the Flash image
- * always carry 4 (the rest reads as zero and is dropped on write). */
+ * always carry PORTS records (the rest reads as zero and is dropped on write). */
 #define PT_REGS  (PORTS * PLC_MBM_PORT_REGS)
 
 /* --- block field offsets (register index inside a block) ----------------- */
@@ -57,13 +57,13 @@ _Static_assert(SPLC_MBM_PORT_COUNT >= 1 && SPLC_MBM_PORT_COUNT <= (int)PLC_MBM_P
 #define P_ENDIAN       3U
 #define P_MULT         4U   /* 2 regs */
 
-/* F_FLAGS: bit 0 enabled, bits 4..7 RS-485 port index (0..3) */
+/* F_FLAGS: bit 0 enabled, bits 4..7 RS-485 port index (0..PORTS-1) */
 #define FLAG_ENABLED     0x0001U
 #define FLAG_PORT_SHIFT  4U
 #define FLAG_PORT_MASK   0x0FU
 
 /* --- port record field offsets (register index inside one 16-register port) */
-#define PF_CONTROL     0U   /* bit 8 enabled, bits 0..7 port number (1..4) */
+#define PF_CONTROL     0U   /* bit 8 enabled, bits 0..7 port number (1..PORTS) */
 #define PF_BAUD        1U   /* 2 regs */
 #define PF_PARITY      3U
 #define PF_FRAMING     4U   /* (data bits << 8) | stop bits */

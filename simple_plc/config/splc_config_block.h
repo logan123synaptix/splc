@@ -305,4 +305,9 @@ _Static_assert(SPLC_CFG_BROKER_HOST_CHARS >= 1 && SPLC_CFG_BROKER_CRED_CHARS >= 
 _Static_assert(SPLC_CFG_SUB_BLOCKS <= 8, "mat na nhap Sub thieu bit");
 _Static_assert(SPLC_CFG_TCP_BLOCKS <= 8, "mat na nhap TCP thieu bit");
 
+/* RS-485 port records on the wire. The MB_READ / MB_WRITE port field is 4 bits wide (App-confirmed),
+ * RS-485 ports are 0..PORTS-1 and the Zigbee pipe takes index PORTS, so PORTS <= 15. */
+#define SPLC_PORT_INDEX_ZIGBEE    SPLC_CFG_PORTS
+_Static_assert(SPLC_CFG_PORTS >= 1 && SPLC_CFG_PORTS <= 15, "PORTS must be 1..15 (4-bit port field)");
+
 #endif
