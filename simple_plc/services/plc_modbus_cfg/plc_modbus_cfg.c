@@ -1664,7 +1664,6 @@ LT_NOW(SPLC_CFG_COUNTER_BLOCKS, 8);
 LT_NOW(SPLC_CFG_PULSE_BLOCKS, 8);
 LT_NOW(SPLC_CFG_PORTS, 4);
 LT_NOW(SPLC_CFG_PUB_SLOTS, 16);
-LT_NOW(SPLC_CFG_TMPL_BYTES, 512);
 _Static_assert(SPLC_BASE_RULE == 0x0100U, "dia chi RULE trong bang khac firmware");
 _Static_assert(SPLC_BASE_TIMER == PLC_FB_ADDR_BASE, "dia chi TIMER trong bang khac firmware");
 _Static_assert(SPLC_BASE_COUNTER == PLC_FB_ADDR_BASE + 0x40U, "dia chi COUNTER trong bang khac firmware");

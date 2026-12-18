@@ -179,8 +179,9 @@ void plc_mqtt_discard_draft(void);
 /* mặc định 2048; SPLC_CONFIG_FLASH_* còn cố định (M3), lệch thì build firmware báo */
 #define PLC_MQTT_FLASH_SIZE   ((unsigned)(SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_PUB_HEADER_REGS * 2))
 
-/* Payload image: registers +64..+319 of the 16 slots, 16 x 512 B = 8192 B, kept in the Payload sector. */
-#define PLC_MQTT_TMPL_FLASH_SIZE   8192U
+/* Payload image: the template registers of every slot, SLOTS x TMPL_BYTES (default 16 x 512 = 8192 B),
+ * kept in the Payload region (SPLC_FLASH_STORE_PAYLOAD_NUM sectors). */
+#define PLC_MQTT_TMPL_FLASH_SIZE   ((unsigned)(SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_CFG_TMPL_BYTES))
 
 /* Broker image: 96 registers = 192 B, the 12 status registers stored as zero. */
 #define PLC_MQTT_BROKER_FLASH_SIZE   (PLC_MQTT_BROKER_REGS * 2U)   /* default 192 */
@@ -198,6 +199,8 @@ _Static_assert(PLC_MQTT_BROKER_CFG_REGS == 84U && PLC_MQTT_BROKER_REGS == 96U &&
 /* Headers image: 16 slots x 96 B, a separate section of the Config record (bit 0x0200). */
 #define PLC_MQTT_HEADERS_FLASH_SIZE   (PLC_MQTT_HEADERS_REGS * 2U)   /* default 1536 */
 /* Firmware shares the Headers slot count with Pub/HTTP; table 0x0A40 reports HDR_SLOTS, so they must agree. */
+/* Same for the Payload image: it is sized from PUB_SLOTS (plc_payload_flash.h), the firmware from the constant. */
+_Static_assert(SPLC_CFG_PUB_SLOTS == SPLC_MQTT_MAX_TELEMETRY_BLOCKS, "PUB_SLOTS must equal the firmware slot count");
 _Static_assert(SPLC_CFG_HDR_SLOTS == SPLC_MQTT_MAX_TELEMETRY_BLOCKS, "Headers: slot count must equal the Pub/HTTP slot count");
 #if SPLC_CFG_HDR_CHARS == 95 && SPLC_MQTT_MAX_TELEMETRY_BLOCKS == 16
 _Static_assert(PLC_MQTT_HEADERS_REGS == 768U && PLC_MQTT_HEADERS_FLASH_SIZE == 1536U, "Headers mac dinh phai bang V3");

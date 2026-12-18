@@ -291,10 +291,11 @@ _Static_assert(SPLC_CFG_CHAIN_START >= 0x0100 && SPLC_CFG_CHAIN_START % 0x100 ==
                "CHAIN_START khong hop le");
 _Static_assert(SPLC_CHAIN_END <= 0xA000, "chuoi vuot 0xA000");
 #endif /* SPLC_CFG_CHAIN_START */
-_Static_assert(SPLC_CFG_TMPL_BYTES > 0 && 8192 % SPLC_CFG_TMPL_BYTES == 0,
-               "TMPL_BYTES phai la uoc cua 8192");
-_Static_assert(SPLC_CFG_PUB_SLOTS * SPLC_CFG_TMPL_BYTES <= 8192,
-               "template vuot sector Payload");
+/* The template is whole registers and the Payload image is written in 256-byte chunks, so TMPL_BYTES is a
+ * multiple of 256. The image (SLOTS x TMPL_BYTES) must fit the Payload region: that depends on
+ * SPLC_FLASH_STORE_PAYLOAD_NUM and is asserted in plc_payload_flash.c. */
+_Static_assert(SPLC_CFG_TMPL_BYTES > 0 && SPLC_CFG_TMPL_BYTES % 256 == 0,
+               "TMPL_BYTES must be a multiple of 256");
 _Static_assert(8 + 32 * SPLC_CFG_RULES + 128 + (SPLC_CFG_PULSE_ENABLE ? 260 : 0) <= 8192,
                "ban ghi Rule vuot sector");
 _Static_assert(SPLC_CFG_PUB_SLOTS + 2 < 32, "mat na nhap MQTT thieu bit");

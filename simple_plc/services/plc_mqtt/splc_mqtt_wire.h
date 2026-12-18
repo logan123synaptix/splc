@@ -64,12 +64,12 @@ extern "C" {
 #endif
 #define SPLC_MQTT_PUB_HEADER_REGS             SPLC_PUB_HEADER_REGS              /* mặc định 64 */
 #define SPLC_MQTT_PUB_HEADER_BYTES            (SPLC_MQTT_PUB_HEADER_REGS * 2)
-#define SPLC_MQTT_PUB_TEMPLATE_REGS           256
+#define SPLC_MQTT_PUB_TEMPLATE_REGS           (SPLC_CFG_TMPL_BYTES / 2)   /* default 256 */
 #define SPLC_MQTT_REGS_PER_BLOCK              (SPLC_MQTT_PUB_HEADER_REGS + SPLC_MQTT_PUB_TEMPLATE_REGS)  /* 320 = 0x140 */
 #define SPLC_MQTT_BYTES_PER_BLOCK             (SPLC_MQTT_REGS_PER_BLOCK * 2)                             /* 640 */
 #define SPLC_MQTT_PUB_REGS                    (SPLC_MQTT_MAX_TELEMETRY_BLOCKS * SPLC_MQTT_REGS_PER_BLOCK) /* 5120 */
 #define SPLC_MQTT_MAX_TOPIC_CHARS             SPLC_CFG_PUB_TOPIC_CHARS   /* mặc định 64 */
-#define SPLC_MQTT_MAX_TEMPLATE_CHARS          512   /* fills all 256 registers: NOT NUL-terminated when full */
+#define SPLC_MQTT_MAX_TEMPLATE_CHARS          SPLC_CFG_TMPL_BYTES   /* default 512; fills all registers: NOT NUL-terminated when full */
 #define SPLC_MQTT_MAX_TAGS_PER_BLOCK          SPLC_CFG_PUB_TAGS
 
 /* Subscribe blocks. */
@@ -103,8 +103,8 @@ extern "C" {
 #define SPLC_MQTT_BROKER_HOST_MAX_CHARS       SPLC_CFG_BROKER_HOST_CHARS
 #define SPLC_MQTT_BROKER_CRED_MAX_CHARS       SPLC_CFG_BROKER_CRED_CHARS
 /* Cả bốn tham số chuỗi của cụm bằng giá trị V3 (wifi-io): chỉ khi đó các hằng địa chỉ/kích thước cố định có hiệu lực. */
-/* Hình học slot Pub/HTTP bằng V3 (8 tag, topic 64, URL 87): chỉ khi đó struct và các hằng địa chỉ cố định của slot có hiệu lực. */
-#define SPLC_MQTT_PUB_GEOM_DEFAULT            (SPLC_CFG_PUB_TAGS == 8 && SPLC_CFG_PUB_TOPIC_CHARS == 64 && SPLC_CFG_HTTP_URL_CHARS == 87)
+/* Hình học slot Pub/HTTP bằng V3 (8 tag, topic 64, URL 87, template 512): chỉ khi đó struct và các hằng địa chỉ cố định của slot có hiệu lực. */
+#define SPLC_MQTT_PUB_GEOM_DEFAULT            (SPLC_CFG_PUB_TAGS == 8 && SPLC_CFG_PUB_TOPIC_CHARS == 64 && SPLC_CFG_HTTP_URL_CHARS == 87 && SPLC_CFG_TMPL_BYTES == 512)
 #define SPLC_MQTT_CLUSTER_DEFAULT             (SPLC_CFG_BROKER_HOST_CHARS == 64 && SPLC_CFG_BROKER_CRED_CHARS == 32 && \
                                                SPLC_CFG_WILL_TOPIC_CHARS == 32 && SPLC_CFG_WILL_PAYLOAD_CHARS == 30)
 #ifdef SPLC_BOARD_PROFILE_H
@@ -308,7 +308,7 @@ typedef SPLC_MqttBrokerConfig_t splc_mqtt_broker_config_t;
 
 /* Compile-time static assertions for exact memory layout */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-#if SPLC_CFG_PUB_TAGS == 8 && SPLC_CFG_PUB_TOPIC_CHARS == 64 && SPLC_CFG_HTTP_URL_CHARS == 87 && SPLC_CFG_TMPL_BYTES == 512
+#if SPLC_MQTT_PUB_GEOM_DEFAULT
 _Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == 640, "SPLC_MqttTelemetryBlock_t must be 640 bytes (320 regs)");
 _Static_assert(sizeof(SPLC_MqttTelemetryBlock_t) == SPLC_MQTT_BYTES_PER_BLOCK, "block size out of sync with SPLC_MQTT_BYTES_PER_BLOCK");
 _Static_assert(offsetof(SPLC_MqttTelemetryBlock_t, bound_tags) == 2U * SPLC_OFF_PUB_TAGS, "bound_tags: cong thuc khac struct");

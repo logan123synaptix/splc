@@ -16,12 +16,15 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include "splc_config_block.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define PLC_PAYLOAD_FLASH_IMAGE_SIZE    8192U   /* 16 slots x 512 B */
+/* One image = every slot's template registers: slots x TMPL_BYTES (default 16 x 512 = 8192 B). It must fit
+ * the Payload region (SPLC_FLASH_STORE_PAYLOAD_NUM sectors); plc_payload_flash.c asserts that. */
+#define PLC_PAYLOAD_FLASH_IMAGE_SIZE    ((uint32_t)SPLC_CFG_PUB_SLOTS * (uint32_t)SPLC_CFG_TMPL_BYTES)
 
 typedef enum {
     PLC_PAYLOAD_LOAD_OK = 0,   /* image_out holds the stored image */
