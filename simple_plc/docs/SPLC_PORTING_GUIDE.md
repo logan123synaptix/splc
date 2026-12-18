@@ -214,7 +214,7 @@ Mọi hàm đăng ký gọi **trước** `plc_engine_init()` (hoặc ít nhất 
 - Publish: `splc_mqtt_register(fn, ctx)`, với `fn(topic, payload, len, qos, retain, ctx)` trả 0 = đã nhận, < 0 = bận (thư viện tự thử lại, không mất tin). Báo trạng thái bằng `splc_mqtt_set_status()`.
 - Subscribe: đưa tin nhận được vào `splc_mqtt_input(topic, payload, len, retained)`.
 - TLS: `splc_mqtt_tls_register(ops)` (cần `SPLC_MQTT_TLS_CERT_ENABLE`); chỉ đặt `SPLC_MQTT_TLS_SUPPORTED = 1` khi client của host thật sự hỗ trợ TLS.
-- Giới hạn payload: `SPLC_MQTT_PAYLOAD_MAX` 128..512 gồm NUL.
+- Giới hạn payload: `SPLC_MQTT_PAYLOAD_MAX` 128..512 gồm NUL, mặc định 512.
 
 ### 9.2 HTTP
 `splc_http_register(fn, ctx)` trước engine. Khi nhận yêu cầu, host phải gọi `splc_http_complete(slot, req_id, http_status, transport_error)` đúng `req_id` (lệch `req_id` bị bỏ qua); `transport_error = true` cho lỗi DNS/TLS/timeout/kết nối (Tag trạng thái nhận 0). Host tự áp TimeoutSec.

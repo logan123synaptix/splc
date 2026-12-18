@@ -47,6 +47,13 @@ with tempfile.TemporaryDirectory() as d:
                "-DSPLC_CFG_TCP_TAGS=13"], exe)
     check("RSV=0, CHAIN_START=0x0B00, 200 rule, 13 tag TCP", r.returncode == 0, r.stderr[:800])
 
+    # TMPL_BYTES lớn là hợp lệ khi chuỗi còn vừa; việc kiểm ảnh Payload nằm ở plc_payload_flash.c
+    for name, defs in (("TMPL=1024, 16 slot", ["-DSPLC_CFG_TMPL_BYTES=1024"]),
+                       ("TMPL=1024, 8 slot (ảnh 8192 byte)", ["-DSPLC_CFG_TMPL_BYTES=1024", "-DSPLC_CFG_PUB_SLOTS=8"]),
+                       ("TMPL=2048, 16 slot", ["-DSPLC_CFG_TMPL_BYTES=2048"])):
+        r = build(["-DSPLC_CFG_CHAIN_START=0x0B00", *defs], exe)
+        check("hợp lệ: " + name, r.returncode == 0, r.stderr[:800])
+
     bad = [
         ("RSV lẻ", [WIFI_IO, "-DSPLC_RSV_RULE=0x340"], "RSV phai la boi"),
         ("đè vùng 0x0800 (RSV=0 từ 0x0100)", ["-DSPLC_CFG_CHAIN_START=0x0100"], "de len 0x0800"),
@@ -56,8 +63,8 @@ with tempfile.TemporaryDirectory() as d:
     ]
     base_b = ["-DSPLC_CFG_CHAIN_START=0x0B00"]
     bad += [
-        ("TMPL không là ước của 8192", base_b + ["-DSPLC_CFG_TMPL_BYTES=600"], "uoc cua 8192"),
-        ("template vượt sector", base_b + ["-DSPLC_CFG_TMPL_BYTES=1024"], "vuot sector Payload"),
+        ("TMPL không là bội của 256", base_b + ["-DSPLC_CFG_TMPL_BYTES=600"], "multiple of 256"),
+        ("TMPL=1024 trên wifi-io: chuỗi vượt 0xA000", [WIFI_IO, "-DSPLC_CFG_TMPL_BYTES=1024"], "chuoi vuot 0xA000"),
         ("244 rule", base_b + ["-DSPLC_CFG_RULES=244"], "ban ghi Rule"),
         ("9 khối Sub", base_b + ["-DSPLC_CFG_SUB_BLOCKS=9"], "mat na nhap Sub"),
         ("9 khối TCP", base_b + ["-DSPLC_CFG_TCP_BLOCKS=9"], "mat na nhap TCP"),

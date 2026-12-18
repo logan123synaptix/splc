@@ -74,7 +74,7 @@ bool plc_config_flash_payload_ref(uint32_t *seq_out, uint32_t *crc_out);
  * again): reads each section into the scratch buffer and calls its plc_*_import(). An absent or
  * rejected section leaves that module at its default and is logged; it does not stop the others.
  * Call after the modules' init (boot order of plc_engine_init()).
- * `payload` = the verified 8192-byte Payload image the record refers to, or NULL. With
+ * `payload` = the verified Payload image the record refers to (`PLC_PAYLOAD_FLASH_IMAGE_SIZE` = slots x TMPL_BYTES; 8192 bytes at the defaults), or NULL. With
  * payload_seq != 0 and NULL (sector missing or CRC differs) NO Outbound slot is applied. */
 void plc_config_flash_apply(const uint8_t *payload);
 

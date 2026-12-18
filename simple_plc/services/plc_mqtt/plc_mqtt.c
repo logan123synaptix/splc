@@ -176,7 +176,7 @@ static bool       s_nonfinite_warned;
 static splc_mqtt_publish_fn s_publish;  /* NOT cleared by plc_mqtt_init(): the Host registers before the engine starts */
 static void      *s_publish_ctx;
 
-static char s_payload[SPLC_MQTT_PAYLOAD_MAX];   /* one buffer shared by all blocks: 513 = 512 chars + NUL */
+static char s_payload[SPLC_MQTT_PAYLOAD_MAX];   /* one render buffer shared by all blocks; SPLC_MQTT_PAYLOAD_MAX bytes including the NUL */
 
 /* ------------------------------------------------------------------ helpers */
 

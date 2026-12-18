@@ -96,7 +96,7 @@
 
 /* --- MQTT Publish ---------------------------------------------------- */
 /* #define SPLC_MQTT_ENABLE              0 */      /* 1 = build plc_mqtt (Gateway); 0 = no change at all */
-/* #define SPLC_MQTT_PAYLOAD_MAX         256 */    /* 128..512 payload buffer (with NUL) */
+/* #define SPLC_MQTT_PAYLOAD_MAX         512 */    /* 128..512 render buffer (with NUL); default 512 */
 /* #define SPLC_MQTT_RETRY_MS            200U */   /* wait before retrying after publish returned < 0 */
 /* #define SPLC_MQTT_MIN_INTERVAL_MS     100U */   /* floor of interval_ms for PERIODIC blocks */
 /* #define SPLC_MQTT_TLS_SUPPORTED       0 */      /* 1 only if the host client really does TLS */

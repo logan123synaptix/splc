@@ -33,7 +33,7 @@ Chỗ lưu template [ĐỌC]: template Pub/HTTP nằm ở sector Payload (16 slo
 - Layout động V4 (một dòng bảng, stride theo template lúc biên dịch): chưa làm, thuộc spec V4.
 
 ## 4. Giới hạn payload
-- [ĐỌC] MQTT: template trên dây 512 ký tự (256 thanh ghi, không có NUL). `SPLC_MQTT_PAYLOAD_MAX`: mặc định **256** trong `splc_opt.h` (hợp lệ 128..512); `splcopts.h` của mesh_wf đặt 512U. Comment `plc_mqtt.c:179` ("513 = 512 chars + NUL") lỗi thời so với mặc định 256.
+- [ĐỌC] MQTT: template trên dây 512 ký tự (256 thanh ghi, không có NUL). `SPLC_MQTT_PAYLOAD_MAX`: mặc định **512** trong `splc_opt.h` (hợp lệ 128..512, gồm NUL nên tối đa 511 ký tự).
 - [ĐỌC] `sx_http.c`: `TX_MAX` 1280 B, `HOST_MAX` 127. TCP thô không có phần bọc HTTP; `RemoteHost` 63 ký tự không lệch.
 - [CHỐT] Template TCP tối đa **255 ký tự + NUL**; payload sau khi thay giá trị tối đa 255 B (đệm 256 B). Bung xấu nhất > 255 B: COMMIT bị từ chối mã 4.
 

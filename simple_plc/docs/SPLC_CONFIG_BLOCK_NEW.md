@@ -155,8 +155,8 @@ TLS giữ cố định: không phải độ dài chuỗi mà là giao thức chu
 Firmware hiện khóa cứng 96 và 32 bằng `_Static_assert` (`plc_mqtt.c`); chuyển sang tham số thuộc M3.
 
 ### 4.4 Template và sector Payload [ĐỌC `plc_payload_flash.h`; CHỐT chủ dự án]
-- Sector Payload 8192 B (`SPLC_FLASH_SECTOR_SIZE` = 0x2000) chứa ảnh template các slot Pub/HTTP: 16 slot × 512 B, thanh ghi `+64..+319` của mỗi slot, không có header.
-- `TMPL_BYTES` phải là ước của 8192 và `SLOTS × TMPL_BYTES ≤ 8192`.
+- Sector Payload 8192 B (`SPLC_FLASH_SECTOR_SIZE` = 0x2000) chứa ảnh template các slot Pub/HTTP: mặc định 16 slot × 512 B, thanh ghi `+64..+319` của mỗi slot, không có header.
+- `TMPL_BYTES` phải là bội của 256 (ảnh Payload ghi theo khúc 256 B). Ảnh `SLOTS × TMPL_BYTES` phải vừa vùng Payload (số sector × 8192 B); `plc_payload_flash.c` kiểm bằng `_Static_assert`.
 - Stride Pub/HTTP = `H + TMPL_BYTES / 2` (mục 4.7). Mặc định 64 + 256 = 320.
 
 ### 4.5 Số rule [ĐỌC `splc_flash_define.h`, `splc_opt.h`]
@@ -250,7 +250,7 @@ Phần này là đề xuất của firmware. App chưa xác nhận nên chưa l�
 
 1. `RSV` là bội của `0x100`; mọi đầu mục là bội của `ALIGN` của mục đó.
 2. Chuỗi không đè lên các vùng ở mục 5.4; `CHAIN_START` ≥ `0x0100`; chuỗi kết thúc trước `0xA000`. Board không khai `SPLC_CFG_CHAIN_START` thì build báo lỗi (`#error`) [CHỐT].
-3. `SLOTS × TMPL_BYTES ≤ 8192` và `TMPL_BYTES` là ước của 8192.
+3. `TMPL_BYTES` là bội của 256; ảnh `SLOTS × TMPL_BYTES` vừa vùng Payload (số sector × 8192 B), kiểm ở `plc_payload_flash.c`.
 4. Bản ghi Rule và bản ghi Config vừa sector 8192 B (mục 4.5).
 5. Mặt nạ nháp đủ bit cho số khối của từng loại (mục 4.6: MQTT 32 bit, Sub và TCP 8 bit). [CHƯA XÁC MINH] Chưa kiểm mặt nạ của MB_READ, MB_WRITE, Timer, Counter.
 6. `MQTT_PUB_TAGS` và `TCP_TAGS` hợp lệ với công thức mục 4.3 và 4.2 (offset không đè nhau, template vừa `TMPL_BYTES`). Không còn điều kiện `≤ 9`.
