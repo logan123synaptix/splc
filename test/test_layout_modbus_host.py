@@ -83,11 +83,11 @@ with tempfile.TemporaryDirectory() as tmp:
     # Read-dispatch table (D2): the MB_READ / MB_WRITE / port-table windows follow the parameters. A gap reads
     # as 0 by design, so the table itself is dumped and compared with the independent formula, and no two
     # windows may overlap. 3 blocks x 64 regs: windows shrink, every later base stays put (round up to 0x100).
-    def windows(extra):
+    def windows(extra, all_rows=False):   # all_rows: keep rows whose callback is not linked in this test (FB, PULSE, WIFI, ZIGBEE)
         r = build(d, extra=extra, srcs=[LIB / "services/plc_mbm/plc_mbm.c", LIB / "services/plc_mbw/plc_mbw.c"])
         if r.returncode:
             sys.exit(r.stderr[:2000])
-        w = [(a, b) for a, b, cb in run(d, ["blk 0 0"]) if cb]
+        w = [(a, b) for a, b, cb in run(d, ["blk 0 0"]) if cb or all_rows]
         ws = sorted(w)
         return w, all(ws[i][1] < ws[i + 1][0] for i in range(len(ws) - 1))
     for label, rb, wb, ports in (("mặc định", 4, 4, 4), ("MB 3+3 khối", 3, 3, 4), ("MB 2+3 khối, 8 bản ghi cổng", 2, 3, 8)):
@@ -96,6 +96,17 @@ with tempfile.TemporaryDirectory() as tmp:
         mbw_base = (0x1000 + rb * 64 + 0xFF) // 0x100 * 0x100   # independent formula (stride 64 with 4 pins)
         want = [(0x1000, 0x1000 + rb * 64 - 1), (mbw_base, mbw_base + wb * 64 - 1), (0x1400, 0x1400 + ports * 16 - 1)]
         check(f"{label}: cửa sổ MB_READ, MB_WRITE, bảng cổng đúng công thức", all(x in w for x in want))
+        check(f"{label}: các cửa sổ đọc không chồng lấn", ordered)
+
+    # Step 2 of address chain (a): the FB / PULSE / WIFI / ZIGBEE read rows follow BASE .. BASE + REGS - 1.
+    # Independent formula: Counter offset = Timer span rounded up to 0x40; window = offset + counters * 8.
+    # wifi-io default must equal V3: 0x0B00..0x0B7F, 0x1200..0x12FF, 0x1300..0x13FF, 0x1700..0x173F.
+    for label, t, c, pw in (("wifi-io mặc định (= V3)", 8, 8, 256), ("Timer 12 + Counter 4, cửa sổ PULSE 192", 12, 4, 192)):
+        w, ordered = windows([f"#define SPLC_CFG_TIMER_BLOCKS {t}", f"#define SPLC_CFG_COUNTER_BLOCKS {c}",
+                              f"#define SPLC_CFG_PULSE_WINDOW_REGS {pw}"], all_rows=True)
+        coff = (t * 8 + 0x3F) // 0x40 * 0x40
+        want = [(0x0B00, 0x0B00 + coff + c * 8 - 1), (0x1200, 0x1200 + pw - 1), (0x1300, 0x13FF), (0x1700, 0x173F)]
+        check(f"{label}: hàng FB, PULSE, WIFI, ZIGBEE đúng công thức", all(x in w for x in want))
         check(f"{label}: các cửa sổ đọc không chồng lấn", ordered)
 
 print("KẾT QUẢ:", "OK" if not fails else f"{fails} FAIL")

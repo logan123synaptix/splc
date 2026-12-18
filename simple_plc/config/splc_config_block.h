@@ -33,6 +33,9 @@
 #ifndef SPLC_CFG_PULSE_BLOCKS
 #define SPLC_CFG_PULSE_BLOCKS     8
 #endif
+#ifndef SPLC_CFG_PULSE_WINDOW_REGS   /* Modbus window of PULSE; must be >= 16 * PULSE_BLOCKS (checked in plc_pulse.c) */
+#define SPLC_CFG_PULSE_WINDOW_REGS 256
+#endif
 #ifndef SPLC_CFG_PORTS
 #define SPLC_CFG_PORTS            4
 #endif

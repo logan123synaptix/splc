@@ -1563,7 +1563,7 @@ static const modbus_block_t s_blocks[] = {
 #if SPLC_LAYOUT_TABLE_ENABLE
     { SPLC_LT_HDR_ADDR, SPLC_LT_LAST_ADDR, false, read_layout_table, NULL },   /* 0x0A50 writes handled in cb_write_multiple_registers */
 #endif
-    { 0x0B00, 0x0B7F, true,  plc_fb_read,                 NULL },   /* FC16 writes handled in cb_write_multiple_registers (needs distinct exceptions) */
+    { PLC_FB_ADDR_BASE, (uint16_t)(PLC_FB_ADDR_BASE + PLC_FB_REG_COUNT - 1U), true,  plc_fb_read,                 NULL },   /* FC16 writes handled in cb_write_multiple_registers (needs distinct exceptions) */
 #if SPLC_MQTT_ENABLE
     { PLC_MQTT_TELEMETRY_BASE, (uint16_t)(PLC_MQTT_TELEMETRY_BASE + PLC_MQTT_TELEMETRY_REGS - 1U), true, plc_mqtt_telemetry_read,     NULL },   /* outbound slots 0..15, 16 x 320; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
     { PLC_MQTT_BROKER_BASE, (uint16_t)(PLC_MQTT_BROKER_BASE + PLC_MQTT_BROKER_REGS - 1U), true, plc_mqtt_broker_read,        NULL },   /* 0x3854..0x385F read-only status; FC16 writes handled in cb_write_multiple_registers */
@@ -1588,13 +1588,13 @@ static const modbus_block_t s_blocks[] = {
     { PLC_MBM_PORT_BASE, (uint16_t)(PLC_MBM_PORT_BASE + PLC_MBM_PORT_TABLE_REGS - 1U), true, plc_mbm_ports_read, NULL },   /* RS-485 port table (MBM-003), default 0x1400..0x143F; FC16 writes handled in cb_write_multiple_registers */
 #endif
 #if SPLC_PULSE_ENABLE
-    { 0x1200, 0x12FF, true,  plc_pulse_read,              NULL },   /* PULSE_OUT config, 8 x 16 regs at 0x1200..0x127F, 0x1280..0x12FF read as 0; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
+    { PLC_PULSE_BASE, (uint16_t)(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U), true,  plc_pulse_read,              NULL },   /* PULSE_OUT config, 8 x 16 regs at 0x1200..0x127F, 0x1280..0x12FF read as 0; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #endif
 #if SPLC_WIFI_ENABLE
-    { 0x1300, 0x13FF, true,  plc_wifi_read,               NULL },   /* Wi-Fi (WIFI-004); FC16/FC06 writes handled in cb_write_multiple_registers */
+    { PLC_WIFI_BASE, (uint16_t)(PLC_WIFI_BASE + PLC_WIFI_REGS - 1U), true,  plc_wifi_read,               NULL },   /* Wi-Fi (WIFI-004); FC16/FC06 writes handled in cb_write_multiple_registers */
 #endif
 #if SPLC_ZIGBEE_ENABLE
-    { 0x1700, 0x173F, true,  plc_zigbee_read,             NULL },   /* Zigbee port (ZIGBEE-006); RUNNING config; FC16/FC06 writes go to the draft in cb_write_multiple_registers */
+    { PLC_ZIGBEE_BASE, (uint16_t)(PLC_ZIGBEE_BASE + PLC_ZIGBEE_REGS - 1U), true,  plc_zigbee_read,             NULL },   /* Zigbee port (ZIGBEE-006); RUNNING config; FC16/FC06 writes go to the draft in cb_write_multiple_registers */
 #endif
 
     { 0x9000, 0x9000, true,  read_config_status,          NULL },
@@ -1648,7 +1648,7 @@ _Static_assert(PLC_MQTT_SUB_BASE == 0x3400U && PLC_MQTT_SUB_BASE + PLC_MQTT_SUB_
 _Static_assert(PLC_MQTT_TLS_BASE == 0x3880U && PLC_MQTT_TLS_BASE + PLC_MQTT_TLS_READ_REGS - 1U == 0x38C6U, "TLS read window = 0x3880..0x38C6");
 #endif
 #endif
-#if SPLC_PULSE_ENABLE
+#if SPLC_PULSE_ENABLE && !defined(SPLC_BOARD_PROFILE_H)   /* no profile = the V3 layout */
 _Static_assert(PLC_PULSE_BASE == 0x1200U, "PULSE base");
 _Static_assert(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U == 0x12FFU, "PULSE window = 0x1200..0x12FF");
 #endif

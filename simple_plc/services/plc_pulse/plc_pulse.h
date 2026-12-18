@@ -84,7 +84,7 @@ extern "C" {
 #define PLC_PULSE_BLOCKS        ((unsigned)SPLC_CFG_PULSE_BLOCKS)           /* default 8 */
 #define PLC_PULSE_BLOCK_REGS    16U
 #define PLC_PULSE_REGS          (PLC_PULSE_BLOCKS * PLC_PULSE_BLOCK_REGS)   /* default 128: 0x1200..0x127F */
-#define PLC_PULSE_WINDOW_REGS   256U     /* the documented window 0x1200..0x12FF */
+#define PLC_PULSE_WINDOW_REGS   ((unsigned)SPLC_CFG_PULSE_WINDOW_REGS)       /* default 256: 0x1200..0x12FF; upper half reads 0 */
 #define PLC_PULSE_FLASH_SIZE    (PLC_PULSE_REGS * 2U)                        /* default 256 */
 
 #define PLC_PULSE_TAG_UNMAPPED  0xFFFFU
