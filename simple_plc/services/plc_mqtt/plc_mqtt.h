@@ -83,17 +83,17 @@ extern "C" {
 #define PLC_MQTT_TELEMETRY_BASE      ((unsigned)SPLC_MODBUS_REG_MQTT_PUB_BASE)   /* 0x2000 */
 #define PLC_MQTT_TELEMETRY_REGS      ((unsigned)SPLC_MQTT_PUB_REGS)              /* 5120 */
 #define PLC_MQTT_BROKER_BASE         ((unsigned)SPLC_MODBUS_REG_MQTT_BROKER_BASE) /* 0x3800 */
-#define PLC_MQTT_BROKER_CFG_REGS     84U     /* 0x3800..0x3853, writable */
-#define PLC_MQTT_BROKER_REGS         96U     /* 0x3800..0x385F, incl. 12 RO status registers */
+#define PLC_MQTT_BROKER_CFG_REGS     ((unsigned)SPLC_OFF_BK_STATUS)  /* default 84: 0x3800..0x3853, writable */
+#define PLC_MQTT_BROKER_REGS         ((unsigned)SPLC_BK_REGS)        /* default 96: 0x3800..0x385F, incl. 12 RO status registers */
 #define PLC_MQTT_WILL_BASE           ((unsigned)SPLC_MODBUS_REG_MQTT_WILL_BASE)  /* 0x3860 */
-#define PLC_MQTT_WILL_REGS           32U     /* 0x3860..0x387F */
+#define PLC_MQTT_WILL_REGS           ((unsigned)SPLC_WL_REGS)        /* default 32: 0x3860..0x387F */
 
 #define PLC_MQTT_WILL_CTRL_ENABLED_BIT  0x0001U
 #define PLC_MQTT_WILL_CTRL_RETAIN_BIT   0x0002U
 #define PLC_MQTT_WILL_CTRL_QOS_MASK     0x000CU
 #define PLC_MQTT_WILL_CTRL_QOS_SHIFT    2U
-#define PLC_MQTT_WILL_TOPIC_MAX_CHARS   32U  /* +1..+16 */
-#define PLC_MQTT_WILL_PAYLOAD_MAX_CHARS 30U  /* +17..+31 */
+#define PLC_MQTT_WILL_TOPIC_MAX_CHARS   ((unsigned)SPLC_CFG_WILL_TOPIC_CHARS)    /* default 32: +1..+16 */
+#define PLC_MQTT_WILL_PAYLOAD_MAX_CHARS ((unsigned)SPLC_CFG_WILL_PAYLOAD_CHARS)  /* default 30: +17..+31 */
 
 /* ------------------------------------------------------------------ lifecycle */
 
@@ -183,13 +183,17 @@ void plc_mqtt_discard_draft(void);
 #define PLC_MQTT_TMPL_FLASH_SIZE   8192U
 
 /* Broker image: 96 registers = 192 B, the 12 status registers stored as zero. */
-#define PLC_MQTT_BROKER_FLASH_SIZE   192U
+#define PLC_MQTT_BROKER_FLASH_SIZE   (PLC_MQTT_BROKER_REGS * 2U)   /* default 192 */
 
 /* Last Will image: 32 registers x 2 B, big-endian, exactly the words FC03 returns. It is a
  * SEPARATE section of the Config record (SPLC_CONFIG_FLASH_BIT_WILL) and
  * is not part of the broker image above.
  * plc_config_flash.c cross-checks the size with SPLC_CONFIG_FLASH_WILL_SIZE. */
-#define PLC_MQTT_WILL_FLASH_SIZE   64U
+#define PLC_MQTT_WILL_FLASH_SIZE   (PLC_MQTT_WILL_REGS * 2U)       /* default 64 */
+#if SPLC_MQTT_CLUSTER_DEFAULT
+_Static_assert(PLC_MQTT_BROKER_CFG_REGS == 84U && PLC_MQTT_BROKER_REGS == 96U && PLC_MQTT_WILL_REGS == 32U &&
+               PLC_MQTT_BROKER_FLASH_SIZE == 192U && PLC_MQTT_WILL_FLASH_SIZE == 64U, "Broker/Will mac dinh phai bang V3");
+#endif
 
 /* Headers image: 16 slots x 96 B, a separate section of the Config record (bit 0x0200). */
 #define PLC_MQTT_HEADERS_FLASH_SIZE   (PLC_MQTT_HEADERS_REGS * 2U)   /* default 1536 */

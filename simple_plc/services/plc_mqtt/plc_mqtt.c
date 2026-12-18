@@ -51,38 +51,38 @@ static const char *TAG = "PLC_MQTT";
 #define BK_PORT         1U
 #define BK_KEEPALIVE    2U
 #define BK_RESERVED     3U
-#define BK_HOST         4U     /* 32 registers = 64 chars */
-#define BK_CLIENT_ID    36U    /* 16 registers = 32 chars */
-#define BK_USERNAME     52U
-#define BK_PASSWORD     68U
-#define BK_STATUS       84U    /* first read-only register */
-#define BK_ST_FLAGS     84U
-#define BK_ST_LATENCY   85U
-#define BK_ST_TXMSG_HI  86U
-#define BK_ST_TXMSG_LO  87U
-#define BK_ST_TXBYTE_HI 88U
-#define BK_ST_TXBYTE_LO 89U
-#define BK_ST_LAST_ERR  90U
+#define BK_HOST         ((unsigned)SPLC_OFF_BK_HOST)       /* offsets from the formulas (section 4.8); defaults 4/36/52/68/84 */
+#define BK_CLIENT_ID    ((unsigned)SPLC_OFF_BK_CLIENT_ID)
+#define BK_USERNAME     ((unsigned)SPLC_OFF_BK_USERNAME)
+#define BK_PASSWORD     ((unsigned)SPLC_OFF_BK_PASSWORD)
+#define BK_STATUS       ((unsigned)SPLC_OFF_BK_STATUS)     /* first read-only register */
+#define BK_ST_FLAGS     (BK_STATUS + 0U)
+#define BK_ST_LATENCY   (BK_STATUS + 1U)
+#define BK_ST_TXMSG_HI  (BK_STATUS + 2U)
+#define BK_ST_TXMSG_LO  (BK_STATUS + 3U)
+#define BK_ST_TXBYTE_HI (BK_STATUS + 4U)
+#define BK_ST_TXBYTE_LO (BK_STATUS + 5U)
+#define BK_ST_LAST_ERR  (BK_STATUS + 6U)
 
 /* ---- Last Will layout (registers inside the 32-register area at 0x3860; SPLC-SPEC-MQTT-004) ---- */
 #define WL_CONTROL      0U
-#define WL_TOPIC        1U     /* 16 registers = 32 chars */
-#define WL_PAYLOAD      17U    /* 15 registers = 30 chars */
+#define WL_TOPIC        ((unsigned)SPLC_OFF_WL_TOPIC)      /* defaults 1 (16 registers = 32 chars) */
+#define WL_PAYLOAD      ((unsigned)SPLC_OFF_WL_PAYLOAD)    /* default 17 (15 registers = 30 chars) */
 
 #define WL_TOPIC_CHARS    PLC_MQTT_WILL_TOPIC_MAX_CHARS
 #define WL_PAYLOAD_CHARS  PLC_MQTT_WILL_PAYLOAD_MAX_CHARS
 
-_Static_assert(WL_TOPIC + (WL_TOPIC_CHARS / 2U) == WL_PAYLOAD, "Will payload must follow the Will topic");
-_Static_assert(WL_PAYLOAD + (WL_PAYLOAD_CHARS / 2U) == PLC_MQTT_WILL_REGS,
-               "Will layout must end exactly at register 32");
+_Static_assert(WL_TOPIC + SPLC_REGS(WL_TOPIC_CHARS) == WL_PAYLOAD, "Will payload must follow the Will topic");
+_Static_assert(WL_PAYLOAD + SPLC_REGS(WL_PAYLOAD_CHARS) == PLC_MQTT_WILL_REGS,
+               "Will layout must end exactly at the last Will register");
 _Static_assert(PLC_MQTT_WILL_REGS * 2U == PLC_MQTT_WILL_FLASH_SIZE, "Will Flash image is 2 bytes per register");
 
 _Static_assert(SPLC_CFG_PUB_TAGS != 8 || SPLC_MQTT_REGS_PER_BLOCK == 320U, "publish block mac dinh = 320 registers");
 _Static_assert(TB_TOPIC + (TB_TOPIC_CHARS / 2U) == TB_TEMPLATE, "the template follows the 64-register header");
-_Static_assert(SPLC_MQTT_BROKER_CONFIG_REGS == 96U, "broker layout assumes 96 registers");
+_Static_assert(BK_STATUS + 12U == SPLC_MQTT_BROKER_CONFIG_REGS, "broker: 12 status registers after the writable ones");
 _Static_assert(TB_TEMPLATE + (TB_TMPL_CHARS / 2U) == SPLC_MQTT_REGS_PER_BLOCK,
                "publish block layout must end exactly at register 320");
-_Static_assert(BK_PASSWORD + (SPLC_MQTT_BROKER_CRED_MAX_CHARS / 2U) == BK_STATUS,
+_Static_assert(BK_PASSWORD + SPLC_REGS(SPLC_MQTT_BROKER_CRED_MAX_CHARS) == BK_STATUS,
                "password must be the last writable broker field");
 _Static_assert(PLC_MQTT_BROKER_CFG_REGS == BK_STATUS, "writable broker registers end at the status block");
 

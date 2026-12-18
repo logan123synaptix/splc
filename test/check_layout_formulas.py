@@ -96,24 +96,39 @@ bk = from_structs([("port", f"offsetof({BK},broker_port)/2"), ("keepalive", f"of
                    ("host", f"offsetof({BK},broker_host)/2"), ("client_id", f"offsetof({BK},client_id)/2"),
                    ("username", f"offsetof({BK},username)/2"), ("password", f"offsetof({BK},password)/2"),
                    ("status", f"offsetof({BK},status_flags)/2"), ("total", f"sizeof({BK})/2")])
-cs, ct, (bt, bf), (wt, wf) = cluster(define(W, "SPLC_MQTT_BROKER_HOST_MAX_CHARS"), define(W, "SPLC_MQTT_BROKER_CRED_MAX_CHARS"),
-                                     define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_WILL_TOPIC_MAX_CHARS"),
-                                     define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_WILL_PAYLOAD_MAX_CHARS"))
+# Các hằng của cụm giờ là biểu thức công thức: để gcc tính từ header thật (splc_mqtt_wire.h, plc_mqtt.h, plc_mqtt.c không include được nên đọc WL_* riêng)
+CK = ("SPLC_MQTT_BROKER_HOST_MAX_CHARS", "SPLC_MQTT_BROKER_CRED_MAX_CHARS", "PLC_MQTT_WILL_TOPIC_MAX_CHARS",
+      "PLC_MQTT_WILL_PAYLOAD_MAX_CHARS", "SPLC_MQTT_BROKER_CONFIG_REGS", "SPLC_MQTT_WILL_REGS",
+      "SPLC_MODBUS_REG_MQTT_BROKER_BASE", "SPLC_MODBUS_REG_MQTT_WILL_BASE", "SPLC_MODBUS_REG_MQTT_TLS_BASE",
+      "SPLC_MQTT_TLS_READ_REGS", "SPLC_MODBUS_REG_MQTT_COMMIT_BASE", "SPLC_MQTT_COMMIT_REGS_TCP",
+      "PLC_MQTT_BROKER_FLASH_SIZE", "PLC_MQTT_WILL_FLASH_SIZE", "PLC_MQTT_BROKER_CFG_REGS", "PLC_MQTT_BROKER_REGS",
+      "PLC_MQTT_WILL_REGS", "SPLC_OFF_WL_TOPIC", "SPLC_OFF_WL_PAYLOAD")
+ck = from_structs([(k, k) for k in CK], opts="#define SPLC_MQTT_ENABLE 1\n", inc=("plc_mqtt/plc_mqtt.h",))
+cs, ct, (bt, bf), (wt, wf) = cluster(ck["SPLC_MQTT_BROKER_HOST_MAX_CHARS"], ck["SPLC_MQTT_BROKER_CRED_MAX_CHARS"],
+                                     ck["PLC_MQTT_WILL_TOPIC_MAX_CHARS"], ck["PLC_MQTT_WILL_PAYLOAD_MAX_CHARS"])
 for k in ("port", "keepalive", "host", "client_id", "username", "password", "status"):
     check(f"BROKER.{k}", bf[k][0], bk[k])
 check("BROKER.total", bt, bk["total"])
-check("BROKER.total (hằng)", bt, define(W, "SPLC_MQTT_BROKER_CONFIG_REGS"))
-for k, c in (("control", "WL_CONTROL"), ("topic", "WL_TOPIC"), ("payload", "WL_PAYLOAD")):
-    check(f"WILL.{k}", wf[k][0], define("plc_mqtt/plc_mqtt.c", c))
-check("WILL.total", wt, define(W, "SPLC_MQTT_WILL_REGS"))
-b0 = define(W, "SPLC_MODBUS_REG_MQTT_BROKER_BASE")
-check("CLUSTER.will", ct["will"][0], define(W, "SPLC_MODBUS_REG_MQTT_WILL_BASE") - b0)
-check("CLUSTER.tls", ct["tls"][0], define(W, "SPLC_MODBUS_REG_MQTT_TLS_BASE") - b0)
-check("CLUSTER.tls_len", ct["tls"][1], define(W, "SPLC_MQTT_TLS_READ_REGS"))
-check("CLUSTER.commit", ct["commit"][0], define(W, "SPLC_MODBUS_REG_MQTT_COMMIT_BASE") - b0)
-check("CLUSTER.commit_len", ct["commit"][1], define(W, "SPLC_MQTT_COMMIT_REGS_TCP"))
-check("CLUSTER.flash broker", bt * 2, define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_BROKER_FLASH_SIZE"))
-check("CLUSTER.flash will", wt * 2, define("plc_mqtt/plc_mqtt.h", "PLC_MQTT_WILL_FLASH_SIZE"))
+check("BROKER.total (hằng)", bt, ck["SPLC_MQTT_BROKER_CONFIG_REGS"])
+check("BROKER.cfg_regs (hằng plc_mqtt.h)", bf["status"][0], ck["PLC_MQTT_BROKER_CFG_REGS"])
+check("BROKER.regs (hằng plc_mqtt.h)", bt, ck["PLC_MQTT_BROKER_REGS"])
+check("WILL.control", wf["control"][0], define("plc_mqtt/plc_mqtt.c", "WL_CONTROL"))
+check("WILL.topic", wf["topic"][0], ck["SPLC_OFF_WL_TOPIC"])
+check("WILL.payload", wf["payload"][0], ck["SPLC_OFF_WL_PAYLOAD"])
+check("WILL.total", wt, ck["SPLC_MQTT_WILL_REGS"])
+check("WILL.regs (hằng plc_mqtt.h)", wt, ck["PLC_MQTT_WILL_REGS"])
+b0 = ck["SPLC_MODBUS_REG_MQTT_BROKER_BASE"]
+check("CLUSTER.will", ct["will"][0], ck["SPLC_MODBUS_REG_MQTT_WILL_BASE"] - b0)
+check("CLUSTER.tls", ct["tls"][0], ck["SPLC_MODBUS_REG_MQTT_TLS_BASE"] - b0)
+check("CLUSTER.tls_len", ct["tls"][1], ck["SPLC_MQTT_TLS_READ_REGS"])
+check("CLUSTER.commit", ct["commit"][0], ck["SPLC_MODBUS_REG_MQTT_COMMIT_BASE"] - b0)
+check("CLUSTER.commit_len", ct["commit"][1], ck["SPLC_MQTT_COMMIT_REGS_TCP"])
+check("CLUSTER.flash broker", bt * 2, ck["PLC_MQTT_BROKER_FLASH_SIZE"])
+check("CLUSTER.flash will", wt * 2, ck["PLC_MQTT_WILL_FLASH_SIZE"])
+for k, v in {"SPLC_MQTT_BROKER_HOST_MAX_CHARS": 64, "SPLC_MQTT_BROKER_CRED_MAX_CHARS": 32, "PLC_MQTT_WILL_TOPIC_MAX_CHARS": 32,
+             "PLC_MQTT_WILL_PAYLOAD_MAX_CHARS": 30, "SPLC_MQTT_BROKER_CONFIG_REGS": 96, "SPLC_MQTT_WILL_REGS": 32,
+             "PLC_MQTT_BROKER_FLASH_SIZE": 192, "PLC_MQTT_WILL_FLASH_SIZE": 64}.items():
+    check(f"CLUSTER mặc định = V3: {k}", ck[k], v)
 
 # ---------------- PHẦN 2: tham số khác ----------------
 def layout_ok(stride, fields):

@@ -97,16 +97,20 @@ extern "C" {
 #else
 #define SPLC_MODBUS_REG_MQTT_BROKER_BASE      0x3800
 #endif
-#define SPLC_MQTT_BROKER_CONFIG_REGS          96
-#define SPLC_MQTT_BROKER_CONFIG_BYTES         192
-#define SPLC_MQTT_BROKER_HOST_MAX_CHARS       64
-#define SPLC_MQTT_BROKER_CRED_MAX_CHARS       32
+/* Độ dài chuỗi và kích thước cụm theo công thức (SPLC_CONFIG_BLOCK_NEW.md mục 4.8); mặc định 96 / 192 / 64 / 32. */
+#define SPLC_MQTT_BROKER_CONFIG_REGS          SPLC_BK_REGS
+#define SPLC_MQTT_BROKER_CONFIG_BYTES         (2 * SPLC_BK_REGS)
+#define SPLC_MQTT_BROKER_HOST_MAX_CHARS       SPLC_CFG_BROKER_HOST_CHARS
+#define SPLC_MQTT_BROKER_CRED_MAX_CHARS       SPLC_CFG_BROKER_CRED_CHARS
+/* Cả bốn tham số chuỗi của cụm bằng giá trị V3 (wifi-io): chỉ khi đó các hằng địa chỉ/kích thước cố định có hiệu lực. */
+#define SPLC_MQTT_CLUSTER_DEFAULT             (SPLC_CFG_BROKER_HOST_CHARS == 64 && SPLC_CFG_BROKER_CRED_CHARS == 32 && \
+                                               SPLC_CFG_WILL_TOPIC_CHARS == 32 && SPLC_CFG_WILL_PAYLOAD_CHARS == 30)
 #ifdef SPLC_BOARD_PROFILE_H
 #define SPLC_MODBUS_REG_MQTT_WILL_BASE        (SPLC_BASE_BROKER_CLUSTER + SPLC_OFF_CL_WILL)
 #else
 #define SPLC_MODBUS_REG_MQTT_WILL_BASE        0x3860
 #endif
-#define SPLC_MQTT_WILL_REGS                   32
+#define SPLC_MQTT_WILL_REGS                   SPLC_WL_REGS   /* mặc định 32 */
 
 /* TLS certificate transfer (ICD SPLC-SPEC-MQTT-003): offsets inside the block are unchanged. */
 #ifdef SPLC_BOARD_PROFILE_H
@@ -275,16 +279,16 @@ typedef struct SPLC_PACKED {
     uint16_t reserved_0;
 
     /* Offset +4..35: Broker Hostname or IPv4/IPv6 (64 bytes ASCII null-padded) */
-    char     broker_host[SPLC_MQTT_BROKER_HOST_MAX_CHARS];
+    char     broker_host[2 * SPLC_REGS(SPLC_MQTT_BROKER_HOST_MAX_CHARS)];   /* làm tròn lên thanh ghi */
 
     /* Offset +36..51: MQTT Client Identifier (32 bytes ASCII null-padded) */
-    char     client_id[SPLC_MQTT_BROKER_CRED_MAX_CHARS];
+    char     client_id[2 * SPLC_REGS(SPLC_MQTT_BROKER_CRED_MAX_CHARS)];
 
     /* Offset +52..67: MQTT Username (32 bytes ASCII null-padded) */
-    char     username[SPLC_MQTT_BROKER_CRED_MAX_CHARS];
+    char     username[2 * SPLC_REGS(SPLC_MQTT_BROKER_CRED_MAX_CHARS)];
 
     /* Offset +68..83: MQTT Password (32 bytes ASCII null-padded) */
-    char     password[SPLC_MQTT_BROKER_CRED_MAX_CHARS];
+    char     password[2 * SPLC_REGS(SPLC_MQTT_BROKER_CRED_MAX_CHARS)];
 
     /* Offset +84..95: Live Diagnostic & Status Reflection (Read-Only updated by MCU) */
     uint16_t status_flags;        /* +84: Bit 0: Connected, Bit 1: TLS Active, Bit 2: Auth OK */
@@ -313,7 +317,16 @@ _Static_assert(offsetof(SPLC_MqttTelemetryBlock_t, topic) == 2U * SPLC_OFF_PUB_T
 _Static_assert(offsetof(SPLC_MqttTelemetryBlock_t, payload_template) == 2U * SPLC_OFF_PUB_TEMPLATE, "payload_template: cong thuc khac struct");
 #endif
 _Static_assert(SPLC_CFG_PUB_TAGS >= 1 && SPLC_CFG_PUB_TAGS <= 99, "Pub/HTTP: 1..99 tag ({valK} toi da 2 chu so)");
-_Static_assert(sizeof(SPLC_MqttBrokerConfig_t)   == 192, "SPLC_MqttBrokerConfig_t must be 192 bytes (96 regs)");
+_Static_assert(sizeof(SPLC_MqttBrokerConfig_t) == 2 * SPLC_BK_REGS, "SPLC_MqttBrokerConfig_t: kich thuoc cong thuc khac struct");
+_Static_assert(offsetof(SPLC_MqttBrokerConfig_t, broker_host)  == 2U * SPLC_OFF_BK_HOST,      "broker_host: cong thuc khac struct");
+_Static_assert(offsetof(SPLC_MqttBrokerConfig_t, client_id)    == 2U * SPLC_OFF_BK_CLIENT_ID, "client_id: cong thuc khac struct");
+_Static_assert(offsetof(SPLC_MqttBrokerConfig_t, username)     == 2U * SPLC_OFF_BK_USERNAME,  "username: cong thuc khac struct");
+_Static_assert(offsetof(SPLC_MqttBrokerConfig_t, password)     == 2U * SPLC_OFF_BK_PASSWORD,  "password: cong thuc khac struct");
+_Static_assert(offsetof(SPLC_MqttBrokerConfig_t, status_flags) == 2U * SPLC_OFF_BK_STATUS,    "status_flags: cong thuc khac struct");
+#if SPLC_MQTT_CLUSTER_DEFAULT
+_Static_assert(sizeof(SPLC_MqttBrokerConfig_t) == 192 && SPLC_MQTT_WILL_REGS == 32 && SPLC_OFF_CL_TLS == 128,
+               "cum Broker/Will mac dinh phai bang V3: 192 byte, Will 32 thanh ghi, TLS o +128");
+#endif
 _Static_assert(SPLC_MQTT_PUB_HEADER_BYTES + SPLC_MQTT_MAX_TEMPLATE_CHARS == SPLC_MQTT_BYTES_PER_BLOCK, "header + template = block");
 _Static_assert(SPLC_MQTT_PUB_TEMPLATE_REGS * 2 == SPLC_MQTT_MAX_TEMPLATE_CHARS, "template regs vs chars");
 /* The map is contiguous from 0x2000 to 0x387F and every window starts where the previous one ends. */
@@ -321,7 +334,11 @@ _Static_assert(SPLC_MODBUS_REG_MQTT_PUB_BASE + SPLC_MQTT_PUB_REGS <= SPLC_MODBUS
 _Static_assert(SPLC_MODBUS_REG_MQTT_SUB_BASE + SPLC_MQTT_SUB_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE, "sub window ends at 0x37FF");
 _Static_assert(SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_MQTT_BROKER_CONFIG_REGS == SPLC_MODBUS_REG_MQTT_WILL_BASE, "broker ends at 0x385F");
 _Static_assert(SPLC_MODBUS_REG_MQTT_WILL_BASE + SPLC_MQTT_WILL_REGS == SPLC_MODBUS_REG_MQTT_TLS_BASE, "will ends at 0x387F");
+_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE == SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_OFF_CL_TLS, "TLS starts at the cluster offset");
+_Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS <= SPLC_MODBUS_REG_MQTT_BROKER_BASE + SPLC_OFF_CL_COMMIT, "TLS read window ends before the commit window");
+#if SPLC_MQTT_CLUSTER_DEFAULT
 _Static_assert(SPLC_MODBUS_REG_MQTT_TLS_BASE + SPLC_MQTT_TLS_READ_REGS == SPLC_MODBUS_REG_MQTT_BROKER_BASE + 0xC7, "TLS ends at broker +0xC6");
+#endif
 _Static_assert(SPLC_MQTT_SUB_USED_REGS == 8 + SPLC_MQTT_SUB_TOPIC_REGS + SPLC_MQTT_SUB_MAX_PINS * SPLC_MQTT_SUB_PIN_REGS,
                "sub block: 8 header regs + topic + pin x PIN_REGS");
 _Static_assert(SPLC_MQTT_SUB_PIN_REGS == 4 + SPLC_MQTT_SUB_KEY_REGS, "pin: tag, type, default x2, key");
