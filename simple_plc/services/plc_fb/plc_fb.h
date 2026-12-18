@@ -92,8 +92,13 @@ extern "C" {
 #define PLC_FB_COUNTER_OFF      ((((PLC_FB_TIMER_SPAN + (unsigned)SPLC_RSV_TIMER) + PLC_FB_COUNTER_ALIGN - 1U) / PLC_FB_COUNTER_ALIGN) * PLC_FB_COUNTER_ALIGN)
 #define PLC_FB_REG_COUNT        (PLC_FB_COUNTER_OFF + PLC_FB_COUNTERS * PLC_FB_BLOCK_REGS)   /* default 128 */
 
-/* Default (8 Timers, 8 Counters): 0x0B00 Timer, 0x0B40 Counter. The base itself follows CHAIN_START (D4). */
+/* Default (8 Timers, 8 Counters): 0x0B00 Timer, 0x0B40 Counter. The base follows the address chain when the
+ * board declares a profile, 0x0B00 otherwise. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_FB_ADDR_BASE        ((unsigned)SPLC_BASE_TIMER)
+#else
 #define PLC_FB_ADDR_BASE        0x0B00U
+#endif
 #define PLC_FB_ADDR_TIMER_BASE  PLC_FB_ADDR_BASE
 #define PLC_FB_ADDR_COUNTER_BASE (PLC_FB_ADDR_BASE + PLC_FB_COUNTER_OFF)
 

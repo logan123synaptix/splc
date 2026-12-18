@@ -50,8 +50,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "splc_opt.h"
+#include "splc_config_block.h"
 
+/* Base address: follows the address chain when the board declares a profile, 0x1300 otherwise. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_WIFI_BASE            ((unsigned)SPLC_BASE_WIFI)
+#else
 #define PLC_WIFI_BASE            0x1300U
+#endif
 #define PLC_WIFI_REGS            256U
 #define PLC_WIFI_MAX_APS         8U
 

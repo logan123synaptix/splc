@@ -75,7 +75,12 @@
 extern "C" {
 #endif
 
+/* Base address: follows the address chain when the board declares a profile, 0x1200 otherwise. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_PULSE_BASE          ((unsigned)SPLC_BASE_PULSE)
+#else
 #define PLC_PULSE_BASE          0x1200U
+#endif
 #define PLC_PULSE_BLOCKS        ((unsigned)SPLC_CFG_PULSE_BLOCKS)           /* default 8 */
 #define PLC_PULSE_BLOCK_REGS    16U
 #define PLC_PULSE_REGS          (PLC_PULSE_BLOCKS * PLC_PULSE_BLOCK_REGS)   /* default 128: 0x1200..0x127F */

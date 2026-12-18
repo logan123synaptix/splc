@@ -104,7 +104,11 @@ extern "C" {
 #define PLC_MBM_BLOCK_REGS    ((unsigned)SPLC_STRIDE_MB_READ)
 #define PLC_MBM_REGS          (PLC_MBM_BLOCKS * PLC_MBM_BLOCK_REGS)   /* mặc định 256 */
 /* RS-485 port table (SPLC-SPEC-MBM-003). */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_MBM_PORT_BASE         ((unsigned)SPLC_BASE_PORT_TABLE)
+#else
 #define PLC_MBM_PORT_BASE         0x1400U
+#endif
 #define PLC_MBM_PORT_MAX          ((unsigned)SPLC_CFG_PORTS)           /* wire capacity, not the device's port count (default 4) */
 #define PLC_MBM_PORT_REGS         16U
 #define PLC_MBM_PORT_TABLE_REGS   (PLC_MBM_PORT_MAX * PLC_MBM_PORT_REGS)   /* default 64 */

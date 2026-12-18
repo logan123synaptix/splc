@@ -94,6 +94,7 @@
 #include <stdint.h>
 
 #include "splc_opt.h"
+#include "splc_config_block.h"
 #include "modbus_serial.h"   /* modbus_serial_port_t: the byte pipe has the same shape */
 
 #if SPLC_ZIGBEE_ENABLE
@@ -102,7 +103,12 @@
 extern "C" {
 #endif
 
+/* Base address: follows the address chain when the board declares a profile, 0x1700 otherwise. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define PLC_ZIGBEE_BASE          ((unsigned)SPLC_BASE_ZIGBEE)
+#else
 #define PLC_ZIGBEE_BASE          0x1700U
+#endif
 #define PLC_ZIGBEE_CFG_REGS      32U      /* +0..+31, the part the host writes and Flash keeps */
 #define PLC_ZIGBEE_REGS          64U      /* 0x1700..0x173F */
 #define PLC_ZIGBEE_FLASH_SIZE    (PLC_ZIGBEE_CFG_REGS * 2U)   /* 64; cross-checked in plc_rule_flash.c */
