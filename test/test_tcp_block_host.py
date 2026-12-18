@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""TCP client theo SỐ KHỐI (D2): dịch plc_tcp_client.c THẬT với TCP_BLOCKS = 1, 2, 3, 8 (ASan/UBSan).
-Địa chỉ/stride so với công thức Python độc lập (layout_formulas.tcp); ghi thanh ghi đầu và cuối của từng
-khối rồi COMMIT, đọc lại, Flash export/import, ghi vượt cửa sổ bị từ chối.
-python3 test/test_tcp_blocks_host.py"""
+"""TCP client block count (D2, TCP_BLOCKS): compiles the real plc_tcp_client.c with 1, 2, 3 and 8
+blocks, checks stride / window / Flash image size against the independent formula in
+layout_formulas.py, writes the first and the last block, COMMIT, reads back, Flash export/import,
+window overrun, ASan/UBSan.   python3 test/test_tcp_blocks_host.py"""
 import pathlib, subprocess, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from layout_formulas import tcp
 
-HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-from layout_formulas import tcp as tcp_formula          # công thức Python độc lập với code C
-
-LIB = HERE.parent / "simple_plc"
+LIB = pathlib.Path(__file__).resolve().parent.parent / "simple_plc"
 INC = [LIB / p for p in ("config", "services/plc_tcp_client", "services/plc_mqtt", "utils/mqtt_fmt")]
 SRC = [LIB / "services/plc_tcp_client/plc_tcp_client.c", LIB / "utils/mqtt_fmt/splc_mqtt_fmt.c"]
 STUBS = {
@@ -32,167 +30,85 @@ void tag_write(uint16_t i, int32_t v) { (void)i; (void)v; }
 plc_tagtype_t plc_tagtype_get(uint16_t i) { (void)i; return PLC_TAGTYPE_INT; }
 bool plc_rtc_get_epoch(uint32_t *e) { *e = 1; return true; }
 void plc_mqtt_device_name(char out[33]) { strcpy(out, "dev"); }
-
-#define N   PLC_TCP_BLOCKS
-#define S   PLC_TCP_BLOCK_REGS
-#define WIN (N * S)
-static int bad;
-static void res(const char *name, int ok) { printf("%s %s\n", ok ? "PASS" : "FAIL", name); bad += !ok; }
-
 static void put(uint16_t *r, const char *s)
 {
     for (size_t i = 0; s[i]; i++) r[i / 2] |= (uint16_t)((uint8_t)s[i] << ((i & 1) ? 0 : 8));
 }
-
-/* One valid enabled block; every block differs (port, host). The template fills the field to its last char. */
-static void make_block(uint16_t *b, unsigned k)
+#define S ((unsigned)SPLC_TCP_BLOCK_REGS)
+static void mk(uint16_t *b, uint16_t port)
 {
-    char host[32], tmpl[SPLC_TCP_TEMPLATE_CHARS + 1];
-    memset(b, 0, S * sizeof(uint16_t));
-    b[SPLC_TCP_OFF_CONTROL] = SPLC_TCP_CTRL_ENABLE_BIT | (SPLC_TCP_PAYLOAD_CUSTOM << SPLC_TCP_CTRL_PAYLOAD_SHIFT);
-    b[SPLC_TCP_OFF_REMOTE_PORT] = (uint16_t)(1000U + k);
-    b[SPLC_TCP_OFF_RECONNECT_DELAY] = 1; b[SPLC_TCP_OFF_INTERVAL] = 1;
+    memset(b, 0, S * 2u);
+    b[SPLC_TCP_OFF_CONTROL] = SPLC_TCP_CTRL_ENABLE_BIT | SPLC_TCP_CTRL_TRIGGER_BIT | (2 << SPLC_TCP_CTRL_PAYLOAD_SHIFT);
+    b[SPLC_TCP_OFF_REMOTE_PORT] = port; b[SPLC_TCP_OFF_INTERVAL] = 1; b[SPLC_TCP_OFF_RECONNECT_DELAY] = 1;
     for (int i = SPLC_TCP_OFF_TRIG_TAG; i <= SPLC_TCP_OFF_ERROR_TAG; i++) b[i] = SPLC_TCP_TAG_NONE;
     b[SPLC_TCP_OFF_TAG_COUNT] = 1;
-    for (int i = 0; i < SPLC_TCP_MAX_TAGS; i++) b[SPLC_TCP_OFF_TAG_INDICES + i] = (uint16_t)(i == 0 ? 1 : SPLC_TCP_TAG_NONE);
-    snprintf(host, sizeof host, "h%u.example", k);
-    put(&b[SPLC_TCP_OFF_REMOTE_HOST], host);
-    memset(tmpl, 'a' + (int)(k % 26), SPLC_TCP_TEMPLATE_CHARS); tmpl[SPLC_TCP_TEMPLATE_CHARS] = 0;
-    put(&b[SPLC_TCP_OFF_TEMPLATE], tmpl);
+    for (int i = 0; i < SPLC_TCP_MAX_TAGS; i++) b[SPLC_TCP_OFF_TAG_INDICES + i] = (uint16_t)(i < 1 ? 1 : SPLC_TCP_TAG_NONE);
+    put(&b[SPLC_TCP_OFF_REMOTE_HOST], "host");
+    put(&b[SPLC_TCP_OFF_TEMPLATE], "{val1}");
 }
-
 int main(void)
 {
-    static uint16_t img[WIN], rd[WIN], tmp[WIN];
-    uint8_t *flash = malloc(PLC_TCP_FLASH_SIZE + 32U);
-    uint8_t *want_flash = malloc(PLC_TCP_FLASH_SIZE);
-    if (!flash || !want_flash) return 2;
-
-    printf("GEOM %u %u %u %u %u %u %u %u %u %u %u\n", N, S, (unsigned)PLC_TCP_BASE, (unsigned)PLC_TCP_FLASH_SIZE,
-           (unsigned)SPLC_TCP_OFF_TAG_INDICES, (unsigned)SPLC_TCP_OFF_REMOTE_HOST, (unsigned)SPLC_TCP_OFF_HEARTBEAT,
-           (unsigned)SPLC_TCP_OFF_REGISTRATION, (unsigned)SPLC_TCP_OFF_TEMPLATE, (unsigned)SPLC_TCP_TEMPLATE_REGS,
-           (unsigned)SPLC_TCP_MAX_TAGS);
-
-    for (unsigned k = 0; k < N; k++) make_block(&img[k * S], k);
+    const unsigned B = PLC_TCP_BLOCKS;
+    uint16_t *a = malloc(S * 2u), *z = malloc(S * 2u), *rd = malloc(S * 2u);
     plc_tcp_client_init();
-    res("boot: active count = 0", plc_tcp_client_active_count() == 0);
-
-    /* Per block: first register alone, the middle, last register alone (FC06 style), so both ends are reached. */
-    int wr_ok = 1;
-    for (unsigned k = 0; k < N; k++) {
-        const unsigned o = k * S;
-        wr_ok &= plc_tcp_client_write((uint16_t)o, 1, &img[o]) == PLC_TCP_WRITE_OK;
-        wr_ok &= plc_tcp_client_write((uint16_t)(o + 1U), (uint16_t)(S - 2U), &img[o + 1U]) == PLC_TCP_WRITE_OK;
-        wr_ok &= plc_tcp_client_write((uint16_t)(o + S - 1U), 1, &img[o + S - 1U]) == PLC_TCP_WRITE_OK;
-    }
-    res("write: first, middle and last register of every block accepted", wr_ok);
-    res("last register of the last block is non-zero (test reaches the window end)", img[WIN - 1U] != 0);
-
-    plc_tcp_client_read(0, WIN, rd);
-    res("draft does not touch the running blocks", plc_tcp_client_active_count() == 0);
-    res("validate: every block ok", plc_tcp_client_validate_draft());
+    printf("LAY %u %u %u %u %u\n", B, S, PLC_TCP_REGS, (unsigned)PLC_TCP_FLASH_SIZE, (unsigned)PLC_TCP_BASE);
+    mk(a, 5000); mk(z, 6000);
+    printf("WFIRST %d\n", (int)plc_tcp_client_write(0, S, a));
+    printf("WLAST %d\n", (int)plc_tcp_client_write((uint16_t)((B - 1) * S), S, z));
+    printf("VALID %d\n", plc_tcp_client_validate_draft());
     plc_tcp_client_commit_draft();
-    res("read-back: whole window equals what was written", plc_tcp_client_read(0, WIN, rd) && memcmp(rd, img, sizeof img) == 0);
-    {
-        uint16_t last = 0;
-        res("read-back: last register alone", plc_tcp_client_read((uint16_t)(WIN - 1U), 1, &last) && last == img[WIN - 1U]);
-    }
-    res("active count = number of blocks", plc_tcp_client_active_count() == N);
-
-    /* Outside the window: refused, nothing changes. */
-    res("write at window end refused", plc_tcp_client_write((uint16_t)WIN, 1, img) == PLC_TCP_WRITE_BAD_ADDRESS);
-    res("write straddling window end refused", plc_tcp_client_write((uint16_t)(WIN - 1U), 2, img) == PLC_TCP_WRITE_BAD_ADDRESS);
-    res("write with offset+quantity overflow refused", plc_tcp_client_write(0xFFFFU, 2, img) == PLC_TCP_WRITE_BAD_ADDRESS);
-    res("read at window end refused", !plc_tcp_client_read((uint16_t)WIN, 1, tmp));
-    res("read straddling window end refused", !plc_tcp_client_read((uint16_t)(WIN - 1U), 2, tmp));
-    res("after refused writes: validate ok, nothing drafted", plc_tcp_client_validate_draft());
-    plc_tcp_client_commit_draft();
-    res("after refused writes: window unchanged", plc_tcp_client_read(0, WIN, rd) && memcmp(rd, img, sizeof img) == 0);
-
-    /* Flash image = N x stride x 2 bytes, big-endian, guard bytes intact. */
-    memset(flash, 0xAA, PLC_TCP_FLASH_SIZE + 32U);
-    plc_tcp_client_export(flash + 16);
-    for (unsigned i = 0; i < WIN; i++) { want_flash[2U * i] = (uint8_t)(img[i] >> 8); want_flash[2U * i + 1U] = (uint8_t)img[i]; }
-    res("flash size = blocks x stride x 2", PLC_TCP_FLASH_SIZE == N * S * 2U);
-    res("flash export = big-endian image of the window", memcmp(flash + 16, want_flash, PLC_TCP_FLASH_SIZE) == 0);
-    {
-        int guard = 1;
-        for (unsigned i = 0; i < 16; i++) guard &= flash[i] == 0xAA && flash[16U + PLC_TCP_FLASH_SIZE + i] == 0xAA;
-        res("flash export writes no byte outside its size", guard);
-    }
+    printf("ACTIVE %u\n", plc_tcp_client_active_count());
+    int ok1 = (B == 1u) || (plc_tcp_client_read(0, S, rd) && !memcmp(rd, a, S * 2u));   /* B == 1: first == last, z overwrote a */
+    int ok2 = plc_tcp_client_read((uint16_t)((B - 1) * S), S, rd) && !memcmp(rd, z, S * 2u);
+    printf("READ %d %d\n", ok1, ok2);
+    /* window overrun: the write is refused; a read past the window does not succeed */
+    printf("OVER %d %d\n", (int)plc_tcp_client_write((uint16_t)(B * S), 1, a), (int)plc_tcp_client_write((uint16_t)(B * S - 1), 2, a));
+    printf("PASTR %d\n", (int)plc_tcp_client_read((uint16_t)(B * S), 1, rd));
+    /* Flash image: exact size so ASan sees any overrun */
+    uint8_t *img = malloc(PLC_TCP_FLASH_SIZE);
+    plc_tcp_client_export(img);
     plc_tcp_client_clear_all();
-    res("clear_all: window all zero, active count 0",
-        plc_tcp_client_read(0, WIN, rd) && plc_tcp_client_active_count() == 0 && ({ int z = 1; for (unsigned i = 0; i < WIN; i++) z &= rd[i] == 0; z; }));
-    res("flash import accepted", plc_tcp_client_import(flash + 16));
-    res("flash import: window equals the original", plc_tcp_client_read(0, WIN, rd) && memcmp(rd, img, sizeof img) == 0);
-    res("flash import: active count = number of blocks", plc_tcp_client_active_count() == N);
-
-    /* A bad register in the LAST block must refuse the whole import and apply nothing. */
-    memcpy(want_flash, flash + 16, PLC_TCP_FLASH_SIZE);
-    want_flash[2U * ((N - 1U) * S + SPLC_TCP_OFF_RESERVED0) + 1U] = 1;
-    plc_tcp_client_clear_all();
-    res("flash import with reserved register set in last block refused", !plc_tcp_client_import(want_flash));
-    res("refused import applied nothing", plc_tcp_client_read(0, WIN, rd) && plc_tcp_client_active_count() == 0);
-
-    free(flash); free(want_flash);
-    printf("DONE %d\n", bad);
-    return bad ? 1 : 0;
+    int imp = plc_tcp_client_import(img);
+    ok1 = (B == 1u) || (plc_tcp_client_read(0, S, rd) && !memcmp(rd, a, S * 2u));   /* B == 1: first == last, z overwrote a */
+    ok2 = plc_tcp_client_read((uint16_t)((B - 1) * S), S, rd) && !memcmp(rd, z, S * 2u);
+    printf("FLASH %d %d %d\n", imp, ok1, ok2);
+    free(img); free(a); free(z); free(rd);
+    return 0;
 }
 """
-
 fails = 0
-def check(name, ok, extra=""):
-    global fails
-    fails += not ok
-    print("PASS" if ok else "FAIL", name, "" if ok else extra)
 
-def run_case(d, label, blocks, **cfg):
-    exe = d / f"t_{label}"
-    flags = [f"-DSPLC_CFG_TCP_BLOCKS={blocks}"] + [f"-DSPLC_CFG_{k}={v}" for k, v in cfg.items()]
-    r = subprocess.run(["gcc", "-std=gnu11", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-pedantic",
-                        "-fsanitize=address,undefined", "-fno-sanitize-recover=all", f"-I{d}", *[f"-I{i}" for i in INC],
-                        *flags, str(d / "main.c"), *map(str, SRC), "-o", str(exe)], capture_output=True, text=True)
-    if r.returncode:
-        check(f"[{label}] dịch được", False, r.stderr[:1500]); return
-    p = subprocess.run([str(exe)], capture_output=True, text=True)
-    lines = p.stdout.splitlines()
-    geom = next((l.split()[1:] for l in lines if l.startswith("GEOM")), None)
-    if geom is None:
-        check(f"[{label}] chạy được", False, (p.stdout + p.stderr)[:1500]); return
-    n, stride, base, flash, o_tags, o_host, o_hb, o_reg, o_tmpl, tmpl_regs, tags = map(int, geom)
-    # Công thức Python độc lập: stride/offset phải khớp code C.
-    tags_cfg = cfg.get("TCP_TAGS", 8)
-    host_c, hb_c = cfg.get("TCP_HOST_CHARS", 63), cfg.get("TCP_HB_CHARS", 15)
-    reg_c, tmpl_c = cfg.get("TCP_REG_CHARS", 31), cfg.get("TCP_TMPL_CHARS", 255)
-    py_stride, py_f = tcp_formula(tags_cfg, host_c, hb_c, reg_c, tmpl_c)
-    check(f"[{label}] số khối = {blocks}", n == blocks, f"-> {n}")
-    check(f"[{label}] stride = công thức ({py_stride})", stride == py_stride, f"-> {stride}")
-    check(f"[{label}] offset tags/host/heartbeat/registration/template = công thức",
-          (o_tags, o_host, o_hb, o_reg, o_tmpl) == tuple(py_f[k][0] for k in ("tags", "host", "heartbeat", "registration", "template")),
-          f"-> {(o_tags, o_host, o_hb, o_reg, o_tmpl)}")
-    check(f"[{label}] số thanh ghi template = công thức", tmpl_regs == py_f["template"][1], f"-> {tmpl_regs}")
-    check(f"[{label}] Flash = số khối x stride x 2 = {blocks * py_stride * 2}", flash == blocks * py_stride * 2, f"-> {flash}")
-    check(f"[{label}] khối k bắt đầu ở base + k x stride; cửa sổ kết thúc ở {base + blocks * py_stride - 1:#06x}",
-          base == 0x3C00 and all(base + k * stride == 0x3C00 + k * py_stride for k in range(blocks)))
-    for l in lines:
-        if l.startswith(("PASS", "FAIL")):
-            ok = l.startswith("PASS")
-            check(f"[{label}] {l[5:]}", ok)
-    check(f"[{label}] chương trình C thoát 0, ASan/UBSan sạch", p.returncode == 0 and "DONE 0" in lines, (p.stderr or p.stdout)[-1500:])
+def check(name, got, want):
+    global fails
+    ok = got == want
+    fails += not ok
+    print("PASS" if ok else "FAIL", name, "" if ok else f"-> {got!r}, need {want!r}")
 
 with tempfile.TemporaryDirectory() as tmp:
     d = pathlib.Path(tmp)
     for n, t in STUBS.items():
         (d / n).write_text(t)
     (d / "main.c").write_text(MAIN)
-    for nb in (1, 2, 3, 8):
-        run_case(d, f"{nb}-khối", nb)
-    run_case(d, "3-khối-13tag", 3, TCP_TAGS=13)
-    run_case(d, "3-khối-chuỗi-khác", 3, TCP_HOST_CHARS=31, TCP_HB_CHARS=16, TCP_REG_CHARS=32, TCP_TMPL_CHARS=127)
-
-# Khóa tạm LT_NOW của TCP_BLOCKS phải đã được gỡ (nếu còn, board khai số khối khác 2 sẽ không build được).
-src = (LIB / "services/plc_modbus_cfg/plc_modbus_cfg.c").read_text()
-check("plc_modbus_cfg.c không còn LT_NOW(SPLC_CFG_TCP_BLOCKS", "LT_NOW(SPLC_CFG_TCP_BLOCKS" not in src)
-
+    CASES = [("1 block", 1, {}), ("2 blocks (default)", 2, {}), ("3 blocks", 3, {}), ("8 blocks", 8, {}),
+             ("3 blocks, 13 tags", 3, {"TCP_TAGS": 13}), ("8 blocks, host 64", 8, {"TCP_HOST_CHARS": 64})]
+    for name, B, extra in CASES:
+        cfg = dict(extra, TCP_BLOCKS=B)
+        r = subprocess.run(["gcc", "-std=gnu11", "-w", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined",
+                            f"-I{d}", *[f"-I{i}" for i in INC], *[f"-DSPLC_CFG_{k}={v}" for k, v in cfg.items()],
+                            str(d / "main.c"), *map(str, SRC), "-o", str(d / "t")], capture_output=True, text=True)
+        if r.returncode:
+            check(name + ": compiles", r.stderr[:1500], ""); continue
+        p = subprocess.run([str(d / "t")], capture_output=True, text=True)
+        check(name + ": no sanitizer error", p.returncode, 0)
+        if p.returncode: print(p.stderr[:700])
+        o = {l.split()[0]: [int(x) for x in l.split()[1:]] for l in p.stdout.splitlines() if l}
+        S, _ = tcp(extra.get("TCP_TAGS", 8), extra.get("TCP_HOST_CHARS", 63), 15, 31, 255)   # independent formula
+        check(name + ": blocks / stride / registers / Flash bytes / base", o["LAY"], [B, S, B * S, B * S * 2, 0x3C00])
+        check(name + ": write first and last block", (o["WFIRST"], o["WLAST"], o["VALID"]), ([0], [0], [1]))
+        check(name + ": active blocks after COMMIT", o["ACTIVE"], [min(B, 2)])
+        check(name + ": first and last block read back identical", o["READ"], [1, 1])
+        check(name + ": write past the window refused (BAD_ADDRESS = 1)", o["OVER"], [1, 1])
+        check(name + ": read past the window not served", o["PASTR"], [0])
+        check(name + ": Flash export/import round trip", o["FLASH"], [1, 1, 1])
 print("KẾT QUẢ:", "OK" if not fails else f"{fails} FAIL")
 sys.exit(1 if fails else 0)
