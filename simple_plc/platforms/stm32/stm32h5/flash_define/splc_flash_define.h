@@ -112,6 +112,7 @@
 #if STM32H5_PLATFORM
 
 #include <stdint.h>
+#include "splc_flash_sizes.h"   /* kích thước từng phần record cấu hình, tính bằng công thức từ tham số board */
 
 /* FLASH_BASE (0x08000000) is a CMSIS device-header macro (Drivers/CMSIS/
  * Device/ST/STM32H5xx/Include/stm32h523xx.h), needed below. This file is
@@ -440,18 +441,20 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
                                            SPLC_CONFIG_FLASH_BIT_SUB | SPLC_CONFIG_FLASH_BIT_HEADERS | \
                                            SPLC_CONFIG_FLASH_BIT_TCP)
 
-#define SPLC_CONFIG_FLASH_MB_SIZE         640U    /* 4 x 128 B blocks + 128 B RS-485 port table; = PLC_MBM_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_MBW_SIZE        512U    /* 4 x 128 B blocks; = PLC_MBW_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_TYPES_SIZE      128U    /* one byte per tag; = PLC_TAGTYPE_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_ZIGBEE_SIZE     64U     /* 32 registers 0x1700..0x171F; = PLC_ZIGBEE_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_WILL_SIZE       64U     /* 32 registers 0x3860..0x387F; = PLC_MQTT_WILL_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_WIFI_SIZE       114U    /* 57 registers 0x1300..0x1338; = PLC_WIFI_FLASH_SIZE (cross-checked in plc_config_flash.c) */
-#define SPLC_CONFIG_FLASH_BROKER_SIZE     192U    /* = PLC_MQTT_BROKER_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_PAYREF_SIZE     8U      /* payload_seq 4 B + payload_crc32 4 B */
-#define SPLC_CONFIG_FLASH_OUTBOUND_SIZE   2056U   /* PAYREF + PLC_MQTT_FLASH_SIZE (16 x 128 B) */
-#define SPLC_CONFIG_FLASH_SUB_SIZE        1408U   /* = PLC_MQTT_SUB_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_HEADERS_SIZE    1536U   /* = PLC_MQTT_HEADERS_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_TCP_SIZE        832U    /* 2 x 208 registers x 2 B; = PLC_TCP_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_MB_SIZE         SPLC_FSZ_MB   /* 4 x 128 B blocks + 128 B RS-485 port table; = PLC_MBM_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_MBW_SIZE        SPLC_FSZ_MBW   /* 4 x 128 B blocks; = PLC_MBW_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_TYPES_SIZE      SPLC_FSZ_TYPES   /* one byte per tag; = PLC_TAGTYPE_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_ZIGBEE_SIZE     SPLC_FSZ_ZIGBEE   /* 32 registers 0x1700..0x171F; = PLC_ZIGBEE_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_WILL_SIZE       SPLC_FSZ_WILL   /* 32 registers 0x3860..0x387F; = PLC_MQTT_WILL_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_WIFI_SIZE       SPLC_FSZ_WIFI   /* 57 registers 0x1300..0x1338; = PLC_WIFI_FLASH_SIZE (cross-checked in plc_config_flash.c) */
+#define SPLC_CONFIG_FLASH_BROKER_SIZE     SPLC_FSZ_BROKER   /* = PLC_MQTT_BROKER_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_PAYREF_SIZE     SPLC_FSZ_PAYREF   /* payload_seq 4 B + payload_crc32 4 B */
+#define SPLC_CONFIG_FLASH_OUTBOUND_SIZE   SPLC_FSZ_OUTBOUND   /* PAYREF + PLC_MQTT_FLASH_SIZE (16 x 128 B) */
+#define SPLC_CONFIG_FLASH_SUB_SIZE        SPLC_FSZ_SUB   /* = PLC_MQTT_SUB_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_HEADERS_SIZE    SPLC_FSZ_HEADERS   /* = PLC_MQTT_HEADERS_FLASH_SIZE */
+#define SPLC_CONFIG_FLASH_TCP_SIZE        SPLC_FSZ_TCP   /* 2 x 208 registers x 2 B; = PLC_TCP_FLASH_SIZE */
+
+#define SPLC_CONFIG_FLASH_SCRATCH_SIZE    SPLC_FSZ_SCRATCH   /* largest section, rounded up to 16 B, floor 2048 */
 
 /* Worst-case body bytes of THIS build: the sections of every feature that is compiled in. */
 #if SPLC_MBM_ENABLE

@@ -85,8 +85,9 @@ _Static_assert(CFG_CHUNK % CFG_QUAD == 0U, "the write chunk must be whole 16-byt
 _Static_assert(SPLC_CONFIG_FLASH_RECORD_MAX_SIZE <= 0xFFFFU + SPLC_CONFIG_FLASH_HEADER_SIZE,
                "body_len is a 16-bit field");
 
-/* Scratch: one section at a time (the largest is the Outbound slot headers, 2048 B). Not a whole-record buffer. */
-#define CFG_SCRATCH_SIZE 2048U
+/* Scratch: one section at a time (the largest is the Outbound slot headers, 2048 B by default). Not a whole-record buffer.
+ * Size follows the parameters (splc_flash_sizes.h: largest section, rounded up to 16 B, floor 2048). */
+#define CFG_SCRATCH_SIZE SPLC_CONFIG_FLASH_SCRATCH_SIZE
 _Static_assert(SPLC_CONFIG_FLASH_MB_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_MBW_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_TYPES_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_ZIGBEE_SIZE <= CFG_SCRATCH_SIZE &&
                SPLC_CONFIG_FLASH_WILL_SIZE <= CFG_SCRATCH_SIZE && SPLC_CONFIG_FLASH_WIFI_SIZE <= CFG_SCRATCH_SIZE &&

@@ -73,7 +73,7 @@ extern "C" {
 #define PLC_TCP_FLASH_SIZE   (PLC_TCP_BLOCKS * PLC_TCP_BLOCK_REGS * 2U) /* mặc định 832 */
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-/* Ảnh Flash đổi theo tham số; SPLC_CONFIG_FLASH_TCP_SIZE còn cố định 832 (M3), lệch thì build báo. */
+/* Ảnh Flash đổi theo tham số; SPLC_CONFIG_FLASH_TCP_SIZE tính từ công thức (splc_flash_sizes.h), lệch với PLC_TCP_FLASH_SIZE thì build báo. */
 _Static_assert(SPLC_TCP_BLOCKS != 2 || SPLC_TCP_BLOCK_REGS != 208 || PLC_TCP_FLASH_SIZE == 832U,
                "TCP Flash image mac dinh = 832 byte");
 #endif
