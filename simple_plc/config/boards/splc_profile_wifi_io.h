@@ -37,6 +37,9 @@
 #ifndef SPLC_CFG_TMPL_BYTES
 #define SPLC_CFG_TMPL_BYTES       512
 #endif
+#ifndef SPLC_CFG_HTTP_BODY_MAX
+#define SPLC_CFG_HTTP_BODY_MAX     512
+#endif
 #ifndef SPLC_CFG_SUB_BLOCKS
 #define SPLC_CFG_SUB_BLOCKS       8
 #endif

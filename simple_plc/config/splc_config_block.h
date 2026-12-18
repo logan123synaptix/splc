@@ -1,6 +1,6 @@
-/* Công thức sinh địa chỉ V4 (SPLC_CONFIG_BLOCK_NEW.md, mục 3..6).
- * Board profile: build với -DSPLC_BOARD_PROFILE_H='"..."'. Tham số không khai dùng mặc định.
- * Chỉ sinh hằng thời điểm biên dịch; firmware hiện tại chưa include file này. */
+/* V4 address generation formulas (SPLC_CONFIG_BLOCK_NEW.md, sections 3..6).
+ * Board profile: build with -DSPLC_BOARD_PROFILE_H='"..."'. Parameters not declared use the defaults.
+ * Generates compile-time constants only; the current firmware does not include this file yet. */
 #ifndef SPLC_CONFIG_BLOCK_H
 #define SPLC_CONFIG_BLOCK_H
 
@@ -9,13 +9,13 @@
 #include SPLC_BOARD_PROFILE_H
 #endif
 
-/* ---- tham số (mặc định = giá trị code hiện tại) ---- */
-/* SPLC_CFG_CHAIN_START không có mặc định: chưa khai thì không sinh địa chỉ (SPLC_BASE_*), module vẫn
- * dùng được số lượng và offset. splc_layout_table.h bắt buộc phải có. */
+/* ---- parameters (default = value the code uses today) ---- */
+/* SPLC_CFG_CHAIN_START has no default: when not declared no addresses (SPLC_BASE_*) are generated, the modules still
+ * provide counts and offsets. splc_layout_table.h requires it. */
 #ifndef SPLC_CFG_RULES
 #define SPLC_CFG_RULES            100
 #endif
-#ifndef SPLC_CFG_PULSE_ENABLE      /* chỉ dùng tính bản ghi Rule; 1 = trần chặt hơn */
+#ifndef SPLC_CFG_PULSE_ENABLE      /* only used to size the Rule record; 1 = tighter ceiling */
 #define SPLC_CFG_PULSE_ENABLE     1
 #endif
 #ifndef SPLC_CFG_TIMER_BLOCKS
@@ -41,6 +41,9 @@
 #endif
 #ifndef SPLC_CFG_TMPL_BYTES
 #define SPLC_CFG_TMPL_BYTES       512
+#endif
+#ifndef SPLC_CFG_HTTP_BODY_MAX
+#define SPLC_CFG_HTTP_BODY_MAX     512
 #endif
 #ifndef SPLC_CFG_SUB_BLOCKS
 #define SPLC_CFG_SUB_BLOCKS       8
@@ -95,11 +98,11 @@
 #define SPLC_CFG_HTTP_URL_CHARS   87
 #endif
 
-/* Cụm Broker/Will (mục 4.8): bốn độ dài chuỗi. TLS giữ cố định 71 thanh ghi. */
+/* Broker/Will cluster (section 4.8): four string lengths. TLS stays fixed at 71 registers. */
 #ifndef SPLC_CFG_BROKER_HOST_CHARS
 #define SPLC_CFG_BROKER_HOST_CHARS   64
 #endif
-#ifndef SPLC_CFG_BROKER_CRED_CHARS   /* dùng chung cho client_id, username, password */
+#ifndef SPLC_CFG_BROKER_CRED_CHARS   /* shared by client_id, username, password */
 #define SPLC_CFG_BROKER_CRED_CHARS   32
 #endif
 #ifndef SPLC_CFG_WILL_TOPIC_CHARS
@@ -109,7 +112,7 @@
 #define SPLC_CFG_WILL_PAYLOAD_CHARS  30
 #endif
 
-/* ---- RSV: mặc định 0 ---- */
+/* ---- RSV: default 0 ---- */
 #ifndef SPLC_RSV_RULE
 #define SPLC_RSV_RULE 0
 #endif
@@ -156,13 +159,13 @@
 #define SPLC_RSV_RULE_XFER 0
 #endif
 
-/* ---- số khối và stride (thanh ghi) ---- */
-#define SPLC_REGS(chars)           (((chars) + 1) / 2)          /* không NUL */
-#define SPLC_REGS_FOR_CHARS(c)     SPLC_REGS((c) + 1)           /* c ký tự + NUL */
+/* ---- block counts and stride (registers) ---- */
+#define SPLC_REGS(chars)           (((chars) + 1) / 2)          /* without NUL */
+#define SPLC_REGS_FOR_CHARS(c)     SPLC_REGS((c) + 1)           /* c characters + NUL */
 #define SPLC_MAX2(a, b)            ((a) > (b) ? (a) : (b))
 
-/* ---- offset trong khối ---- */
-/* MB_READ, MB_WRITE: header 16, mỗi pin 12 */
+/* ---- offsets inside a block ---- */
+/* MB_READ, MB_WRITE: header 16, 12 per pin */
 #define SPLC_MB_HEADER_REGS        16
 #define SPLC_MB_PIN_REGS           12
 #define SPLC_OFF_MB_PIN(i)         (SPLC_MB_HEADER_REGS + (i) * SPLC_MB_PIN_REGS)
@@ -174,7 +177,7 @@
     + SPLC_REGS(SPLC_CFG_SUB_TOPIC_CHARS) + (i) * SPLC_SUB_PIN_REGS)
 #define SPLC_SUB_USED_REGS         SPLC_OFF_SUB_PIN(SPLC_CFG_SUB_PINS)
 
-/* Pub / HTTP (chung slot) */
+/* Pub / HTTP (shared slot) */
 #define SPLC_PUB_DEC_REGS          ((SPLC_CFG_PUB_TAGS + 7) / 8)
 #define SPLC_OFF_PUB_TAGS          7
 #define SPLC_OFF_PUB_DONE          (7 + SPLC_CFG_PUB_TAGS)
@@ -197,17 +200,17 @@
 #define SPLC_OFF_TCP_TEMPLATE      (SPLC_OFF_TCP_RESERVED1 + 4)
 #define SPLC_TCP_STRIDE_CALC       (SPLC_OFF_TCP_TEMPLATE + SPLC_REGS_FOR_CHARS(SPLC_CFG_TCP_TMPL_CHARS))
 
-/* Cụm Broker / Will / TLS / Commit (mục 4.8). SPLC_REGS = ceil(c/2), không NUL. */
+/* Broker / Will / TLS / Commit cluster (section 4.8). SPLC_REGS = ceil(c/2), without NUL. */
 #define SPLC_OFF_BK_HOST           4
 #define SPLC_OFF_BK_CLIENT_ID      (4 + SPLC_REGS(SPLC_CFG_BROKER_HOST_CHARS))
 #define SPLC_OFF_BK_USERNAME       (SPLC_OFF_BK_CLIENT_ID + SPLC_REGS(SPLC_CFG_BROKER_CRED_CHARS))
 #define SPLC_OFF_BK_PASSWORD       (SPLC_OFF_BK_USERNAME  + SPLC_REGS(SPLC_CFG_BROKER_CRED_CHARS))
 #define SPLC_OFF_BK_STATUS         (SPLC_OFF_BK_PASSWORD  + SPLC_REGS(SPLC_CFG_BROKER_CRED_CHARS))
-#define SPLC_BK_REGS               (SPLC_OFF_BK_STATUS + 12)          /* BK: Broker + trạng thái */
+#define SPLC_BK_REGS               (SPLC_OFF_BK_STATUS + 12)          /* BK: Broker + status */
 #define SPLC_OFF_WL_TOPIC          1
 #define SPLC_OFF_WL_PAYLOAD        (1 + SPLC_REGS(SPLC_CFG_WILL_TOPIC_CHARS))
 #define SPLC_WL_REGS               (SPLC_OFF_WL_PAYLOAD + SPLC_REGS(SPLC_CFG_WILL_PAYLOAD_CHARS))
-#define SPLC_TLS_REGS              71                                  /* cố định (ICD-003) */
+#define SPLC_TLS_REGS              71                                  /* fixed (ICD-003) */
 #define SPLC_COMMIT_REGS           7
 #define SPLC_OFF_CL_WILL           SPLC_BK_REGS
 #define SPLC_OFF_CL_TLS            (SPLC_BK_REGS + SPLC_WL_REGS)
@@ -248,9 +251,9 @@
 #define SPLC_STRIDE_RULE_XFER      (0x10 + 16 * SPLC_CFG_RULES)
 
 #ifdef SPLC_CFG_CHAIN_START
-/* ---- xếp chuỗi ----
- * Vì RSV là bội 0x100 và mọi ALIGN là ước của 0x100 (đều được assert):
- * ALIGN(cuối trước) + RSV == ALIGN(cuối trước + RSV). */
+/* ---- chain layout ----
+ * Because RSV is a multiple of 0x100 and every ALIGN divides 0x100 (both asserted):
+ * ALIGN(previous end) + RSV == ALIGN(previous end + RSV). */
 #define SPLC_ALIGN_UP(v, a)  ((((v) + (a) - 1) / (a)) * (a))
 
 #define SPLC_X_CHAIN(n, id, al)                                              \
@@ -263,11 +266,11 @@ enum {
     SPLC_BLOCK_MAPPING(SPLC_X_CHAIN)
     SPLC_CHAIN_END_PLUS1_
 };
-#define SPLC_CHAIN_END   (SPLC_CHAIN_END_PLUS1_ - 1)   /* gồm RSV của mục cuối */
+#define SPLC_CHAIN_END   (SPLC_CHAIN_END_PLUS1_ - 1)   /* includes the RSV of the last entry */
 
 #define SPLC_BLOCK_ADDR(n, k)  (SPLC_BASE_##n + (k) * (SPLC_STRIDE_##n))
 
-/* ---- kiểm tra ---- */
+/* ---- checks ---- */
 #define SPLC_X_IDX(n, id, al)  SPLC_IDX_##n,
 enum { SPLC_BLOCK_MAPPING(SPLC_X_IDX) SPLC_BLOCK_KIND_COUNT };
 
@@ -296,6 +299,8 @@ _Static_assert(SPLC_CHAIN_END <= 0xA000, "chuoi vuot 0xA000");
  * SPLC_FLASH_STORE_PAYLOAD_NUM and is asserted in plc_payload_flash.c. */
 _Static_assert(SPLC_CFG_TMPL_BYTES > 0 && SPLC_CFG_TMPL_BYTES % 256 == 0,
                "TMPL_BYTES must be a multiple of 256");
+/* HTTP render buffer characters; no upper bound here (test_tmpl_bytes_host.py builds 768..2048). */
+_Static_assert(SPLC_CFG_HTTP_BODY_MAX > 0, "HTTP_BODY_MAX must be positive");
 _Static_assert(8 + 32 * SPLC_CFG_RULES + 8 * (SPLC_CFG_TIMER_BLOCKS + SPLC_CFG_COUNTER_BLOCKS)
                + (SPLC_CFG_PULSE_ENABLE ? 4 + 32 * SPLC_CFG_PULSE_BLOCKS : 0) <= 8192,
                "ban ghi Rule vuot sector");
