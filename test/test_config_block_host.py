@@ -74,6 +74,17 @@ with tempfile.TemporaryDirectory() as d:
         r = build(defs, exe)
         check("bị chặn: " + name, r.returncode != 0 and msg in r.stderr, r.stderr[:400])
 
+    # Rule record vs one 8192-byte sector: 8 + 32*RULES + 8*(TIMER+COUNTER) [+ 260 with PULSE] <= 8192.
+    # The boundary comes from an independent formula; RULES = rmax must build, rmax + 1 must be blocked.
+    for T, C, pulse in ((8, 8, 1), (4, 4, 1), (10, 6, 1), (2, 2, 1), (8, 8, 0), (4, 4, 0)):
+        rmax = (8192 - 8 - 8 * (T + C) - (260 if pulse else 0)) // 32
+        for rules, want_ok in ((rmax, True), (rmax + 1, False)):
+            r = build(["-DSPLC_CFG_CHAIN_START=0x0B00", f"-DSPLC_CFG_RULES={rules}", f"-DSPLC_CFG_TIMER_BLOCKS={T}",
+                       f"-DSPLC_CFG_COUNTER_BLOCKS={C}", f"-DSPLC_CFG_PULSE_ENABLE={pulse}"], exe)
+            ok = (r.returncode == 0) if want_ok else (r.returncode != 0 and "ban ghi Rule vuot sector" in r.stderr)
+            check(f"Rule vs sector: Timer {T} + Counter {C}, PULSE {pulse}, {rules} rule " + ("hợp lệ" if want_ok else "bị chặn"),
+                  ok, r.stderr[:300])
+
 # ---- header C phải bằng công thức Python ở nhiều bộ tham số ----
 sys.path.insert(0, str(ROOT / "test"))
 from layout_formulas import mb, sub, pubhttp, tcp, cluster

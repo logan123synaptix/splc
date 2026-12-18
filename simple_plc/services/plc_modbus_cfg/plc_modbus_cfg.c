@@ -1659,13 +1659,11 @@ _Static_assert(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U == 0x12FFU, "PULSE wi
 #define LT_NOW(p, v)  _Static_assert((p) == (v), "M1: firmware chua doi duoc " #p)
 _Static_assert(SPLC_CFG_RULES == MAX_RULES, "so rule trong bang khac MAX_RULES");
 LT_NOW(SPLC_CFG_CHAIN_START, 0x0100);
-LT_NOW(SPLC_CFG_TIMER_BLOCKS, 8);
-LT_NOW(SPLC_CFG_COUNTER_BLOCKS, 8);
 LT_NOW(SPLC_CFG_PULSE_BLOCKS, 8);
 LT_NOW(SPLC_CFG_PUB_SLOTS, 16);
 _Static_assert(SPLC_BASE_RULE == 0x0100U, "dia chi RULE trong bang khac firmware");
-_Static_assert(SPLC_BASE_TIMER == PLC_FB_ADDR_BASE, "dia chi TIMER trong bang khac firmware");
-_Static_assert(SPLC_BASE_COUNTER == PLC_FB_ADDR_BASE + 0x40U, "dia chi COUNTER trong bang khac firmware");
+_Static_assert(SPLC_BASE_TIMER == PLC_FB_ADDR_TIMER_BASE, "dia chi TIMER trong bang khac firmware");
+_Static_assert(SPLC_BASE_COUNTER == PLC_FB_ADDR_COUNTER_BASE, "dia chi COUNTER trong bang khac firmware");
 _Static_assert(SPLC_BASE_RULE_XFER == 0x9000U, "dia chi RULE_XFER trong bang khac firmware");
 #if SPLC_MBM_ENABLE
 _Static_assert(SPLC_BASE_MB_READ == PLC_MBM_BASE, "dia chi MB_READ trong bang khac firmware");
