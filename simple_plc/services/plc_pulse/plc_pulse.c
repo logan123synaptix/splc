@@ -122,7 +122,7 @@ void plc_pulse_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
 plc_pulse_write_result_t plc_pulse_write(uint16_t offset, uint16_t quantity, const uint16_t *registers)
 {
     if ((uint32_t)offset + quantity > PLC_PULSE_REGS) {
-        log_warn(TAG, "write rejected: offset=%u quantity=%u runs past 0x127F", offset, quantity);
+        log_warn(TAG, "write rejected: offset=%u quantity=%u runs past register %u", offset, quantity, (unsigned)PLC_PULSE_REGS);
         return PLC_PULSE_WRITE_BAD_ADDRESS;
     }
     for (uint16_t i = 0U; i < quantity; i++) {

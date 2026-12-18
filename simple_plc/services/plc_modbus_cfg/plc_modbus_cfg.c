@@ -1988,8 +1988,8 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
 #if SPLC_PULSE_ENABLE
     /*
      * PULSE_OUT config (plc_pulse.h): writes go to the draft and are checked at COMMIT, so a write
-     * inside 0x1200..0x127F always ACKs; a request that reaches 0x1280 or beyond (the documented
-     * window 0x1200..0x12FF holds no block above 0x127F) is rejected (0x02).
+     * inside the block area (default 0x1200..0x127F) always ACKs; a request that reaches the first register past
+     * the last block (default 0x1280) is rejected (0x02); the rest of the window holds no block.
      */
     if (address >= PLC_PULSE_BASE && address < PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS) {
         return (plc_pulse_write((uint16_t)(address - PLC_PULSE_BASE), quantity, registers)

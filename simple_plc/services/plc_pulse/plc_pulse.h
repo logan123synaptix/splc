@@ -127,11 +127,12 @@ typedef struct {
 /* Boot: every block empty, draft dropped. Call once, before plc_rule_flash_load(). */
 void plc_pulse_init(void);
 
-/* FC03 of `quantity` registers at `offset` (0..255): the RUNNING blocks; 0 from 128 up. */
+/* FC03 of `quantity` registers at `offset` (0..PLC_PULSE_WINDOW_REGS-1, default 255): the RUNNING blocks;
+ * 0 from PLC_PULSE_REGS (default 128) up. */
 void plc_pulse_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out);
 
-/* FC16 (FC06 arrives as quantity 1) into the DRAFT. A request that reaches offset 128
- * (0x1280) or beyond is BAD_ADDRESS and changes nothing. Content is checked at COMMIT. */
+/* FC16 (FC06 arrives as quantity 1) into the DRAFT. A request that reaches offset PLC_PULSE_REGS
+ * (default 128, 0x1280) or beyond is BAD_ADDRESS and changes nothing. Content is checked at COMMIT. */
 plc_pulse_write_result_t plc_pulse_write(uint16_t offset, uint16_t quantity,
                                          const uint16_t *registers);
 
