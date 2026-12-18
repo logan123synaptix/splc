@@ -330,8 +330,8 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
  * sx_platform_config.h, which this file already includes), not from Layer 2:
  * a Flash memory map still needs nothing from core/. plc_rule_flash.c
  * cross-checks the resulting size with a compile-time static assertion. */
-#define SPLC_RULE_FLASH_FB_SIZE           128U  /* FB config image written by Step 8d firmware (plc_fb.h PLC_FB_FLASH_SIZE), cross-checked in plc_rule_flash.c */
-#define SPLC_RULE_FLASH_FB_SIZE_V1        112U  /* Legacy image (before Step 8d: no Timer rule binding), read-only (plc_fb.h PLC_FB_FLASH_SIZE_V1) */
+#define SPLC_RULE_FLASH_FB_SIZE           SPLC_FSZ_FB  /* FB config image written by Step 8d firmware (plc_fb.h PLC_FB_FLASH_SIZE), cross-checked in plc_rule_flash.c */
+#define SPLC_RULE_FLASH_FB_SIZE_V1        SPLC_FSZ_FB_V1  /* Legacy image (before Step 8d: no Timer rule binding), read-only (plc_fb.h PLC_FB_FLASH_SIZE_V1) */
 #define SPLC_RULE_FLASH_FB_FLAG           0x8000U /* bit 15 of the rule_count field: FB section present */
 #define SPLC_RULE_FLASH_FB_V2_FLAG        0x4000U /* bit 14 of the rule_count field: the FB section is the 128-byte image (else 112) */
 /* Flash layout v2.2: the MQTT section (bit 13) and the MQTT Subscribe section (bit 10) are NOT part of the

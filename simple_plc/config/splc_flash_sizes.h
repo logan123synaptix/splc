@@ -27,6 +27,8 @@
 /* Sub: only the used part of each block (not the reserve up to the stride) */
 #define SPLC_FSZ_SUB       (2U * (unsigned)SPLC_CFG_SUB_BLOCKS * (unsigned)SPLC_SUB_USED_REGS)
 #define SPLC_FSZ_HEADERS   (2U * (unsigned)SPLC_CFG_HDR_SLOTS * (unsigned)SPLC_STRIDE_HEADERS)
+#define SPLC_FSZ_FB        (8U * (SPLC_CFG_TIMER_BLOCKS + SPLC_CFG_COUNTER_BLOCKS))     /* Timer + Counter records, 8 B each (default 128) */
+#define SPLC_FSZ_FB_V1     (6U * SPLC_CFG_TIMER_BLOCKS + 8U * SPLC_CFG_COUNTER_BLOCKS)   /* legacy image: Timer 6 B (default 112) */
 #define SPLC_FSZ_TCP       (2U * (unsigned)SPLC_CFG_TCP_BLOCKS * (unsigned)SPLC_TCP_STRIDE_CALC)
 
 /* One-section scratch buffer of plc_config_flash.c: the largest section, rounded up to 16 bytes (one quad-word), floor 2048 (V3). */

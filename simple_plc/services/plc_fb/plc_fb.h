@@ -5,8 +5,8 @@
  * plc_fb.h - Layer 3 (PLC Application Services)
  *
  * The Function Block register block (0x0B00..0x0B7F, Wire Profile V2.0,
- * Structs doc sections 3.6 and 3.7): 8 Timer records at 0x0B00 and 8
- * Counter records at 0x0B40, each 8 registers (16 bytes).
+ * Structs doc sections 3.6 and 3.7): PLC_FB_TIMERS Timer records (default 8) at 0x0B00 and
+ * PLC_FB_COUNTERS Counter records (default 8) at 0x0B40, each 8 registers (16 bytes).
  *
  * Division of ownership (agreed with the App team):
  *   Host writes (config, at Deploy, FC16):
@@ -62,9 +62,9 @@
  *     Persistence needs nothing here: a CV tag of kind VREG_RETAIN is saved
  *     and restored by plc_retain.c like any retain tag, and CLEAR_RETAIN /
  *     FACTORY_RESET clear it. A VFLAG/VREG CV tag is lost at reboot.
- *   - Flash persistence: plc_fb_export()/plc_fb_import() give the 128-byte
+ *   - Flash persistence: plc_fb_export()/plc_fb_import() give the PLC_FB_FLASH_SIZE-byte (default 128)
  *     image plc_rule_flash.c stores inside the Rule Table record
- *     (plc_fb_import_v1() reads the legacy 112-byte one, without rule_ref).
+ *     (plc_fb_import_v1() reads the legacy one (default 112 bytes), without rule_ref).
  *     This module itself never touches Flash.
  *
  * This file is transport-agnostic: it does not include nanomodbus.h.
@@ -74,29 +74,41 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "splc_config_block.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define PLC_FB_ADDR_BASE        0x0B00U
-#define PLC_FB_ADDR_TIMER_BASE  0x0B00U
-#define PLC_FB_ADDR_COUNTER_BASE 0x0B40U
-#define PLC_FB_BLOCK_COUNT      8U      /* Timers, and separately Counters */
+/* Board parameters (splc_config_block.h): number of Timer and Counter blocks. Default 8 + 8. */
+#define PLC_FB_TIMERS           ((unsigned)SPLC_CFG_TIMER_BLOCKS)
+#define PLC_FB_COUNTERS         ((unsigned)SPLC_CFG_COUNTER_BLOCKS)
 #define PLC_FB_BLOCK_REGS       8U      /* registers per record */
-#define PLC_FB_REG_COUNT        (2U * PLC_FB_BLOCK_COUNT * PLC_FB_BLOCK_REGS)   /* 128 */
+
+/* Window layout: Timers first, then Counters at the next 0x40 boundary (block mapping ALIGN of COUNTER).
+ * When the Timer span is not a multiple of 0x40 registers there is a gap: reads return 0, writes are rejected. */
+#define PLC_FB_COUNTER_ALIGN    0x40U
+#define PLC_FB_TIMER_SPAN       (PLC_FB_TIMERS * PLC_FB_BLOCK_REGS)
+#define PLC_FB_COUNTER_OFF      ((((PLC_FB_TIMER_SPAN + (unsigned)SPLC_RSV_TIMER) + PLC_FB_COUNTER_ALIGN - 1U) / PLC_FB_COUNTER_ALIGN) * PLC_FB_COUNTER_ALIGN)
+#define PLC_FB_REG_COUNT        (PLC_FB_COUNTER_OFF + PLC_FB_COUNTERS * PLC_FB_BLOCK_REGS)   /* default 128 */
+
+/* Default (8 Timers, 8 Counters): 0x0B00 Timer, 0x0B40 Counter. The base itself follows CHAIN_START (D4). */
+#define PLC_FB_ADDR_BASE        0x0B00U
+#define PLC_FB_ADDR_TIMER_BASE  PLC_FB_ADDR_BASE
+#define PLC_FB_ADDR_COUNTER_BASE (PLC_FB_ADDR_BASE + PLC_FB_COUNTER_OFF)
 
 #define PLC_FB_CV_TAG_NONE      0xFFFFU /* counter cv_tag_index: no CV tag known */
 
 /*
  * Flash image of the running config (big-endian, host-owned fields only):
- *   8 x Timer   { mode u16, pt_ms u32, rule_ref u16 }           = 8 x 8
- *   8 x Counter { mode u16, preset i32, cv_tag_index u16 }      = 8 x 8
- * = 128 bytes. Cross-checked against SPLC_RULE_FLASH_FB_SIZE in
+ *   Timers   { mode u16, pt_ms u32, rule_ref u16 }           = TIMERS x 8
+ *   Counters { mode u16, preset i32, cv_tag_index u16 }      = COUNTERS x 8
+ * = (TIMERS + COUNTERS) x 8 bytes, default 128. Cross-checked against SPLC_RULE_FLASH_FB_SIZE in
  * plc_rule_flash.c. The legacy image (before Step 8d) has no rule_ref:
- *   8 x Timer { mode u16, pt_ms u32 } + 8 x Counter = 112 bytes.
+ *   TIMERS x { mode u16, pt_ms u32 } + COUNTERS x 8 bytes (default 112).
  */
-#define PLC_FB_FLASH_SIZE       128U
-#define PLC_FB_FLASH_SIZE_V1    112U
+#define PLC_FB_FLASH_SIZE       ((PLC_FB_TIMERS + PLC_FB_COUNTERS) * 8U)                 /* default 128 */
+#define PLC_FB_FLASH_SIZE_V1    (PLC_FB_TIMERS * 6U + PLC_FB_COUNTERS * 8U)             /* default 112 */
 
 /* Timer rule_ref: rule index + 1; 0 = this Timer is not bound to a rule. */
 #define PLC_FB_RULE_REF_NONE    0U

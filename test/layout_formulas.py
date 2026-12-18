@@ -42,3 +42,11 @@ def cluster(H, C, WT, WP):
           "password": (4 + R(H) + 2*R(C), R(C)), "status": (cfg, 12)}
     wf = {"control": (0, 1), "topic": (1, R(WT)), "payload": (1 + R(WT), R(WP))}
     return commit + 7, top, (broker, bf), (will, wf)
+
+def fb(T, C, rsv_timer=0, align=0x40):
+    """Function Block window: T Timer records then C Counter records (8 registers each); the Counter
+    start is aligned to `align` after the Timer span. Flash: 8 B per record (legacy image: Timer 6 B)."""
+    span = T * 8
+    off = -(-(span + rsv_timer) // align) * align
+    return {"span": span, "counter_off": off, "regs": off + C * 8,
+            "flash": 8 * (T + C), "flash_v1": 6 * T + 8 * C}

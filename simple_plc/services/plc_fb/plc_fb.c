@@ -43,24 +43,27 @@ typedef struct {
 } counter_cfg_t;
 
 /* Running config: what FC03 reads return and what is saved to Flash. */
-static timer_cfg_t   s_timer[PLC_FB_BLOCK_COUNT];
-static counter_cfg_t s_counter[PLC_FB_BLOCK_COUNT];
+static timer_cfg_t   s_timer[PLC_FB_TIMERS];
+static counter_cfg_t s_counter[PLC_FB_COUNTERS];
 
 /* Timer telemetry, refreshed once per scan by plc_fb_scan() and returned by
  * FC03 reads. Not part of the config: never saved, never drafted. */
-static uint16_t s_timer_status[PLC_FB_BLOCK_COUNT];
-static uint32_t s_timer_et[PLC_FB_BLOCK_COUNT];
+static uint16_t s_timer_status[PLC_FB_TIMERS];
+static uint32_t s_timer_et[PLC_FB_TIMERS];
 
 /* Draft: what the Host has written since the last COMMIT / discard. A
  * block's draft content is meaningful only while its bit is set in
- * s_draft_mask (bit i = Timer i, bit 8 + i = Counter i). */
-static timer_cfg_t   s_timer_draft[PLC_FB_BLOCK_COUNT];
-static counter_cfg_t s_counter_draft[PLC_FB_BLOCK_COUNT];
+ * s_draft_mask (bit i = Timer i, bit TIMERS + i = Counter i; default 8 + 8). */
+static timer_cfg_t   s_timer_draft[PLC_FB_TIMERS];
+static counter_cfg_t s_counter_draft[PLC_FB_COUNTERS];
 static uint16_t      s_draft_mask;
 
 #define MASK_TIMER(i)    ((uint16_t)(1U << (i)))
-#define MASK_COUNTER(i)  ((uint16_t)(1U << (PLC_FB_BLOCK_COUNT + (i))))
+#define MASK_COUNTER(i)  ((uint16_t)(1U << (PLC_FB_TIMERS + (i))))
 #define MASK_ALL         ((uint16_t)0xFFFFU)
+
+_Static_assert(PLC_FB_TIMERS + PLC_FB_COUNTERS <= 16U, "s_draft_mask is 16 bits: one bit per Timer and Counter");
+_Static_assert(PLC_FB_TIMERS >= 1U && PLC_FB_COUNTERS >= 1U, "at least one Timer and one Counter");
 
 /*
  * The tag that holds a Counter's CV is chosen by the Host (the App's
@@ -96,7 +99,7 @@ static bool counter_q(const counter_cfg_t *c, int32_t cv)
 
 static void counters_set_disabled(counter_cfg_t *c)
 {
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_COUNTERS; i++) {
         c[i].mode       = PLC_FB_MODE_NONE;
         c[i].preset     = 0;
         c[i].cv_tag = PLC_FB_CV_TAG_NONE;
@@ -124,13 +127,36 @@ void plc_fb_init(void)
     s_draft_mask = 0U;
 }
 
+/* Where register `r` of the window (0..PLC_FB_REG_COUNT-1) lives. */
+typedef enum { FB_LOC_TIMER, FB_LOC_COUNTER, FB_LOC_GAP } fb_loc_t;
+
+static fb_loc_t fb_locate(uint16_t r, uint16_t *blk, uint16_t *f)
+{
+    if (r < PLC_FB_TIMER_SPAN) {
+        *blk = (uint16_t)(r / PLC_FB_BLOCK_REGS);
+        *f   = (uint16_t)(r % PLC_FB_BLOCK_REGS);
+        return FB_LOC_TIMER;
+    }
+    if (r >= PLC_FB_COUNTER_OFF) {
+        uint16_t o = (uint16_t)(r - PLC_FB_COUNTER_OFF);
+        *blk = (uint16_t)(o / PLC_FB_BLOCK_REGS);
+        *f   = (uint16_t)(o % PLC_FB_BLOCK_REGS);
+        return FB_LOC_COUNTER;
+    }
+    return FB_LOC_GAP;   /* between the Timer span and the aligned Counter start */
+}
+
 /* Value of one register of the block, `r` = 0..PLC_FB_REG_COUNT-1. */
 static uint16_t read_reg(uint16_t r)
 {
-    uint16_t blk = (uint16_t)(r / PLC_FB_BLOCK_REGS);
-    uint16_t f   = (uint16_t)(r % PLC_FB_BLOCK_REGS);
+    uint16_t blk;
+    uint16_t f;
+    fb_loc_t loc = fb_locate(r, &blk, &f);
 
-    if (blk < PLC_FB_BLOCK_COUNT) {
+    if (loc == FB_LOC_GAP) {
+        return 0U;
+    }
+    if (loc == FB_LOC_TIMER) {
         const timer_cfg_t *t = &s_timer[blk];
         switch (f) {
             case FB_F_STATUS:    return s_timer_status[blk];
@@ -144,7 +170,7 @@ static uint16_t read_reg(uint16_t r)
         }
     }
 
-    uint16_t i = (uint16_t)(blk - PLC_FB_BLOCK_COUNT);
+    uint16_t i = blk;
     const counter_cfg_t *c = &s_counter[i];
     int32_t cv = 0;
     bool    cv_known = false;
@@ -184,7 +210,7 @@ void plc_fb_read(uint16_t offset, uint16_t quantity, uint16_t *registers_out)
  */
 static bool config_valid(const timer_cfg_t *t, const counter_cfg_t *c, uint16_t mask)
 {
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_TIMERS; i++) {
         if ((mask & MASK_TIMER(i)) == 0U) {
             continue;
         }
@@ -198,7 +224,7 @@ static bool config_valid(const timer_cfg_t *t, const counter_cfg_t *c, uint16_t 
         }
     }
 
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_COUNTERS; i++) {
         if ((mask & MASK_COUNTER(i)) == 0U) {
             continue;
         }
@@ -227,8 +253,8 @@ plc_fb_write_result_t plc_fb_write(uint16_t offset, uint16_t quantity,
     }
 
     /* Work on copies of the draft so a bad value anywhere leaves it untouched. */
-    timer_cfg_t   t[PLC_FB_BLOCK_COUNT];
-    counter_cfg_t c[PLC_FB_BLOCK_COUNT];
+    timer_cfg_t   t[PLC_FB_TIMERS];
+    counter_cfg_t c[PLC_FB_COUNTERS];
     uint16_t      mask = s_draft_mask;
     memcpy(t, s_timer_draft, sizeof(t));
     memcpy(c, s_counter_draft, sizeof(c));
@@ -236,10 +262,14 @@ plc_fb_write_result_t plc_fb_write(uint16_t offset, uint16_t quantity,
     for (uint16_t k = 0U; k < quantity; k++) {
         uint16_t r   = (uint16_t)(offset + k);
         uint16_t v   = registers[k];
-        uint16_t blk = (uint16_t)(r / PLC_FB_BLOCK_REGS);
-        uint16_t f   = (uint16_t)(r % PLC_FB_BLOCK_REGS);
+        uint16_t blk;
+        uint16_t f;
+        fb_loc_t loc = fb_locate(r, &blk, &f);
 
-        if (blk < PLC_FB_BLOCK_COUNT) {
+        if (loc == FB_LOC_GAP) {
+            return PLC_FB_WRITE_BAD_ADDRESS;   /* nothing lives here: the draft stays untouched */
+        }
+        if (loc == FB_LOC_TIMER) {
             if ((mask & MASK_TIMER(blk)) == 0U) {
                 t[blk] = s_timer[blk];          /* first touch: start from running config */
                 mask  |= MASK_TIMER(blk);
@@ -253,7 +283,7 @@ plc_fb_write_result_t plc_fb_write(uint16_t offset, uint16_t quantity,
                 default:             break;   /* firmware-owned: ignore (block still counts as written) */
             }
         } else {
-            uint16_t i = (uint16_t)(blk - PLC_FB_BLOCK_COUNT);
+            uint16_t i = blk;
             if ((mask & MASK_COUNTER(i)) == 0U) {
                 c[i]  = s_counter[i];
                 mask |= MASK_COUNTER(i);
@@ -288,14 +318,14 @@ void plc_fb_discard_draft(void)
 
 void plc_fb_commit_draft(void)
 {
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_TIMERS; i++) {
         if ((s_draft_mask & MASK_TIMER(i)) != 0U) {
             s_timer[i] = s_timer_draft[i];
         } else {
             memset(&s_timer[i], 0, sizeof(s_timer[i]));
         }
     }
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_COUNTERS; i++) {
         if ((s_draft_mask & MASK_COUNTER(i)) != 0U) {
             s_counter[i] = s_counter_draft[i];
         } else {
@@ -332,21 +362,21 @@ static uint32_t get_u32(const uint8_t *p)
 #define IMG_TIMER_SIZE_V1  6U   /* mode u16, pt_ms u32 (before Step 8d) */
 #define IMG_COUNTER_SIZE   8U
 
-_Static_assert(PLC_FB_BLOCK_COUNT * (IMG_TIMER_SIZE + IMG_COUNTER_SIZE) == PLC_FB_FLASH_SIZE,
+_Static_assert(PLC_FB_TIMERS * IMG_TIMER_SIZE + PLC_FB_COUNTERS * IMG_COUNTER_SIZE == PLC_FB_FLASH_SIZE,
                "PLC_FB_FLASH_SIZE out of sync with the image layout");
-_Static_assert(PLC_FB_BLOCK_COUNT * (IMG_TIMER_SIZE_V1 + IMG_COUNTER_SIZE) == PLC_FB_FLASH_SIZE_V1,
+_Static_assert(PLC_FB_TIMERS * IMG_TIMER_SIZE_V1 + PLC_FB_COUNTERS * IMG_COUNTER_SIZE == PLC_FB_FLASH_SIZE_V1,
                "PLC_FB_FLASH_SIZE_V1 out of sync with the legacy image layout");
 
 void plc_fb_export(uint8_t out[PLC_FB_FLASH_SIZE])
 {
     uint8_t *p = out;
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_TIMERS; i++) {
         put_u16(p, s_timer[i].mode);
         put_u32(p + 2U, s_timer[i].pt_ms);
         put_u16(p + 6U, s_timer[i].rule_ref);
         p += IMG_TIMER_SIZE;
     }
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_COUNTERS; i++) {
         put_u16(p, s_counter[i].mode);
         put_u32(p + 2U, (uint32_t)s_counter[i].preset);
         put_u16(p + 6U, s_counter[i].cv_tag);
@@ -358,18 +388,18 @@ void plc_fb_export(uint8_t out[PLC_FB_FLASH_SIZE])
  * 112-byte image, no Timer rule_ref). */
 static bool import_image(const uint8_t *in, uint32_t timer_entry_size)
 {
-    timer_cfg_t   t[PLC_FB_BLOCK_COUNT];
-    counter_cfg_t c[PLC_FB_BLOCK_COUNT];
+    timer_cfg_t   t[PLC_FB_TIMERS];
+    counter_cfg_t c[PLC_FB_COUNTERS];
     const uint8_t *p = in;
 
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_TIMERS; i++) {
         t[i].mode     = get_u16(p);
         t[i].pt_ms    = get_u32(p + 2U);
         t[i].rule_ref = (timer_entry_size >= IMG_TIMER_SIZE) ? get_u16(p + 6U)
                                                              : (uint16_t)PLC_FB_RULE_REF_NONE;
         p += timer_entry_size;
     }
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_COUNTERS; i++) {
         c[i].mode   = get_u16(p);
         c[i].preset = (int32_t)get_u32(p + 2U);
         c[i].cv_tag = get_u16(p + 6U);
@@ -398,7 +428,7 @@ void plc_fb_scan(uint32_t now_ms)
         rule_count = MAX_RULES;
     }
 
-    for (uint16_t i = 0U; i < PLC_FB_BLOCK_COUNT; i++) {
+    for (uint16_t i = 0U; i < PLC_FB_TIMERS; i++) {
         const timer_cfg_t *t = &s_timer[i];
         uint16_t status = 0U;
         uint32_t et     = 0U;
