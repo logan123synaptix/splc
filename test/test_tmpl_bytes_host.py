@@ -28,7 +28,7 @@ int32_t tag_read(uint16_t i) { (void)i; return 7; }
 void tag_write(uint16_t i, int32_t v) { (void)i; (void)v; }
 plc_tagtype_t plc_tagtype_get(uint16_t i) { (void)i; return (plc_tagtype_t)0; }
 bool plc_rtc_get_epoch(uint32_t *e) { *e = 7; return true; }
-static char sent[2048] = "(khong gui)";
+static char sent[4096] = "(khong gui)";
 static int pub(const char *t, const char *p, size_t n, uint8_t q, bool r, void *c)
 { (void)t; (void)q; (void)r; (void)c; if (n >= sizeof sent) n = sizeof sent - 1; memcpy(sent, p, n); sent[n] = 0; return 0; }
 static int req(const splc_http_request_t *r, void *c)
@@ -108,11 +108,14 @@ with tempfile.TemporaryDirectory() as tmp:
     os.makedirs(os.path.join(tmp, "boards"), exist_ok=True)
     put("boards/splc_profile_nogap.h", prof.replace("#ifndef SPLC_RSV_RULE\n#define SPLC_RSV_RULE             0x300\n#endif\n", "").split("#define SPLC_RSV_COUNTER")[0] + "#endif\n")
     NOGAP = ["-DSPLC_CFG_CHAIN_START=0x0B00"]
-    for T, extra in ((256, []), (512, []), (768, []), (1024, NOGAP), (2048, NOGAP)):
-        tag = f"TMPL_BYTES={T}" + (" (RSV=0)" if extra else "")
+    # (TMPL_BYTES, extra defs, HTTP_BODY_MAX: None = default 512). Bodies sized to TMPL_BYTES, and a smaller one, prove the
+    # HTTP render buffer is its own parameter: a full template is posted when it fits, refused (ERR 4) when it does not.
+    for T, extra, body_max in ((256, [], None), (512, [], None), (768, [], None), (1024, NOGAP, None), (1024, NOGAP, 1024),
+                               (1024, NOGAP, 768), (2048, NOGAP, None), (2048, NOGAP, 2048)):
+        tag = f"TMPL_BYTES={T}" + (" (RSV=0)" if extra else "") + (f" HTTP_BODY_MAX={body_max}" if body_max else "")
         prof_h = "splc_profile_nogap.h" if extra else "splc_profile_wifi_io.h"
         defs = [f'-DSPLC_BOARD_PROFILE_H="boards/{prof_h}"', f"-DSPLC_CFG_TMPL_BYTES={T}", *extra,
-                f"-DSPLC_MQTT_PAYLOAD_MAX={min(T + 1, 512)}"]   # render buffer is its own parameter (128..512): worst case of a full template = T + NUL
+                f"-DSPLC_MQTT_PAYLOAD_MAX={min(T + 1, 512)}", *([f"-DSPLC_CFG_HTTP_BODY_MAX={body_max}"] if body_max else [])]   # render buffer is its own parameter (128..512): worst case of a full template = T + NUL
         r = subprocess.run(["gcc", "-std=gnu11", "-w", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                             "-I" + tmp, *["-I" + d for d in inc], *defs, *src, "-lm", "-o", os.path.join(tmp, "t")],
                            capture_output=True, text=True)
@@ -123,9 +126,9 @@ with tempfile.TemporaryDirectory() as tmp:
         for http in (0, 1):
             kind = "HTTP" if http else "MQTT"
             # The render buffers are separate parameters and cap the usable template: MQTT SPLC_MQTT_PAYLOAD_MAX is
-            # 128..512 (worst case + NUL, so at most 511 characters); HTTP SPLC_HTTP_BODY_MAX is the constant 512.
+            # 128..512 (worst case + NUL, so at most 511 characters); HTTP SPLC_CFG_HTTP_BODY_MAX (default 512, a parameter).
             # A template longer than the buffer allows must be refused (ERR 4), so the test fills the largest legal one.
-            n = min(T, 512) if http else min(T, 511)
+            n = min(T, body_max or 512) if http else min(T, 511)
             body = "1" * n
             rc, out, err = run(http, mk_tmpl(n))
             check(f"{tag} {kind}: thoát sạch (ASan/UBSan)", (rc, err), (0, ""))

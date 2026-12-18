@@ -39,7 +39,7 @@ static bool get_str(const uint16_t *r, unsigned bytes, char *out)
     return false;
 }
 
-/* The template fills all 256 registers when it is 512 characters long: no NUL is needed. */
+/* The template fills all TMPL_BYTES / 2 registers (default 256) when it is TMPL_BYTES characters long (default 512): no NUL is needed. */
 static char s_tmpl[SPLC_HTTP_TMPL_CHARS + 1U];   /* shared by the COMMIT check and render(): never both at once */
 
 static void get_tmpl(const uint16_t *r, char *out)
@@ -171,7 +171,7 @@ uint8_t plc_http_slot_check(const uint16_t *regs, const uint16_t *headers)
         }
     }
 
-    /* Worst-case body of this tag_count (0 = static webhook, {vals} is empty) must fit 512 bytes. */
+    /* Worst-case body of this tag_count (0 = static webhook, {vals} is empty) must fit SPLC_HTTP_BODY_MAX (default 512). */
     get_tmpl(s->body_template, s_tmpl);
     const splc_mqtt_fmt_err_t e =
         splc_mqtt_fmt_check_template(s_tmpl, SPLC_HTTP_TMPL_CHARS, (uint8_t)s->tag_count, SPLC_HTTP_BODY_MAX + 1U);

@@ -151,7 +151,7 @@ extern "C" {
 #define SPLC_MQTT_COMMIT_ERR_TOPIC_EMPTY      1     /* an enabled publish/subscribe block has no topic */
 #define SPLC_MQTT_COMMIT_ERR_BROKER_INVALID   2     /* broker or Last Will refused */
 #define SPLC_MQTT_COMMIT_ERR_JSON_SYNTAX      3     /* publish template refused (bad token / syntax) */
-#define SPLC_MQTT_COMMIT_ERR_TOO_LONG         4     /* publish template worst case > 512 bytes */
+#define SPLC_MQTT_COMMIT_ERR_TOO_LONG         4     /* publish template worst case > render buffer (default 512 bytes) */
 #define SPLC_MQTT_COMMIT_ERR_RESERVED_NONZERO 5     /* a reserved subscribe register is not 0 (not in the App's list) */
 #define SPLC_MQTT_COMMIT_ERR_INVALID_FIELD    6     /* any other field out of range (not in the App's list) */
 #define SPLC_MQTT_COMMIT_ERR_FLASH            7     /* applied and running, but the Flash save failed (status stays SUCCESS) */

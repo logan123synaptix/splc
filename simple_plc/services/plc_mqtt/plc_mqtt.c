@@ -41,7 +41,7 @@ static const char *TAG = "PLC_MQTT";
 #define TB_ERR_TAG      SPLC_OFF_PUB_ERROR
 #define TB_DECIMALS     SPLC_OFF_PUB_DECIMALS
 #define TB_TOPIC        SPLC_OFF_PUB_TOPIC
-#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* 64; 256 registers = 512 chars */
+#define TB_TEMPLATE     SPLC_MQTT_PUB_HEADER_REGS     /* default 64; template = TMPL_BYTES / 2 registers (default 256 = 512 chars) */
 
 #define TB_TOPIC_CHARS  SPLC_MQTT_MAX_TOPIC_CHARS
 #define TB_TMPL_CHARS   SPLC_MQTT_MAX_TEMPLATE_CHARS
@@ -811,8 +811,8 @@ void plc_mqtt_clear_all(void)
 
 /* ------------------------------------------------------------------ Flash image (step E.3) */
 
-#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* 64 per block */
-#define IMG_TMPL_REGS    (BLOCK_REGS - SPLC_MQTT_PUB_HEADER_REGS)  /* 256 per block */
+#define IMG_HDR_REGS     SPLC_MQTT_PUB_HEADER_REGS                 /* default 64 per block */
+#define IMG_TMPL_REGS    (BLOCK_REGS - SPLC_MQTT_PUB_HEADER_REGS)  /* TMPL_BYTES / 2 per block (default 256) */
 #define IMG_BROKER_REGS  PLC_MQTT_BROKER_REGS     /* 96: 84 config + 12 reserved zero */
 _Static_assert(BLOCKS * IMG_HDR_REGS * 2U == PLC_MQTT_FLASH_SIZE,
                "PLC_MQTT_FLASH_SIZE must equal the slot headers");

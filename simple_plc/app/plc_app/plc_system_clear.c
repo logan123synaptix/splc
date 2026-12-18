@@ -65,7 +65,7 @@ static int32_t         s_retain_backup[MAX_TAGS];
 static uint8_t         s_fb_backup[PLC_FB_FLASH_SIZE];
 #if SPLC_MQTT_ENABLE
 static uint8_t         s_mqtt_backup[PLC_MQTT_FLASH_SIZE];            /* the 16 Outbound slot headers (2 KB) */
-static uint8_t         s_mqtt_tmpl_backup[PLC_MQTT_TMPL_FLASH_SIZE];  /* the 16 slot payloads (8 KB): cleared with the rules too */
+static uint8_t         s_mqtt_tmpl_backup[PLC_MQTT_TMPL_FLASH_SIZE];  /* the slot payloads (SLOTS x TMPL_BYTES, default 8 KB): cleared with the rules too */
 static uint8_t         s_broker_backup[PLC_MQTT_BROKER_FLASH_SIZE];   /* holds the broker password: cleared right after use */
 static uint8_t         s_will_backup[PLC_MQTT_WILL_FLASH_SIZE];       /* the Last Will: cleared with the rest of the MQTT config */
 static uint8_t         s_headers_backup[PLC_MQTT_HEADERS_FLASH_SIZE];  /* HTTP Custom Headers (may hold tokens) */

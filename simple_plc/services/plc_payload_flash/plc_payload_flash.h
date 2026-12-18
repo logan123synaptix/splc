@@ -4,14 +4,14 @@
 /*
  * plc_payload_flash.h - Layer 3 (PLC Application Services)
  *
- * The Payload sector, flash layout v2.2: 16 outbound slots (MQTT publish or HTTP) x 512 B = 8192 B,
+ * The Payload sector, flash layout v2.2: the outbound slots (MQTT publish or HTTP) x TMPL_BYTES (default 16 x 512 B = 8192 B),
  * registers +64..+319 of each slot. Raw data: NO header. Its generation number (payload_seq) and its
  * CRC-32/ISO-HDLC (payload_crc32) live in the Outbound section of the Config record.
  *
  * Order of a Deploy: Payload (only if it changed), Rule, Config. A power cut anywhere before Config is
  * written leaves a Payload whose CRC-32 does not match the old Config: load() says MISSING and the
  * caller keeps every outbound slot disabled until the next Deploy (no backup copy).
- * payload_seq = 0 means "all 8192 bytes are zero": nothing is read or written.
+ * payload_seq = 0 means "the whole image is zero" (default 8192 bytes): nothing is read or written.
  */
 
 #include <stdint.h>

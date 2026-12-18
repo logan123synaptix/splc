@@ -19,7 +19,7 @@ enum {
     SPLC_HTTP_URL_MAX_CHARS = SPLC_CFG_HTTP_URL_CHARS,                       /* default 87 */
     SPLC_HTTP_TMPL_REGS     = SPLC_CFG_TMPL_BYTES / 2,   /* after the header: TMPL_BYTES characters (default 256 regs, +64..+319), NOT NUL-terminated when full */
     SPLC_HTTP_TMPL_CHARS    = SPLC_CFG_TMPL_BYTES,
-    SPLC_HTTP_BODY_MAX      = 512,
+    SPLC_HTTP_BODY_MAX      = SPLC_CFG_HTTP_BODY_MAX,   /* render buffer characters, default 512 */
     SPLC_HTTP_MAX_TAGS      = SPLC_CFG_PUB_TAGS,
     SPLC_HTTP_HEADERS_REGS  = SPLC_STRIDE_HEADERS,   /* per slot: HDR_CHARS characters + NUL (default 48) */
     SPLC_HTTP_HEADERS_CHARS = SPLC_CFG_HDR_CHARS     /* default 95 */
