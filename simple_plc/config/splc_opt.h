@@ -594,7 +594,7 @@
 
 /* Size of the payload buffer in bytes (including the NUL). */
 #ifndef SPLC_MQTT_PAYLOAD_MAX
-#define SPLC_MQTT_PAYLOAD_MAX            256
+#define SPLC_MQTT_PAYLOAD_MAX            512
 #endif
 
 /* Wait before retrying after the host publish function returned < 0 (ms). */
