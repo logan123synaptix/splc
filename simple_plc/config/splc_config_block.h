@@ -297,7 +297,7 @@ _Static_assert(SPLC_CHAIN_END <= 0xA000, "chuoi vuot 0xA000");
 _Static_assert(SPLC_CFG_TMPL_BYTES > 0 && SPLC_CFG_TMPL_BYTES % 256 == 0,
                "TMPL_BYTES must be a multiple of 256");
 _Static_assert(8 + 32 * SPLC_CFG_RULES + 8 * (SPLC_CFG_TIMER_BLOCKS + SPLC_CFG_COUNTER_BLOCKS)
-               + (SPLC_CFG_PULSE_ENABLE ? 260 : 0) <= 8192,
+               + (SPLC_CFG_PULSE_ENABLE ? 4 + 32 * SPLC_CFG_PULSE_BLOCKS : 0) <= 8192,
                "ban ghi Rule vuot sector");
 _Static_assert(SPLC_CFG_PUB_SLOTS + 2 < 32, "mat na nhap MQTT thieu bit");
 _Static_assert(SPLC_CFG_BROKER_HOST_CHARS >= 1 && SPLC_CFG_BROKER_CRED_CHARS >= 1

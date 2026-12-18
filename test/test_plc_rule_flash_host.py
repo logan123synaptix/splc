@@ -39,7 +39,7 @@ void plc_fb_export(uint8_t *); bool plc_fb_import(const uint8_t *); bool plc_fb_
 void plc_mqtt_tmpl_export(uint8_t *);\n""",
     "plc_pulse.h": """#include <stdint.h>
 #include <stdbool.h>
-#define PLC_PULSE_FLASH_SIZE 256U
+#define PLC_PULSE_FLASH_SIZE @PULSE_FLASH@U
 void plc_pulse_export(uint8_t *); bool plc_pulse_import(const uint8_t *); bool plc_pulse_is_default(void);\n""",
     "plc_retain.h": """#include <stdbool.h>
 void retain_flash_op_begin(void); void retain_flash_op_end(void);
@@ -136,7 +136,7 @@ static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint3
 
 int main(void) {
     printf("[1] sizes\n");
-    CHECK("Rule record max = 8 + 100x32 + 128 + 260", SPLC_RULE_FLASH_RECORD_MAX_SIZE == 3596);
+    CHECK("Rule record max = 8 + 100x32 + 128 + 4 + PULSE image", SPLC_RULE_FLASH_RECORD_MAX_SIZE == 8 + 100 * 32 + 128 + 4 + PLC_PULSE_FLASH_SIZE);
     CHECK("count mask 0x3FFF", SPLC_RULE_FLASH_COUNT_MASK == 0x3FFF);
     CHECK("record fits the Rule region", SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE);
 
@@ -162,8 +162,8 @@ int main(void) {
     reset(); set_rules(1); pulse_default = 0; cfg_flash_deploy = 0;
     CHECK("save ok", plc_rule_flash_save());
     CHECK("field (0,1) = FB V2 + EXT", be16(flash + 4) == (0x4000 | 1));
-    CHECK("EXT header bit 0, 256 B segment, record 8+32+128+4+256", be16(flash + 8 + 32 + 128) == 1 && flash[8 + 32 + 128 + 4] == 0xC3 && flash[8 + 32 + 128 + 4 + 255] == 0xC3 && flash[8 + 32 + 128 + 260] == 0xFF);
-    CHECK("crc16", be16(flash + 6) == crc16(flash, 8 + 32 + 128 + 260, 1));
+    CHECK("EXT header bit 0, PULSE segment, record 8+32+128+4+PULSE", be16(flash + 8 + 32 + 128) == 1 && flash[8 + 32 + 128 + 4] == 0xC3 && flash[8 + 32 + 128 + 4 + PLC_PULSE_FLASH_SIZE - 1] == 0xC3 && flash[8 + 32 + 128 + 4 + PLC_PULSE_FLASH_SIZE] == 0xFF);
+    CHECK("crc16", be16(flash + 6) == crc16(flash, 8 + 32 + 128 + 4 + PLC_PULSE_FLASH_SIZE, 1));
     pulse_default = 1;
 
     printf("[5] seq_num = 1 + max(Rule seq, Config deploy_id)\n");
@@ -222,34 +222,36 @@ int main(void) {
 inc = [os.path.join(ROOT, p) for p in ("splc_config", "simple_plc/app", "simple_plc/config",
        "simple_plc/platforms/stm32/stm32h5/flash_define", "simple_plc/docs/firmware",
        "simple_plc/services/plc_rule_flash", "simple_plc/services/plc_config_flash", "simple_plc/services/plc_payload_flash")]
-# (TMPL_BYTES, Pub/HTTP slots, value of PLC_MQTT_TMPL_FLASH_SIZE the fake MQTT module reports).
+# (TMPL_BYTES, Pub/HTTP slots, value of PLC_MQTT_TMPL_FLASH_SIZE the fake MQTT module reports, PULSE blocks).
+# The fake PULSE module reports 32 x blocks, computed here: plc_rule_flash.c asserts SPLC_RULE_FLASH_EXT_PULSE_SIZE against it.
 # The size is computed here, independently of the library, so plc_rule_flash.c's own
 # _Static_assert (PLC_PAYLOAD_FLASH_IMAGE_SIZE == PLC_MQTT_TMPL_FLASH_SIZE) is a real cross-check.
-CASES = [(512, 16, 8192), (256, 16, 4096), (1024, 16, 16384), (2048, 16, 32768), (512, 20, 10240)]
+CASES = [(512, 16, 8192, 8), (256, 16, 4096, 8), (1024, 16, 16384, 8), (2048, 16, 32768, 8), (512, 20, 10240, 8),
+         (512, 16, 8192, 4), (512, 16, 8192, 1)]
 if os.environ.get("RF_MUTANT_FIXED_8192"):          # mutation: the fake module keeps reporting 8192
-    CASES = [(t, n, 8192) for t, n, _ in CASES]
+    CASES = [(t, n, 8192, p) for t, n, _, p in CASES]
 
-def run_case(T, slots, tmpl_flash):
+def run_case(T, slots, tmpl_flash, pulse=8):
     with tempfile.TemporaryDirectory() as tmp:
         for n, t in STUBS.items():
-            open(os.path.join(tmp, n), "w").write("#pragma once\n" + t.replace("@TMPL_FLASH@", str(tmpl_flash)))
+            open(os.path.join(tmp, n), "w").write("#pragma once\n" + t.replace("@TMPL_FLASH@", str(tmpl_flash)).replace("@PULSE_FLASH@", str(32 * pulse)))
         open(os.path.join(tmp, "main.c"), "w").write(MAIN)
         exe = os.path.join(tmp, "t.exe")
         cmd = ["gcc", "-std=gnu11", "-Wall", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-I" + tmp] + ["-I" + d for d in inc]
-        cmd += ["-DSPLC_MQTT_ENABLE=1", "-DSPLC_PULSE_ENABLE=1", "-DSPLC_CFG_TMPL_BYTES=%d" % T, "-DSPLC_CFG_PUB_SLOTS=%d" % slots]
+        cmd += ["-DSPLC_MQTT_ENABLE=1", "-DSPLC_PULSE_ENABLE=1", "-DSPLC_CFG_TMPL_BYTES=%d" % T, "-DSPLC_CFG_PUB_SLOTS=%d" % slots, "-DSPLC_CFG_PULSE_BLOCKS=%d" % pulse]
         cmd += [os.path.join(tmp, "main.c"), os.path.join(LIB, "services", "plc_rule_flash", "plc_rule_flash.c"), "-o", exe]
         if subprocess.run(cmd).returncode:
-            print("BUILD FAIL TMPL_BYTES=%d SLOTS=%d" % (T, slots))
+            print("BUILD FAIL TMPL_BYTES=%d SLOTS=%d PULSE=%d" % (T, slots, pulse))
             return 2
         r = subprocess.run([exe], capture_output=True, text=True)
         last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "(no output)"
         if r.returncode and "TOTAL FAIL" not in last:
             last = "CRASH: " + (r.stderr.strip().splitlines() or ["?"])[0][:120]   # sanitizer abort
-        print("== TMPL_BYTES=%d SLOTS=%d image=%d: %s" % (T, slots, tmpl_flash, last))
+        print("== TMPL_BYTES=%d SLOTS=%d image=%d PULSE=%d: %s" % (T, slots, tmpl_flash, pulse, last))
         return r.returncode
 
 rc = 0
-for T, slots, size in CASES:
-    rc |= run_case(T, slots, size)
+for T, slots, size, pulse in CASES:
+    rc |= run_case(T, slots, size, pulse)
 print("KẾT QUẢ:", "OK" if rc == 0 else "LỖI")
 sys.exit(1 if rc else 0)

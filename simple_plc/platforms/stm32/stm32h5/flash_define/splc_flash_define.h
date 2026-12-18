@@ -358,7 +358,7 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
  *
  * EXT section = header SPLC_RULE_FLASH_EXT_HDR_SIZE (4 B, big-endian: 16 extension flag bits, then 16
  * reserved bits written as 0) followed by the segments whose flag is set, in bit order:
- *     bit 0  PULSE        SPLC_RULE_FLASH_EXT_PULSE_SIZE  256 B  (8 blocks x 32 B, plc_pulse.h)
+ *     bit 0  PULSE        SPLC_RULE_FLASH_EXT_PULSE_SIZE  default 256 B  (PULSE_BLOCKS x 32 B, default 8; plc_pulse.h)
  * (bits 1 and 2 were the MQTT publish 4..7 and subscribe 2..7 segments of the old map: gone with MQTT
  * map v2, which has 8 + 8 blocks in the MQTT and Subscribe sections; a record that sets them is rejected.)
  * All of it is covered by the same crc16 as the rest of the record. */
@@ -367,7 +367,7 @@ _Static_assert(SPLC_RETAIN_PAGE_SIZE * SPLC_RETAIN_PAGES_PER_SECTOR <= SPLC_FLAS
 #define SPLC_RULE_FLASH_EXT_HDR_SIZE      4U      /* 16 extension flag bits + 16 reserved bits */
 #define SPLC_RULE_FLASH_EXT_BIT_PULSE     0x0001U /* header flag bit 0: PULSE segment present */
 #define SPLC_RULE_FLASH_EXT_KNOWN_BITS    (SPLC_RULE_FLASH_EXT_BIT_PULSE)
-#define SPLC_RULE_FLASH_EXT_PULSE_SIZE    256U    /* 8 x 32 B; cross-checked against PLC_PULSE_FLASH_SIZE in plc_rule_flash.c */
+#define SPLC_RULE_FLASH_EXT_PULSE_SIZE    SPLC_FSZ_PULSE  /* PULSE_BLOCKS x 32 B (default 256); cross-checked against PLC_PULSE_FLASH_SIZE in plc_rule_flash.c */
 
 /* Worst-case bytes of the EXT section for THIS build: the header plus every segment whose feature is
  * compiled in (0 when none is: then the build has no EXT section at all). The section itself is optional

@@ -5,7 +5,7 @@
  * plc_pulse.h - Layer 3 (PLC Application Services)
  *
  * PULSE_OUT (SPLC-SPEC-DIRECT-WRITE-003 / PULSE-003): STORAGE ONLY, phase 2.
- * This module HOLDS the configuration of up to 8 PULSE blocks and gives it back
+ * This module HOLDS the configuration of PLC_PULSE_BLOCKS PULSE blocks (default 8) and gives it back
  * (FC03), stages it (FC16 -> draft -> COMMIT), keeps it in the Flash Rule Table
  * record and hands it to the host through plc_pulse_get(). It does NOT drive any
  * output: no GPIO, no PWM, no PTO, no addressable-bus code lives here. The PULSE
@@ -54,7 +54,7 @@
  * this module does not understand yet): mode 0..3, target_pin 0..7, trigger_mode 0..1,
  * reserved Reg 15 = 0, and for the Bus mode 1 <= channel_count <= 256.
  *
- * Flash: PLC_PULSE_FLASH_SIZE bytes = the 128 RUNNING registers, big-endian, as a section
+ * Flash: PLC_PULSE_FLASH_SIZE bytes = the RUNNING registers (default 128), big-endian, as a section
  * of the optional extension part of the Rule Table record (bit 0 of the extension flags,
  * see plc_rule_flash.c). The section is left out of the record while every block is empty.
  *
@@ -67,6 +67,7 @@
 #include <stdint.h>
 
 #include "splc_opt.h"
+#include "splc_config_block.h"
 
 #if SPLC_PULSE_ENABLE
 
@@ -75,11 +76,11 @@ extern "C" {
 #endif
 
 #define PLC_PULSE_BASE          0x1200U
-#define PLC_PULSE_BLOCKS        8U
+#define PLC_PULSE_BLOCKS        ((unsigned)SPLC_CFG_PULSE_BLOCKS)           /* default 8 */
 #define PLC_PULSE_BLOCK_REGS    16U
-#define PLC_PULSE_REGS          (PLC_PULSE_BLOCKS * PLC_PULSE_BLOCK_REGS)   /* 128: 0x1200..0x127F */
+#define PLC_PULSE_REGS          (PLC_PULSE_BLOCKS * PLC_PULSE_BLOCK_REGS)   /* default 128: 0x1200..0x127F */
 #define PLC_PULSE_WINDOW_REGS   256U     /* the documented window 0x1200..0x12FF */
-#define PLC_PULSE_FLASH_SIZE    (PLC_PULSE_REGS * 2U)                        /* 256 */
+#define PLC_PULSE_FLASH_SIZE    (PLC_PULSE_REGS * 2U)                        /* default 256 */
 
 #define PLC_PULSE_TAG_UNMAPPED  0xFFFFU
 
@@ -133,7 +134,7 @@ bool plc_pulse_validate_draft(void);   /* true also when nothing was written */
 void plc_pulse_commit_draft(void);     /* call only after validate returned true */
 void plc_pulse_discard_draft(void);
 
-/* Flash image: PLC_PULSE_FLASH_SIZE bytes = the 128 RUNNING registers, big-endian. */
+/* Flash image: PLC_PULSE_FLASH_SIZE bytes = the RUNNING registers (default 128), big-endian. */
 void plc_pulse_export(uint8_t *out);
 
 /* Load an image written by plc_pulse_export(): the whole image is checked with the COMMIT

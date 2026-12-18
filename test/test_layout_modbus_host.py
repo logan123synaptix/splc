@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("không khai profile: không có bảng, không có bit 18",
           bool(res) and res[0] == [0, 0, 0, 0, 0] and res[1] == [2] and res[2][1] & 4 == 0)
 
-    r = build(d, extra=["#define SPLC_CFG_PULSE_BLOCKS 9"])
+    r = build(d, extra=["#define SPLC_CFG_PUB_SLOTS 8"])
     check("profile đổi tham số chưa hỗ trợ: không dịch được", r.returncode != 0 and "M1: firmware chua doi" in r.stderr)
 
     # Read-dispatch table (D2): the MB_READ / MB_WRITE / port-table windows follow the parameters. A gap reads

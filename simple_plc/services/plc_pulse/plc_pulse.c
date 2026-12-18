@@ -15,6 +15,8 @@ static const char *TAG = "PLC_PULSE";
 #define REGS     PLC_PULSE_BLOCK_REGS
 
 _Static_assert(PLC_PULSE_BLOCKS <= 8U, "s_draft_mask is 8 bits: one bit per block");
+_Static_assert(PLC_PULSE_BLOCKS >= 1U, "at least one PULSE block");
+_Static_assert(SPLC_STRIDE_PULSE == PLC_PULSE_BLOCK_REGS, "PULSE stride in the layout table differs from the block size");
 _Static_assert(PLC_PULSE_BLOCK_REGS == 16U, "a PULSE block is 16 registers = 32 bytes");
 _Static_assert(PLC_PULSE_FLASH_SIZE == PLC_PULSE_BLOCKS * PLC_PULSE_BLOCK_REGS * 2U,
                "PULSE Flash image = 2 bytes per register");

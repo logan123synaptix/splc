@@ -50,3 +50,9 @@ def fb(T, C, rsv_timer=0, align=0x40):
     off = -(-(span + rsv_timer) // align) * align
     return {"span": span, "counter_off": off, "regs": off + C * 8,
             "flash": 8 * (T + C), "flash_v1": 6 * T + 8 * C}
+
+
+def pulse(P, window=256):
+    """PULSE: P blocks of 16 registers at 0x1200; the documented window stays 256 registers (blocks <= 8 fit
+    in the lower half, the rest reads 0 / refuses writes). Flash: 32 B per block; Rule record EXT = 4 B + that."""
+    return {"regs": P * 16, "window": window, "flash": 32 * P, "ext": 4 + 32 * P}

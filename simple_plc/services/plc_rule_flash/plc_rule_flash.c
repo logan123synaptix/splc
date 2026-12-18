@@ -60,8 +60,8 @@ _Static_assert(SPLC_RULE_FLASH_EXT_PULSE_SIZE == PLC_PULSE_FLASH_SIZE,
 _Static_assert(SPLC_RULE_FLASH_EXT_FLAG_VALUE == SPLC_RULE_FLASH_FB_V2_FLAG &&
                SPLC_RULE_FLASH_EXT_FLAG_MASK == (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG),
                "the EXT announcement must be (FB flag, FB V2 flag) = (0, 1)");
-_Static_assert((SPLC_RULE_FLASH_EXT_HDR_SIZE + SPLC_RULE_FLASH_EXT_PULSE_SIZE) == 260U,
-               "EXT worst case is 4 + 256 = 260 bytes");
+_Static_assert((SPLC_RULE_FLASH_EXT_HDR_SIZE + SPLC_RULE_FLASH_EXT_PULSE_SIZE) == 4U + 32U * (unsigned)SPLC_CFG_PULSE_BLOCKS,
+               "EXT worst case is 4 + 32 x PULSE_BLOCKS bytes (default 260)");
 #define RULE_FLASH_FLAGS_OWNED (SPLC_RULE_FLASH_FB_FLAG | SPLC_RULE_FLASH_FB_V2_FLAG)
 _Static_assert((uint32_t)MAX_RULES <= (uint32_t)SPLC_RULE_FLASH_COUNT_MASK,
                "MAX_RULES does not fit in the rule_count bits left after the flags");
