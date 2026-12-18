@@ -1581,9 +1581,9 @@ static const modbus_block_t s_blocks[] = {
     { PLC_MQTT_SUB_BASE, (uint16_t)(PLC_MQTT_SUB_BASE + PLC_MQTT_SUB_REGS - 1U), true, plc_mqtt_sub_read,           NULL },   /* subscribe blocks 0..7, 8 x 128; RUNNING blocks; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #endif
 #if SPLC_MBM_ENABLE
-        { 0x1000, 0x10FF, true,  plc_mbm_read,                NULL },   /* FC16 writes handled in cb_write_multiple_registers (go to the draft) */
+    { PLC_MBM_BASE, (uint16_t)(PLC_MBM_BASE + PLC_MBM_REGS - 1U), true, plc_mbm_read, NULL },   /* MB_READ, default 0x1000..0x10FF; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #if SPLC_MBW_ENABLE
-    { 0x1100, 0x11FF, true,  plc_mbw_read,                NULL },   /* MB_WRITE; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
+    { PLC_MBW_BASE, (uint16_t)(PLC_MBW_BASE + PLC_MBW_REGS - 1U), true, plc_mbw_read, NULL },   /* MB_WRITE, default 0x1100..0x11FF; FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #endif
     { PLC_MBM_PORT_BASE, (uint16_t)(PLC_MBM_PORT_BASE + PLC_MBM_PORT_TABLE_REGS - 1U), true, plc_mbm_ports_read, NULL },   /* RS-485 port table (MBM-003), default 0x1400..0x143F; FC16 writes handled in cb_write_multiple_registers */
 #endif
@@ -1836,7 +1836,7 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
     /*
      * MB_READ blocks (plc_mbm.h): writes go to the draft and are checked at
      * COMMIT, so a write inside the area always ACKs; only a request that runs
-     * past 0x10FF is rejected (0x02).
+     * past the end of the MB_READ window (default 0x10FF) is rejected (0x02).
      */
     if (address >= PLC_MBM_BASE && address < PLC_MBM_BASE + PLC_MBM_REGS) {
         return (plc_mbm_write((uint16_t)(address - PLC_MBM_BASE), quantity, registers)
@@ -1844,7 +1844,7 @@ static nmbs_error cb_write_multiple_registers(uint16_t address, uint16_t quantit
     }
 #if SPLC_MBW_ENABLE
     /* MB_WRITE blocks (plc_mbw.h): same draft / COMMIT path; only a request that runs
-     * past 0x11FF is rejected (0x02). */
+     * past the end of the MB_WRITE window (default 0x11FF) is rejected (0x02). */
     if (address >= PLC_MBW_BASE && address < PLC_MBW_BASE + PLC_MBW_REGS) {
         return (plc_mbw_write((uint16_t)(address - PLC_MBW_BASE), quantity, registers)
                 == PLC_MBW_WRITE_OK) ? NMBS_ERROR_NONE : NMBS_EXCEPTION_ILLEGAL_DATA_ADDRESS;

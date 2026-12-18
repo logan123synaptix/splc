@@ -17,7 +17,7 @@ def check(name, ok):
     fails += not ok
     print("PASS" if ok else "FAIL", name)
 
-def build(d, off=(), profile=True, extra=()):
+def build(d, off=(), profile=True, extra=(), srcs=()):
     lines = ["#define SPLC_PLATFORM SPLC_PLATFORM_STM32H5", "#define SPLC_BOARD SPLC_BOARD_WIFI_IO",
              "#define SPLC_MODBUS_MAX_TRANSPORTS 2", "#define SPLC_LOG_LEVEL 0",
              "#define SPLC_LOG_COMPILE_FILTER 1"]
@@ -26,7 +26,7 @@ def build(d, off=(), profile=True, extra=()):
     lines += list(extra)
     (d / "splcopts.h").write_text("\n".join(lines) + "\n")
     # ký hiệu của module khác không được gọi trong bài này: cho phép bỏ trống
-    return subprocess.run(["gcc", "-std=gnu11", "-w", "-no-pie", f"-I{d}", *INC, str(ROOT / "test/layout_modbus_host.c"),
+    return subprocess.run(["gcc", "-std=gnu11", "-w", "-no-pie", f"-I{d}", *INC, str(ROOT / "test/layout_modbus_host.c"), *map(str, srcs),
                            "-Wl,--unresolved-symbols=ignore-all", "-o", str(d / "t")], capture_output=True, text=True)
 
 def run(d, cmds):
@@ -79,6 +79,24 @@ with tempfile.TemporaryDirectory() as tmp:
 
     r = build(d, extra=["#define SPLC_CFG_TIMER_BLOCKS 9"])
     check("profile đổi tham số chưa hỗ trợ: không dịch được", r.returncode != 0 and "M1: firmware chua doi" in r.stderr)
+
+    # Read-dispatch table (D2): the MB_READ / MB_WRITE / port-table windows follow the parameters. A gap reads
+    # as 0 by design, so the table itself is dumped and compared with the independent formula, and no two
+    # windows may overlap. 3 blocks x 64 regs: windows shrink, every later base stays put (round up to 0x100).
+    def windows(extra):
+        r = build(d, extra=extra, srcs=[LIB / "services/plc_mbm/plc_mbm.c", LIB / "services/plc_mbw/plc_mbw.c"])
+        if r.returncode:
+            sys.exit(r.stderr[:2000])
+        w = [(a, b) for a, b, cb in run(d, ["blk 0 0"]) if cb]
+        ws = sorted(w)
+        return w, all(ws[i][1] < ws[i + 1][0] for i in range(len(ws) - 1))
+    for label, rb, wb, ports in (("mặc định", 4, 4, 4), ("MB 3+3 khối", 3, 3, 4), ("MB 2+3 khối, 8 bản ghi cổng", 2, 3, 8)):
+        w, ordered = windows([f"#define SPLC_CFG_MB_READ_BLOCKS {rb}", f"#define SPLC_CFG_MB_WRITE_BLOCKS {wb}",
+                              f"#define SPLC_CFG_PORTS {ports}"])
+        mbw_base = (0x1000 + rb * 64 + 0xFF) // 0x100 * 0x100   # independent formula (stride 64 with 4 pins)
+        want = [(0x1000, 0x1000 + rb * 64 - 1), (mbw_base, mbw_base + wb * 64 - 1), (0x1400, 0x1400 + ports * 16 - 1)]
+        check(f"{label}: cửa sổ MB_READ, MB_WRITE, bảng cổng đúng công thức", all(x in w for x in want))
+        check(f"{label}: các cửa sổ đọc không chồng lấn", ordered)
 
 print("KẾT QUẢ:", "OK" if not fails else f"{fails} FAIL")
 sys.exit(1 if fails else 0)
