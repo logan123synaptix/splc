@@ -3,6 +3,8 @@
 So với test/vectors/splc_layout_vectors.json (profile wifi_io, chỉ dùng làm dữ liệu mẫu).
   python3 test/test_layout_modbus_host.py"""
 import json, pathlib, subprocess, sys, tempfile, zlib
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import layout_formulas as LF
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIB = ROOT / "simple_plc"
@@ -119,6 +121,37 @@ with tempfile.TemporaryDirectory() as tmp:
     check("cửa sổ PULSE 512: đè khối kế, không dịch được", r.returncode != 0 and "PULSE window overlaps the next block" in r.stderr)
     r = build(d, off=("PULSE",), extra=["#define SPLC_CFG_PULSE_WINDOW_REGS 512"])
     check("PULSE tắt: không kiểm cửa sổ PULSE", r.returncode == 0)
+
+    # Lượt (b): RULE and RULE_XFER rows follow SPLC_BASE_RULE / SPLC_BASE_RULE_XFER and the rule count.
+    # Independent formula: layout_formulas.rule(N). wifi-io (N = 100) and no profile stay V3:
+    # 0x0100..0x073F, control 0x9000..0x9005, staging 0x9010..0x964F.
+    for label, extra, n, profile, table in (
+            ("wifi-io mặc định (= V3)", [], 100, True, True),
+            ("không profile (= V3)", [], 100, False, False),
+            ("Rule 50, các khối sau giữ nguyên địa chỉ", ["#define MAX_RULES 50", "#define SPLC_CFG_RULES 50", "#define SPLC_RSV_RULE 0x600"], 50, True, True)):
+        r = build(d, extra=extra, profile=profile)
+        if r.returncode:
+            sys.exit(r.stderr[:2000])
+        f = LF.rule(n)
+        base, xfer = 0x0100, 0x9000
+        st = xfer + f["staging_off"]
+        last = st + f["staging_regs"] - 1
+        cmds = ["blk 0 0", f"w16 {st} 2 4660", f"r {st} 2", f"w16 {last} 1 7", f"w16 {last + 1} 1 7",
+                f"r {base + f['active_regs'] - 1} 1", f"r {base + f['active_regs']} 1"]
+        if table:
+            cmds += ["w6 2640 0", "r 2640 13"]
+        res = run(d, cmds)
+        nblk = len(run(d, ["blk 0 0"]))
+        rows = {(a, b) for a, b, cb in res[:nblk]}
+        t = res[nblk:]
+        want = {(base, base + f["active_regs"] - 1), (st, last)} | {(xfer + i, xfer + i) for i in range(6)}
+        check(f"{label}: hàng bảng đọc RULE, điều khiển RULE_XFER, Staging đúng công thức", want <= rows)
+        check(f"{label}: ghi 2 thanh ghi đầu Staging rồi đọc lại", t[0] == [0] and t[1] == [0, 4660, 4660])
+        check(f"{label}: thanh ghi cuối Staging ghi được, thanh ghi kế sau bị từ chối", t[2] == [0] and t[3][0] != 0)
+        check(f"{label}: thanh ghi cuối bảng Active đọc được, thanh ghi kế sau (ngoài cửa sổ) đọc ra 0", t[4] == [0, 0] and t[5] == [0, 0])
+        if table:
+            e = t[7]
+            check(f"{label}: bảng 0x0A40 mục RULE: base, count, stride", e[:3] == [0, 0, 1] and e[4:7] == [base, n, 16])
 
 print("KẾT QUẢ:", "OK" if not fails else f"{fails} FAIL")
 sys.exit(1 if fails else 0)

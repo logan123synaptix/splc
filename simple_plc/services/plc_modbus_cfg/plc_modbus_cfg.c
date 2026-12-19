@@ -306,6 +306,22 @@ static void read_rule_table_info(uint16_t offset, uint16_t quantity, uint16_t *r
     }
 }
 
+/* Base of the Active Rule Table and of the Rule Transfer area (control registers + Staging table).
+ * With a board profile both come from the address chain (SPLC_BASE_RULE, SPLC_BASE_RULE_XFER) and the Rule
+ * windows are 16 * MAX_RULES registers; without a profile the V3 map stays: 0x0100..0x073F, 0x9000.., 0x9010..0x964F.
+ * COMMIT_COMMAND / ACTIVE_RULE_VERSION (0xA000, 0xA001) are outside the chain and never move. */
+#ifdef SPLC_BOARD_PROFILE_H
+#define RULE_TBL_BASE   ((unsigned)SPLC_BASE_RULE)
+#define RULE_TBL_REGS   (16U * (unsigned)MAX_RULES)
+#define XFER_BASE       ((unsigned)SPLC_BASE_RULE_XFER)
+#else
+#define RULE_TBL_BASE   0x0100U
+#define RULE_TBL_REGS   1600U
+#define XFER_BASE       0x9000U
+#endif
+#define XFER_STAGING_BASE  (XFER_BASE + 0x10U)
+#define XFER_STAGING_REGS  RULE_TBL_REGS
+
 /* --- ACTIVE_RULE_TABLE (0x0100-0x073F, RO, 1600 max registers) ---------- *
  *
  * Address: ActiveRule[i] = 0x0100 + i * 16 (section 7's own formula) --
@@ -322,8 +338,8 @@ static void read_active_rule_table(uint16_t address, uint16_t quantity, uint16_t
 {
     for (uint16_t i = 0; i < quantity; i++) {
         uint16_t reg_addr   = address + i;
-        uint16_t rule_index = (reg_addr - 0x0100U) / 16U;
-        uint16_t field_off  = (reg_addr - 0x0100U) % 16U;
+        uint16_t rule_index = (reg_addr - RULE_TBL_BASE) / 16U;
+        uint16_t field_off  = (reg_addr - RULE_TBL_BASE) % 16U;
 
         if (rule_index >= MAX_RULES) {
             registers_out[i] = 0;
@@ -1022,8 +1038,8 @@ static void read_staging_rule_table(uint16_t address, uint16_t quantity, uint16_
 {
     for (uint16_t i = 0; i < quantity; i++) {
         uint16_t reg_addr   = address + i;
-        uint16_t rule_index = (reg_addr - 0x9010U) / 16U;
-        uint16_t field_off  = (reg_addr - 0x9010U) % 16U;
+        uint16_t rule_index = (reg_addr - XFER_STAGING_BASE) / 16U;
+        uint16_t field_off  = (reg_addr - XFER_STAGING_BASE) % 16U;
 
         if (rule_index >= MAX_RULES) {
             registers_out[i] = 0;
@@ -1067,8 +1083,8 @@ static void write_staging_rule_table(uint16_t address, uint16_t quantity, const 
 {
     for (uint16_t i = 0; i < quantity; i++) {
         uint16_t reg_addr   = address + i;
-        uint16_t rule_index = (reg_addr - 0x9010U) / 16U;
-        uint16_t field_off  = (reg_addr - 0x9010U) % 16U;
+        uint16_t rule_index = (reg_addr - XFER_STAGING_BASE) / 16U;
+        uint16_t field_off  = (reg_addr - XFER_STAGING_BASE) % 16U;
 
         if (rule_index >= MAX_RULES) {
             continue; /* Out-of-range write silently ignored, same as ACTIVE_RULE_TABLE's read side. */
@@ -1545,7 +1561,7 @@ static const modbus_block_t s_blocks[] = {
 #if SPLC_REAL_ENABLE
     { 0x0080, 0x00BF, true,  plc_tagtype_read,            NULL },   /* FC16 writes handled in cb_write_multiple_registers (go to the draft) */
 #endif
-    { 0x0100, 0x073F, false, read_active_rule_table,      NULL },
+    { (uint16_t)RULE_TBL_BASE, (uint16_t)(RULE_TBL_BASE + RULE_TBL_REGS - 1U), false, read_active_rule_table,      NULL },
     { 0x0800, 0x0809, true,  read_device_health,          NULL },
     { 0x0810, 0x0813, true,  plc_rtc_read,                NULL },   /* FC16 writes handled in cb_write_multiple_registers (needs distinct exceptions) */
 #if SPLC_SYSTAG_ENABLE
@@ -1597,13 +1613,13 @@ static const modbus_block_t s_blocks[] = {
     { PLC_ZIGBEE_BASE, (uint16_t)(PLC_ZIGBEE_BASE + PLC_ZIGBEE_REGS - 1U), true,  plc_zigbee_read,             NULL },   /* Zigbee port (ZIGBEE-006); RUNNING config; FC16/FC06 writes go to the draft in cb_write_multiple_registers */
 #endif
 
-    { 0x9000, 0x9000, true,  read_config_status,          NULL },
-    { 0x9001, 0x9001, true,  read_config_error_code,      NULL },
-    { 0x9002, 0x9002, true,  read_rule_count_staged,      write_rule_count_staged },
-    { 0x9003, 0x9003, true,  read_expected_crc16,         write_expected_crc16 },
-    { 0x9004, 0x9004, true,  read_active_rule_count,      NULL },
-    { 0x9005, 0x9005, true,  read_active_rule_crc16,      NULL },
-    { 0x9010, 0x964F, false, read_staging_rule_table,     write_staging_rule_table },
+    { (uint16_t)(XFER_BASE + 0U), (uint16_t)(XFER_BASE + 0U), true,  read_config_status, NULL },
+    { (uint16_t)(XFER_BASE + 1U), (uint16_t)(XFER_BASE + 1U), true,  read_config_error_code, NULL },
+    { (uint16_t)(XFER_BASE + 2U), (uint16_t)(XFER_BASE + 2U), true,  read_rule_count_staged, write_rule_count_staged },
+    { (uint16_t)(XFER_BASE + 3U), (uint16_t)(XFER_BASE + 3U), true,  read_expected_crc16, write_expected_crc16 },
+    { (uint16_t)(XFER_BASE + 4U), (uint16_t)(XFER_BASE + 4U), true,  read_active_rule_count, NULL },
+    { (uint16_t)(XFER_BASE + 5U), (uint16_t)(XFER_BASE + 5U), true,  read_active_rule_crc16, NULL },
+    { (uint16_t)XFER_STAGING_BASE, (uint16_t)(XFER_STAGING_BASE + XFER_STAGING_REGS - 1U), false, read_staging_rule_table,     write_staging_rule_table },
     { 0xA001, 0xA001, true,  read_active_rule_version,    NULL },
 };
 
@@ -1674,10 +1690,12 @@ _Static_assert(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U == 0x12FFU, "PULSE wi
 _Static_assert(SPLC_CFG_RULES == MAX_RULES, "so rule trong bang khac MAX_RULES");
 LT_NOW(SPLC_CFG_CHAIN_START, 0x0100);
 LT_NOW(SPLC_CFG_PUB_SLOTS, 16);
-_Static_assert(SPLC_BASE_RULE == 0x0100U, "dia chi RULE trong bang khac firmware");
+_Static_assert(SPLC_BASE_RULE == RULE_TBL_BASE, "dia chi RULE trong bang khac firmware");
+_Static_assert(SPLC_COUNT_RULE * SPLC_STRIDE_RULE == RULE_TBL_REGS, "cua so RULE trong bang khac firmware");
 _Static_assert(SPLC_BASE_TIMER == PLC_FB_ADDR_TIMER_BASE, "dia chi TIMER trong bang khac firmware");
 _Static_assert(SPLC_BASE_COUNTER == PLC_FB_ADDR_COUNTER_BASE, "dia chi COUNTER trong bang khac firmware");
-_Static_assert(SPLC_BASE_RULE_XFER == 0x9000U, "dia chi RULE_XFER trong bang khac firmware");
+_Static_assert(SPLC_BASE_RULE_XFER == XFER_BASE, "dia chi RULE_XFER trong bang khac firmware");
+_Static_assert(SPLC_STRIDE_RULE_XFER == 0x10U + XFER_STAGING_REGS, "cua so RULE_XFER trong bang khac firmware");
 #if SPLC_MBM_ENABLE
 _Static_assert(SPLC_BASE_MB_READ == PLC_MBM_BASE, "dia chi MB_READ trong bang khac firmware");
 _Static_assert(SPLC_BASE_PORT_TABLE == PLC_MBM_PORT_BASE, "dia chi PORT_TABLE trong bang khac firmware");

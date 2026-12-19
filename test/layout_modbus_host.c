@@ -6,6 +6,7 @@
 
 /* Stub cho đường đọc 0x0A08 (các module này không được dịch vào bài test). */
 SPLC_DeviceResourceInfo g_device_resource_info;
+SPLC_RuleRecord g_rule_table[MAX_RULES];   /* Active Rule Table read path (all zero) */
 uint32_t plc_http_capabilities(void)       { return 0; }
 #if SPLC_WIFI_ENABLE
 uint32_t plc_wifi_capabilities(void)       { return 0; }

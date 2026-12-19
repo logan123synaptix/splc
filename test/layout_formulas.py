@@ -56,3 +56,9 @@ def pulse(P, window=256):
     """PULSE: P blocks of 16 registers at 0x1200; the documented window stays 256 registers (blocks <= 8 fit
     in the lower half, the rest reads 0 / refuses writes). Flash: 32 B per block; Rule record EXT = 4 B + that."""
     return {"regs": P * 16, "window": window, "flash": 32 * P, "ext": 4 + 32 * P}
+
+
+def rule(N):
+    """RULE and RULE_XFER: 16 registers per rule. Active table = N * 16 registers; Rule Transfer = 0x10 control
+    registers (0x9000..0x900F on wifi-io) followed by the Staging table of N * 16 registers."""
+    return {"active_regs": 16 * N, "xfer_stride": 0x10 + 16 * N, "staging_off": 0x10, "staging_regs": 16 * N}
