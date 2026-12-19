@@ -62,3 +62,20 @@ def rule(N):
     """RULE and RULE_XFER: 16 registers per rule. Active table = N * 16 registers; Rule Transfer = 0x10 control
     registers (0x9000..0x900F on wifi-io) followed by the Staging table of N * 16 registers."""
     return {"active_regs": 16 * N, "xfer_stride": 0x10 + 16 * N, "staging_off": 0x10, "staging_regs": 16 * N}
+
+# Block order and ALIGN of the chain (SPLC_BLOCK_MAPPING). Kept here as plain data, independent of the C macros.
+CHAIN_ORDER = (("RULE", 0x100), ("TIMER", 0x100), ("COUNTER", 0x40), ("MB_READ", 0x100), ("MB_WRITE", 0x100),
+               ("PULSE", 0x100), ("WIFI", 0x100), ("PORT_TABLE", 0x100), ("ZIGBEE", 0x100), ("PUB_HTTP", 0x100),
+               ("SUB", 0x100), ("BROKER_CLUSTER", 0x100), ("HEADERS", 0x100), ("TCP_CLIENT", 0x100), ("RULE_XFER", 0x100))
+
+
+def chain(start, counts, strides, rsv=None):
+    """Address chain: BASE = round the previous end up to ALIGN, END = BASE + COUNT * STRIDE + RSV.
+    Returns {name: base}. `rsv` maps a block name to its reserve (default 0). The 0x0800..0x0AFF window
+    and 0xA000 are not handled here: a board without RSV simply declares a start after them (>= 0x0B00)."""
+    rsv, cur, out = rsv or {}, start, {}
+    for name, al in CHAIN_ORDER:
+        out[name] = -(-cur // al) * al
+        cur = out[name] + counts[name] * strides[name] + rsv.get(name, 0)
+    out["_end"] = cur
+    return out
