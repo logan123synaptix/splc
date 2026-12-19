@@ -1625,7 +1625,10 @@ static const modbus_block_t s_blocks[] = {
 
 #define NUM_BLOCKS (sizeof(s_blocks) / sizeof(s_blocks[0]))
 
-/* The literal addresses of the MQTT table entries above must match the module constants (map v2). */
+/* The literal addresses of the MQTT table entries above must match the module constants (map v2).
+ * These pin the V3 map, so they apply only to a board WITHOUT a profile. With a profile every base comes from the
+ * address chain; the windows are then checked against the next block of the chain (further below). */
+#ifndef SPLC_BOARD_PROFILE_H
 #if SPLC_MQTT_ENABLE
 #if SPLC_MQTT_PUB_GEOM_DEFAULT
 _Static_assert(PLC_MQTT_TELEMETRY_BASE == 0x2000U && PLC_MQTT_TELEMETRY_BASE + PLC_MQTT_TELEMETRY_REGS - 1U == 0x33FFU, "outbound window = 0x2000..0x33FF");
@@ -1664,6 +1667,7 @@ _Static_assert(PLC_MQTT_SUB_BASE == 0x3400U && PLC_MQTT_SUB_BASE + PLC_MQTT_SUB_
 _Static_assert(PLC_MQTT_TLS_BASE == 0x3880U && PLC_MQTT_TLS_BASE + PLC_MQTT_TLS_READ_REGS - 1U == 0x38C6U, "TLS read window = 0x3880..0x38C6");
 #endif
 #endif
+#endif /* !SPLC_BOARD_PROFILE_H */
 /* A served window must not run into the next block of the address chain (the chain only counts COUNT x STRIDE,
  * the firmware may serve more). Next block in SPLC_BLOCK_MAPPING: PULSE -> WIFI, WIFI -> PORT_TABLE, ZIGBEE -> PUB_HTTP. */
 #ifdef SPLC_BOARD_PROFILE_H
@@ -1675,6 +1679,25 @@ _Static_assert(PLC_WIFI_REGS <= SPLC_BASE_PORT_TABLE - SPLC_BASE_WIFI, "WIFI win
 #endif
 #if SPLC_ZIGBEE_ENABLE
 _Static_assert(PLC_ZIGBEE_REGS <= SPLC_BASE_PUB_HTTP - SPLC_BASE_ZIGBEE, "ZIGBEE window overlaps the next block");
+#endif
+#if SPLC_MQTT_ENABLE
+_Static_assert(PLC_MQTT_TELEMETRY_REGS <= SPLC_BASE_SUB - SPLC_BASE_PUB_HTTP, "Outbound window overlaps the next block");
+/* Broker cluster: Broker, Will, TLS (when enabled) and Commit sit inside the cluster block, in this order. */
+_Static_assert(PLC_MQTT_BROKER_BASE + PLC_MQTT_BROKER_REGS <= PLC_MQTT_WILL_BASE, "Broker window overlaps the Will window");
+#if SPLC_MQTT_TLS_CERT_ENABLE
+_Static_assert(PLC_MQTT_WILL_BASE + PLC_MQTT_WILL_REGS <= PLC_MQTT_TLS_BASE, "Will window overlaps the TLS window");
+_Static_assert(PLC_MQTT_TLS_BASE + PLC_MQTT_TLS_READ_REGS <= PLC_MQTT_COMMIT_BASE, "TLS window overlaps the Commit window");
+#else
+_Static_assert(PLC_MQTT_WILL_BASE + PLC_MQTT_WILL_REGS <= PLC_MQTT_COMMIT_BASE, "Will window overlaps the Commit window");
+#endif
+_Static_assert(PLC_MQTT_COMMIT_BASE + PLC_MQTT_COMMIT_REGS <= SPLC_BASE_HEADERS, "Broker cluster overlaps the next block");
+_Static_assert(PLC_MQTT_HEADERS_REGS <= SPLC_BASE_TCP_CLIENT - SPLC_BASE_HEADERS, "Headers window overlaps the next block");
+#endif
+#if SPLC_MQTT_SUB_ENABLE
+_Static_assert(PLC_MQTT_SUB_REGS <= SPLC_BASE_BROKER_CLUSTER - SPLC_BASE_SUB, "Subscribe window overlaps the next block");
+#endif
+#if SPLC_TCP_ENABLE
+_Static_assert(PLC_TCP_BASE + PLC_TCP_REGS <= SPLC_BASE_RULE_XFER, "TCP window overlaps RULE_XFER");
 #endif
 #endif
 
