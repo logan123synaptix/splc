@@ -1711,7 +1711,6 @@ _Static_assert(PLC_PULSE_BASE + PLC_PULSE_WINDOW_REGS - 1U == 0x12FFU, "PULSE wi
  * hiện tại; M2/M3 gỡ dần từng dòng khi loại khối đó dùng công thức. */
 #define LT_NOW(p, v)  _Static_assert((p) == (v), "M1: firmware chua doi duoc " #p)
 _Static_assert(SPLC_CFG_RULES == MAX_RULES, "so rule trong bang khac MAX_RULES");
-LT_NOW(SPLC_CFG_CHAIN_START, 0x0100);
 LT_NOW(SPLC_CFG_PUB_SLOTS, 16);
 _Static_assert(SPLC_BASE_RULE == RULE_TBL_BASE, "dia chi RULE trong bang khac firmware");
 _Static_assert(SPLC_COUNT_RULE * SPLC_STRIDE_RULE == RULE_TBL_REGS, "cua so RULE trong bang khac firmware");
