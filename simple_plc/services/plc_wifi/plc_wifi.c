@@ -19,7 +19,9 @@
  *    80..255  8 x 22 regs scan results RO: ssid[32] (16), rssi (1), auth<<8|channel (1),
  *             bssid[6] (3), reserved (1)
  *
- * The 57 read/write registers are kept as the wire image itself, so a read returns
+ * The offsets above are the defaults (SSID 32 / password 64 characters, 57 R/W registers). With other
+ * SPLC_CFG_WIFI_SSID_CHARS / _PASS_CHARS the regions after the SSID shift (see plc_wifi.h).
+ * The R/W registers are kept as the wire image itself, so a read returns
  * exactly what the App wrote (password included) and a write needs no parsing.
  */
 
@@ -34,30 +36,33 @@ static const char *TAG = "PLC_WIFI";
 
 #define OFF_CTRL            0U
 #define OFF_SSID            1U
-#define SSID_REGS           16U
-#define OFF_PASS            17U
-#define PASS_REGS           32U
-#define OFF_IP              49U
-#define OFF_SUBNET          51U
-#define OFF_GATEWAY         53U
-#define OFF_DNS             55U
-#define CFG_RW_REGS         57U       /* registers 0..56 are R/W, 57..63 are the live status */
-#define OFF_CONN            57U
-#define OFF_RSSI            58U
-#define OFF_CUR_IP          59U
-#define OFF_MAC             61U
-#define OFF_CMD             64U
-#define OFF_SCAN_STATE      65U
-#define OFF_AP_COUNT        66U
-#define OFF_ERROR           67U
-#define OFF_TABLE           80U
-#define AP_REGS             22U
+#define SSID_REGS           ((unsigned)SPLC_WIFI_SSID_REGS)
+#define OFF_PASS            (OFF_SSID + SSID_REGS)
+#define PASS_REGS           ((unsigned)SPLC_WIFI_PASS_REGS)
+#define OFF_IP              (OFF_PASS + PASS_REGS)
+#define OFF_SUBNET          (OFF_IP + 2U)
+#define OFF_GATEWAY         (OFF_SUBNET + 2U)
+#define OFF_DNS             (OFF_GATEWAY + 2U)
+#define CFG_RW_REGS         (OFF_DNS + 2U)    /* registers 0..CFG_RW_REGS-1 are R/W, the next 7 are the live status */
+#define OFF_CONN            CFG_RW_REGS
+#define OFF_RSSI            (OFF_CONN + 1U)
+#define OFF_CUR_IP          (OFF_CONN + 2U)
+#define OFF_MAC             (OFF_CONN + 4U)
+#define OFF_CMD             PLC_WIFI_OFF_CMD  /* CFG_RW_REGS + 7: right after the status registers */
+#define OFF_SCAN_STATE      (OFF_CMD + 1U)
+#define OFF_AP_COUNT        (OFF_CMD + 2U)
+#define OFF_ERROR           (OFF_CMD + 3U)
+#define OFF_TABLE           PLC_WIFI_OFF_TABLE
+#define AP_REGS             PLC_WIFI_AP_REGS
 
 #define APPLY_DELAY_MS      2000U     /* after a Deploy's COMMIT: let the App read CONFIG_STATUS first */
 #define BOOT_RETRY_MS       2000U
 #define BOOT_MAX_TRIES      30U       /* ~60 s for the host's Wi-Fi to come up */
 
-_Static_assert(PLC_WIFI_FLASH_SIZE == CFG_RW_REGS * 2U, "PLC_WIFI_FLASH_SIZE must be the 57 R/W registers");
+_Static_assert(CFG_RW_REGS == (unsigned)SPLC_WIFI_CFG_RW_REGS, "WIFI R/W register count out of sync with splc_config_block.h");
+_Static_assert(PLC_WIFI_FLASH_SIZE == CFG_RW_REGS * 2U, "PLC_WIFI_FLASH_SIZE must be the R/W registers (2 bytes each)");
+_Static_assert(OFF_MAC + 3U == OFF_CMD, "WIFI status registers must end right before the command register");
+_Static_assert(OFF_TABLE + PLC_WIFI_MAX_APS * AP_REGS == PLC_WIFI_REGS, "WIFI window size out of sync");
 
 typedef enum { BOOT_DONE = 0, BOOT_CONNECT } boot_state_t;
 
@@ -252,7 +257,7 @@ static uint16_t reg_value(read_ctx_t *rc, uint16_t r)
     case OFF_AP_COUNT:   return st ? (uint16_t)((st->ap_count > PLC_WIFI_MAX_APS) ? PLC_WIFI_MAX_APS
                                                                                   : st->ap_count) : 0U;
     case OFF_ERROR:      return (st && st->error_code != 0U) ? st->error_code : s_cmd_error;
-    default:             return 0U;              /* 64 command (reads IDLE), 68..79 reserved */
+    default:             return 0U;              /* command (reads IDLE) and the reserved registers before OFF_TABLE */
     }
 }
 

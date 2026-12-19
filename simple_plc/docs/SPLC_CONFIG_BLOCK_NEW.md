@@ -68,7 +68,7 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Timer, Counter | `BLOCKS` | 8 và 8, mỗi khối 8 thanh ghi | `plc_fb.h` |
 | MB_READ, MB_WRITE | `BLOCKS`, `MAX_PINS` (mỗi loại riêng) | 4 khối, 4 pin, stride 64 (mục 4.7) | `plc_mbm.h`, `plc_mbw.h` |
 | Pulse | `BLOCKS` | 8 × 16 | `plc_pulse.h` |
-| Wi-Fi | cố định | một ảnh 57 thanh ghi | `plc_wifi.h` |
+| Wi-Fi | `WIFI_SSID_CHARS`, `WIFI_PASS_CHARS` | 32, 64: cấu hình 57 thanh ghi, cửa sổ 256 | `plc_wifi.h` |
 | Bảng cổng RS-485 | `PORTS` | 4 × 16 | `plc_mbm.h` |
 | Zigbee | cố định | 64 thanh ghi | `plc_zigbee.h` |
 | Pub / HTTP | `SLOTS`, `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES` | 16, 8, 64, 87, 512 | `splc_mqtt_wire.h`, Payload |
@@ -122,12 +122,13 @@ Ngoài phạm vi: đổi cú pháp template, đổi giao thức MQTT/HTTP/TCP, �
 | Pub / HTTP | xem dưới | `H + TMPL_BYTES/2` |
 | Headers | một chuỗi | `R(HDR_CHARS + 1)` |
 | TCP client | mục 4.2 | mục 4.2 |
+| Wi-Fi | cấu hình `0..CFG−1`: control `0`, SSID `1`, password `1 + R(SSID)`, rồi IP, subnet, gateway, DNS (mỗi cái 2 thanh ghi); trạng thái 7 thanh ghi ngay sau cấu hình; lệnh `CFG + 7`; bảng quét `CFG + 7 + 16` | `CFG = 1 + R(SSID) + R(PASS) + 8` (chỉ phần cấu hình) |
 
 Pub / HTTP, `D` = `ceil(N/8)`: tag `7`; `done` `7+N`; `error` `8+N`; số thập phân `9+N`; URL (HTTP) `11+N+D`; phần đầu `H` = max(`9+N+D+R(TOPIC)`, `11+N+D+R(URL+1)`); topic (Pub) `H − R(TOPIC)`; template `H`.
 
 Hai quy tắc firmware tự chọn, App phải làm giống: stride Sub làm tròn lên bội 64; topic Pub nằm cuối phần đầu.
 
-Cụm Broker/Will/TLS/Commit tính theo mục 4.8. Rule, Timer, Counter, Pulse, Wi-Fi, bảng cổng, Zigbee giữ stride cố định.
+Wi-Fi [CHỐT chủ dự án]: `R(SSID)` và `R(PASS)` là `ceil(SSID_CHARS/2)` và `ceil(PASS_CHARS/2)` (không cộng NUL; wire chỉ có các ký tự). Mặc định 32 và 64 cho `CFG` = 57, lệnh ở 64, bảng quét ở 80, cửa sổ `CFG + 7 + 16 + 8 × 22` = 256 thanh ghi, ảnh Flash `2 × CFG` = 114 byte, đều bằng V3. SSID trong bảng quét luôn 32 ký tự (802.11), không phụ thuộc `WIFI_SSID_CHARS`. Chuỗi địa chỉ chỉ tính `CFG` (stride = `CFG`), còn cửa sổ lớn hơn: board khai SSID/PASS dài làm cửa sổ chạm khối kế phải khai `SPLC_RSV_WIFI`; `_Static_assert` "WIFI window overlaps the next block" chặn nếu quên. Ví dụ: SSID 64 + PASS 128 cho `CFG` = 105, lệnh ở 112, bảng quét ở 128, cửa sổ 304 > 256. Cụm Broker/Will/TLS/Commit tính theo mục 4.8. Rule, Timer, Counter, Pulse, bảng cổng, Zigbee giữ stride cố định.
 
 ### 4.8 Cụm Broker / Will / TLS / Commit [CHỐT hướng B, 17/12/2026; công thức ĐO bằng `test/check_layout_formulas.py`]
 Bốn tham số chuỗi: `BROKER_HOST_CHARS` (64), `BROKER_CRED_CHARS` (32, dùng chung cho client_id, username, password như code), `WILL_TOPIC_CHARS` (32), `WILL_PAYLOAD_CHARS` (30). `R(c)` = `ceil(c/2)`, không có NUL (host 64 ký tự vừa đủ 32 thanh ghi). Macro trong code: `SPLC_CFG_BROKER_HOST_CHARS`, `SPLC_CFG_BROKER_CRED_CHARS`, `SPLC_CFG_WILL_TOPIC_CHARS`, `SPLC_CFG_WILL_PAYLOAD_CHARS`.
@@ -270,7 +271,7 @@ Bảng nằm trong vùng cố định `0x0A40..0x0AFF` (còn trống: [ĐỌC] m
 
 **Cửa sổ mục** (`0x0A50..0x0A5C`, 13 thanh ghi) [CHỐT điểm 6b, cách B]: `+0` chỉ số mục (đọc/ghi; thanh ghi chọn, đọc lại cho đúng giá trị đã ghi); `+1..+12` chỉ đọc: `kind_id`, `flags` (bit 0 = khối được build, tắt vẫn giữ chỗ; các bit khác bằng 0), `base` (địa chỉ đầu thật, đã tính `ALIGN` và `RSV`), `count`, `stride`, `max_pins`, `p0..p4` (nghĩa theo `kind_id`), `rsv`. `rsv` là giá trị `RSV` thật của mục (mục 5.2): wifi-io khác 0 để khớp V3 (Rule `0x300`, Counter `0x400`, bảng cổng `0x200`, Zigbee `0x800`, TCP `0x5200`), board khác bằng 0. App cần `rsv` để tính đầu mục kế của wifi-io. Mọi trường vừa 16 bit, `_Static_assert` chặn nếu vượt `0xFFFF`.
 
-Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES`. Sub: `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS`. Cụm Broker: `BROKER_HOST_CHARS`, `BROKER_CRED_CHARS`, `WILL_TOPIC_CHARS`, `WILL_PAYLOAD_CHARS`. Headers: `HDR_CHARS`. TCP client: `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS`. Loại khác: 0. `max_pins`: số pin của MB_READ, MB_WRITE và Sub; loại khác bằng 0. [ĐỌC code] Rule: `count` là số rule. RULE_XFER: `count` = 1 và `stride` = `0x10 + 16 × số rule`, nên số rule suy từ `stride`.
+Wi-Fi: `p0` = `WIFI_SSID_CHARS`, `p1` = `WIFI_PASS_CHARS`. **Quy ước "0 = mặc định" [TẠM, cách 2, để test]:** với hai tham số này (và mọi tham số thêm sau theo cách 2) ô ghi 0 nghĩa là giá trị mặc định (Wi-Fi: 32 và 64); chỉ ghi số thật khi board dùng giá trị khác mặc định. Chữ ký layout của wifi-io (0xD29A85B7) giữ nguyên vì mặc định ghi 0. Sau này chuyển sang cách 1 (luôn ghi số thật, đổi chữ ký) cần báo team App; chưa làm. Nghĩa `p0..p4`: Pub/HTTP: `MQTT_PUB_TAGS`, `TOPIC_CHARS`, `URL_CHARS`, `TMPL_BYTES`. Sub: `SUB_TOPIC_CHARS`, `SUB_KEY_CHARS`. Cụm Broker: `BROKER_HOST_CHARS`, `BROKER_CRED_CHARS`, `WILL_TOPIC_CHARS`, `WILL_PAYLOAD_CHARS`. Headers: `HDR_CHARS`. TCP client: `TCP_TAGS`, `HOST_CHARS`, `HB_CHARS`, `REG_CHARS`, `TCP_TMPL_CHARS`. Loại khác: 0. `max_pins`: số pin của MB_READ, MB_WRITE và Sub; loại khác bằng 0. [ĐỌC code] Rule: `count` là số rule. RULE_XFER: `count` = 1 và `stride` = `0x10 + 16 × số rule`, nên số rule suy từ `stride`.
 
 **Ghi thanh ghi chọn:** chỉ `0x0A50` ghi được; mọi địa chỉ khác trong `0x0A40..0x0A5C` chỉ đọc. [ĐỀ XUẤT] Chỉ số ≥ số mục bị từ chối bằng Modbus exception "giá trị sai" và thanh ghi chọn giữ nguyên. Chưa ghi lần nào thì thanh ghi chọn đọc ra 0.
 

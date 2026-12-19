@@ -411,7 +411,7 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
  * the record invalid. A section whose feature is compiled out of the build that READS the record
  * is stepped over (its size is known from the bit).
  *
- * The Wi-Fi section (bit 0x0020, 114 B) is the image of registers 0x1300..0x1338 (57 registers,
+ * The Wi-Fi section (bit 0x0020, 114 B) is the image of registers 0x1300..0x1338 (57 registers at the default SSID/password lengths,
  * big-endian, same mould as the Zigbee and Last Will images) written by plc_wifi_export() and
  * restored by plc_wifi_import(). There is NO default Wi-Fi: everything comes from the App, so the
  * section is written on every Deploy of a build with SPLC_WIFI_ENABLE=1 (also with Enable = 0).
@@ -446,7 +446,7 @@ _Static_assert(SPLC_RULE_FLASH_RECORD_MAX_SIZE <= SPLC_FLASH_RULE_TABLE_SIZE,
 #define SPLC_CONFIG_FLASH_TYPES_SIZE      SPLC_FSZ_TYPES   /* one byte per tag; = PLC_TAGTYPE_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_ZIGBEE_SIZE     SPLC_FSZ_ZIGBEE   /* 32 registers 0x1700..0x171F; = PLC_ZIGBEE_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_WILL_SIZE       SPLC_FSZ_WILL   /* 32 registers 0x3860..0x387F; = PLC_MQTT_WILL_FLASH_SIZE */
-#define SPLC_CONFIG_FLASH_WIFI_SIZE       SPLC_FSZ_WIFI   /* 57 registers 0x1300..0x1338; = PLC_WIFI_FLASH_SIZE (cross-checked in plc_config_flash.c) */
+#define SPLC_CONFIG_FLASH_WIFI_SIZE       SPLC_FSZ_WIFI   /* SPLC_WIFI_CFG_RW_REGS registers (57 at the defaults); = PLC_WIFI_FLASH_SIZE (cross-checked in plc_config_flash.c) */
 #define SPLC_CONFIG_FLASH_BROKER_SIZE     SPLC_FSZ_BROKER   /* = PLC_MQTT_BROKER_FLASH_SIZE */
 #define SPLC_CONFIG_FLASH_PAYREF_SIZE     SPLC_FSZ_PAYREF   /* payload_seq 4 B + payload_crc32 4 B */
 #define SPLC_CONFIG_FLASH_OUTBOUND_SIZE   SPLC_FSZ_OUTBOUND   /* PAYREF + PLC_MQTT_FLASH_SIZE (16 x 128 B) */

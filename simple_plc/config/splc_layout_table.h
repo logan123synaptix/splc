@@ -135,7 +135,11 @@ enum { SPLC_LT_F_KIND, SPLC_LT_F_FLAGS, SPLC_LT_F_BASE, SPLC_LT_F_COUNT, SPLC_LT
 #define SPLC_LT_PARAMS_MB_READ         SPLC_CFG_MB_READ_PINS, 0, 0, 0, 0, 0
 #define SPLC_LT_PARAMS_MB_WRITE        SPLC_CFG_MB_WRITE_PINS, 0, 0, 0, 0, 0
 #define SPLC_LT_PARAMS_PULSE           0, 0, 0, 0, 0, 0
-#define SPLC_LT_PARAMS_WIFI            0, 0, 0, 0, 0, 0
+/* Wi-Fi p0 / p1 follow the temporary "0 = default" convention (docs/SPLC_CONFIG_BLOCK_NEW.md section 7):
+ * 0 when the value is the default (32 / 64), the real number otherwise. */
+#define SPLC_LT_WIFI_P0 ((SPLC_CFG_WIFI_SSID_CHARS) == 32 ? 0 : (SPLC_CFG_WIFI_SSID_CHARS))
+#define SPLC_LT_WIFI_P1 ((SPLC_CFG_WIFI_PASS_CHARS) == 64 ? 0 : (SPLC_CFG_WIFI_PASS_CHARS))
+#define SPLC_LT_PARAMS_WIFI            0, SPLC_LT_WIFI_P0, SPLC_LT_WIFI_P1, 0, 0, 0
 #define SPLC_LT_PARAMS_PORT_TABLE      0, 0, 0, 0, 0, 0
 #define SPLC_LT_PARAMS_ZIGBEE          0, 0, 0, 0, 0, 0
 #define SPLC_LT_PARAMS_PUB_HTTP        0, SPLC_CFG_PUB_TAGS, SPLC_CFG_PUB_TOPIC_CHARS, \

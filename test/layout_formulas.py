@@ -58,6 +58,20 @@ def pulse(P, window=256):
     return {"regs": P * 16, "window": window, "flash": 32 * P, "ext": 4 + 32 * P}
 
 
+def wifi(ssid_chars, pass_chars, aps=8):
+    """WIFI: one block. Configuration = control (1) + SSID + password + IP/subnet/gateway/DNS (8) registers, two
+    characters per register (rounded up). Window = configuration + 7 status registers, then the command area
+    (16 registers, command first), then the scan table (aps x 22). Flash image = 2 bytes per configuration
+    register. Host strings need two characters per register plus the NUL."""
+    sr = -(-ssid_chars // 2)
+    pr = -(-pass_chars // 2)
+    cfg = 1 + sr + pr + 8
+    cmd = cfg + 7
+    table = cmd + 16
+    return {"ssid_regs": sr, "pass_regs": pr, "cfg": cfg, "stride": cfg, "cmd": cmd, "table": table,
+            "regs": table + aps * 22, "flash": 2 * cfg, "ssid_buf": 2 * sr + 1, "pass_buf": 2 * pr + 1}
+
+
 def rule(N):
     """RULE and RULE_XFER: 16 registers per rule. Active table = N * 16 registers; Rule Transfer = 0x10 control
     registers (0x9000..0x900F on wifi-io) followed by the Staging table of N * 16 registers."""

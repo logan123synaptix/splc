@@ -115,6 +115,15 @@
 #define SPLC_CFG_WILL_PAYLOAD_CHARS  30
 #endif
 
+/* Wi-Fi block (plc_wifi): lengths of the configuration strings. Defaults give the V3 layout
+ * (57 R/W registers, 256-register window). The scan table keeps 32-character SSIDs (802.11). */
+#ifndef SPLC_CFG_WIFI_SSID_CHARS
+#define SPLC_CFG_WIFI_SSID_CHARS     32
+#endif
+#ifndef SPLC_CFG_WIFI_PASS_CHARS
+#define SPLC_CFG_WIFI_PASS_CHARS     64
+#endif
+
 /* ---- RSV: default 0 ---- */
 #ifndef SPLC_RSV_RULE
 #define SPLC_RSV_RULE 0
@@ -169,6 +178,10 @@
 
 /* ---- offsets inside a block ---- */
 /* MB_READ, MB_WRITE: header 16, 12 per pin */
+/* Wi-Fi configuration registers: control 1 + SSID + password + IP/subnet/gateway/DNS (2 each). */
+#define SPLC_WIFI_SSID_REGS        SPLC_REGS(SPLC_CFG_WIFI_SSID_CHARS)
+#define SPLC_WIFI_PASS_REGS        SPLC_REGS(SPLC_CFG_WIFI_PASS_CHARS)
+#define SPLC_WIFI_CFG_RW_REGS      (1 + SPLC_WIFI_SSID_REGS + SPLC_WIFI_PASS_REGS + 8)
 #define SPLC_MB_HEADER_REGS        16
 #define SPLC_MB_PIN_REGS           12
 #define SPLC_OFF_MB_PIN(i)         (SPLC_MB_HEADER_REGS + (i) * SPLC_MB_PIN_REGS)
@@ -235,7 +248,7 @@
 #define SPLC_COUNT_PULSE           SPLC_CFG_PULSE_BLOCKS
 #define SPLC_STRIDE_PULSE          16
 #define SPLC_COUNT_WIFI            1
-#define SPLC_STRIDE_WIFI           57
+#define SPLC_STRIDE_WIFI           SPLC_WIFI_CFG_RW_REGS   /* config only; the window (PLC_WIFI_REGS) is larger, see SPLC_RSV_WIFI */
 #define SPLC_COUNT_PORT_TABLE      SPLC_CFG_PORTS
 #define SPLC_STRIDE_PORT_TABLE     16
 #define SPLC_COUNT_ZIGBEE          1
@@ -311,6 +324,7 @@ _Static_assert(SPLC_CFG_PUB_SLOTS + 2 < 32, "mat na nhap MQTT thieu bit");
 _Static_assert(SPLC_CFG_BROKER_HOST_CHARS >= 1 && SPLC_CFG_BROKER_CRED_CHARS >= 1
                && SPLC_CFG_WILL_TOPIC_CHARS >= 1 && SPLC_CFG_WILL_PAYLOAD_CHARS >= 1,
                "do dai chuoi Broker/Will phai >= 1");
+_Static_assert(SPLC_CFG_WIFI_SSID_CHARS >= 1 && SPLC_CFG_WIFI_PASS_CHARS >= 1, "WIFI SSID/PASS chars must be >= 1");
 _Static_assert(SPLC_CFG_SUB_BLOCKS <= 8, "mat na nhap Sub thieu bit");
 _Static_assert(SPLC_CFG_TCP_BLOCKS <= 8, "mat na nhap TCP thieu bit");
 

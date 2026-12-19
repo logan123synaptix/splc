@@ -15,7 +15,7 @@
  * not read or write the Payload sector: the caller (plc_rule_flash.c) does.
  *
  * Wi-Fi: there is no default Wi-Fi, everything comes from the App. The section (registers
- * 0x1300..0x1338, 114 B) is written on EVERY Deploy of a build with SPLC_WIFI_ENABLE=1, also when the
+ * 0x1300..0x1338, 114 B at the default SSID/password lengths) is written on EVERY Deploy of a build with SPLC_WIFI_ENABLE=1, also when the
  * App left Enable = 0, and it is the only place Wi-Fi is written to Flash (not after GOT_IP, not by
  * the host). A record without the section, or a section that fails plc_wifi_import(), leaves Wi-Fi at
  * the empty default (disabled, no SSID).

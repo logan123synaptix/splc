@@ -4,7 +4,8 @@
 /*
  * plc_wifi.h - Layer 3 (PLC Application Services)
  *
- * Wi-Fi block 0x1300..0x13FF of Wire V2.0 (ICD SPLC-SPEC-WIFI-004, 256 registers):
+ * Wi-Fi block 0x1300..0x13FF of Wire V2.0 (ICD SPLC-SPEC-WIFI-004, 256 registers). The offsets below
+ * are the defaults (SSID 32 / password 64 characters); see PLC_WIFI_OFF_CMD for the general layout:
  *
  *   0x1300..0x133F  config + live status   64 regs  R/W (0x1339..0x133F are read-only)
  *   0x1340..0x134F  command + scan state   16 regs  R/W (only 0x1340 is writable)
@@ -26,7 +27,8 @@
  *     It is also plain text in the Config record in Flash (see below): say so when
  *     handing the product over.
  *
- * Persistence: the configuration (registers 0x1300..0x1338, PLC_WIFI_FLASH_SIZE = 114 B) is
+ * Persistence: the configuration (registers 0x1300..0x1338, PLC_WIFI_FLASH_SIZE = 114 B at the default
+ * string lengths) is
  * the Wi-Fi section of the Config record (services/plc_config_flash). It reaches Flash ONLY
  * when the App Deploys (plc_config_flash_save() calls plc_wifi_export()), whatever the
  * content, Enable = 0 included; the App therefore writes 0x1300..0x133F BEFORE the
@@ -58,12 +60,26 @@
 #else
 #define PLC_WIFI_BASE            0x1300U
 #endif
-#define PLC_WIFI_REGS            256U
 #define PLC_WIFI_MAX_APS         8U
+#define PLC_WIFI_AP_REGS         22U       /* one scan-table entry */
 
-/* Size of the persisted image: the 57 R/W registers 0x1300..0x1338, big-endian
- * (= SPLC_CONFIG_FLASH_WIFI_SIZE, cross-checked in plc_config_flash.c and plc_wifi.c). */
-#define PLC_WIFI_FLASH_SIZE      114U
+/* Window layout (register offsets from PLC_WIFI_BASE), derived from SPLC_CFG_WIFI_SSID_CHARS and
+ * SPLC_CFG_WIFI_PASS_CHARS (defaults 32 / 64 give 57, 64, 80 and 256, equal to V3):
+ *   0 .. CFG_RW-1            configuration, R/W (SPLC_WIFI_CFG_RW_REGS)
+ *   CFG_RW .. CFG_RW+6       live status, read-only (conn, rssi, ip 2, mac 3)
+ *   OFF_CMD .. OFF_CMD+15    command (writable) + scan state / count / error + reserved
+ *   OFF_TABLE ..             MAX_APS x 22 scan results, read-only (SSID there is always 32 characters) */
+#define PLC_WIFI_OFF_CMD         ((unsigned)SPLC_WIFI_CFG_RW_REGS + 7U)
+#define PLC_WIFI_OFF_TABLE       (PLC_WIFI_OFF_CMD + 16U)
+#define PLC_WIFI_REGS            (PLC_WIFI_OFF_TABLE + PLC_WIFI_MAX_APS * PLC_WIFI_AP_REGS)
+
+/* Size of the persisted image: the R/W configuration registers (57 at the defaults, 0x1300..0x1338),
+ * big-endian (= SPLC_CONFIG_FLASH_WIFI_SIZE, cross-checked in plc_config_flash.c and plc_wifi.c). */
+#define PLC_WIFI_FLASH_SIZE      (2U * (unsigned)SPLC_WIFI_CFG_RW_REGS)
+
+/* Host-facing string buffers: two characters per register plus the NUL written by unpack_ascii(). */
+#define PLC_WIFI_SSID_BUF        (2U * (unsigned)SPLC_WIFI_SSID_REGS + 1U)
+#define PLC_WIFI_PASS_BUF        (2U * (unsigned)SPLC_WIFI_PASS_REGS + 1U)
 
 /* Declared in HARDWARE_CAPABILITIES (0x0A08) once ops are registered. */
 #define PLC_WIFI_CAP_WIFI        0x00000200UL
@@ -108,8 +124,8 @@
 
 typedef struct {
     uint16_t control_flags;       /* PLC_WIFI_CTRL_* */
-    char     ssid[33];            /* NUL-terminated, up to 32 characters */
-    char     password[65];        /* NUL-terminated, up to 64 characters */
+    char     ssid[PLC_WIFI_SSID_BUF];     /* NUL-terminated, up to SPLC_CFG_WIFI_SSID_CHARS (32) characters */
+    char     password[PLC_WIFI_PASS_BUF]; /* NUL-terminated, up to SPLC_CFG_WIFI_PASS_CHARS (64) characters */
     uint32_t static_ip;           /* 192.168.1.100 = 0xC0A80164; used when DHCP bit = 0 */
     uint32_t static_subnet;
     uint32_t static_gateway;
@@ -197,7 +213,7 @@ void plc_wifi_service(uint32_t now_ms);
  * Modbus TCP session on this very link can still read CONFIG_STATUS. No-op until the host registered. */
 void plc_wifi_commit(void);
 
-/* Persisted image (PLC_WIFI_FLASH_SIZE bytes): the 57 R/W registers, big-endian. Work
+/* Persisted image (PLC_WIFI_FLASH_SIZE bytes): the R/W registers (57 at the defaults), big-endian. Work
  * whether or not the host registered. Called by services/plc_config_flash only.
  *   export - `out` must hold PLC_WIFI_FLASH_SIZE bytes;
  *   import - copies the image into the RAM configuration as it is (no validation), then

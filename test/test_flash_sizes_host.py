@@ -43,7 +43,7 @@ def R(x):                       # ceil(x/2): thanh ghi cho x ký tự, không NU
 D = dict(MB_READ_PINS=4, MB_WRITE_PINS=4, MB_READ_BLOCKS=4, MB_WRITE_BLOCKS=4, SUB_PINS=4, SUB_TOPIC_CHARS=32,
          SUB_KEY_CHARS=24, SUB_BLOCKS=8, HDR_CHARS=95, PUB_TAGS=8, PUB_TOPIC_CHARS=64, HTTP_URL_CHARS=87,
          BROKER_HOST_CHARS=64, BROKER_CRED_CHARS=32, WILL_TOPIC_CHARS=32, WILL_PAYLOAD_CHARS=30,
-         TCP_HOST_CHARS=63, PORTS=4, PUB_SLOTS=16, TCP_BLOCKS=2)
+         TCP_HOST_CHARS=63, PORTS=4, PUB_SLOTS=16, TCP_BLOCKS=2, WIFI_SSID_CHARS=32, WIFI_PASS_CHARS=64)
 
 def expected(p):
     """Kích thước từng phần, tính độc lập bằng Python."""
@@ -52,7 +52,7 @@ def expected(p):
     stride = pubhttp(p["PUB_TAGS"], p["PUB_TOPIC_CHARS"], p["HTTP_URL_CHARS"], 512)[0]
     used = 8 + R(p["SUB_TOPIC_CHARS"]) + p["SUB_PINS"] * (4 + R(p["SUB_KEY_CHARS"]))
     ts = tcp(8, p["TCP_HOST_CHARS"], 15, 31, 255)[0]
-    return [2 * (p["MB_READ_BLOCKS"] * rs + p["PORTS"] * 16), 2 * p["MB_WRITE_BLOCKS"] * ws, 128, 64, 2 * wt, 114,
+    return [2 * (p["MB_READ_BLOCKS"] * rs + p["PORTS"] * 16), 2 * p["MB_WRITE_BLOCKS"] * ws, 128, 64, 2 * wt, 2 * (1 + R(p["WIFI_SSID_CHARS"]) + R(p["WIFI_PASS_CHARS"]) + 8),
             2 * bt, 8, 8 + 2 * p["PUB_SLOTS"] * (stride - 256), 2 * p["SUB_BLOCKS"] * used,
             2 * p["PUB_SLOTS"] * (p["HDR_CHARS"] // 2 + 1), 2 * p["TCP_BLOCKS"] * ts]
 
@@ -78,6 +78,8 @@ CASES = [
     ("Sub 5 pin, topic 40, key 30", [PROFILE], dict(SUB_PINS=5, SUB_TOPIC_CHARS=40, SUB_KEY_CHARS=30)),
     ("Pub 13 tag, topic 100, URL 40", [PROFILE], dict(PUB_TAGS=13, PUB_TOPIC_CHARS=100, HTTP_URL_CHARS=40)),
     ("TCP host 100", [PROFILE], dict(TCP_HOST_CHARS=100)),
+    ("Wi-Fi SSID 33 / PASS 65 (odd)", [PROFILE], dict(WIFI_SSID_CHARS=33, WIFI_PASS_CHARS=65)),
+    ("Wi-Fi SSID 64 / PASS 128", [PROFILE], dict(WIFI_SSID_CHARS=64, WIFI_PASS_CHARS=128)),
     ("phần lớn hơn 2048 (MB 40 pin)", [PROFILE], dict(MB_READ_PINS=40, MB_READ_BLOCKS=4)),
 ]
 
